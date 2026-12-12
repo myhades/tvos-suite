@@ -90,6 +90,9 @@ def export():
         for path in files:
             path.resolve().relative_to(ROOT)
             out.add(path, arcname=path.relative_to(ROOT), recursive=False)
+        for icon in Path("/usr/palm/plugins/inputapps/assets/small/light").glob("*.png"):
+            if icon.is_file() and not icon.is_symlink():
+                out.add(icon, arcname="lg-inputs/light/" + icon.name, recursive=False)
         feed = ROOT / "shelf-content.json"
         if feed.is_file():
             write_json(out, feed.name, preview_shelves(feed))
