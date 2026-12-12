@@ -2,6 +2,7 @@ import QtQuick 2.9
 
 ShaderEffect {
     id: icon
+    property string imageMask
     property string glyph
     property string symbol
     property color ink: "white"
@@ -13,7 +14,7 @@ ShaderEffect {
         smooth: true
         mipmap: true
         fillMode: Image.PreserveAspectFit
-        source: icon.symbol ? Qt.resolvedUrl("../../assets/ui/home-symbols/" + icon.symbol + ".png") :
+        source: icon.imageMask ? icon.imageMask : icon.symbol ? Qt.resolvedUrl("../../assets/ui/home-symbols/" + icon.symbol + ".png") :
                 icon.glyph ? Qt.resolvedUrl("../../assets/ui/control-center/" + icon.glyph + ".png") : ""
         // Preserve the glyph's aspect even when it is drawn in a square button.
         layer.enabled: true

@@ -49,6 +49,7 @@ Item {
     signal mediaToggleRequested()
     signal mediaAppRequested(string id)
     property string endTimeText
+    signal powerRequested()
     signal networkRequested()
     function outputGlyph(route) {
         if (!route) return 'audio';
@@ -260,6 +261,7 @@ Item {
         if (row < 0) { row=0; return; }
         if (page === 'controls') {
             var name=controls[row].icon;
+            if (name==='power') { powerRequested(); return; }
             if (name==='moon') { quietRequested(); return; }
             if (name==='ethernet') { networkRequested(); return; }
             if (name==='timer') {
