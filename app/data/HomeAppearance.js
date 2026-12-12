@@ -7,7 +7,7 @@ var cameraIcons = [
 ];
 
 var accessoryTypes = {
-    light: {label: "Light Fixture", fill: "#fff0bc", ink: "#705100", icons: [
+    light: {label: "Light", fill: "#fff0bc", ink: "#705100", icons: [
         ["accessory-light-bulb", "Light Bulb"], ["accessory-light-bulb-2", "Globe Bulb"],
         ["accessory-led", "LED Bulb"], ["accessory-wide-led", "Wide LED Bulb"],
         ["accessory-desk-lamp", "Desk Lamp"], ["accessory-table-lamp", "Table Lamp"],

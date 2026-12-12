@@ -10,6 +10,13 @@ QtObject {
     property Item switcher
     readonly property bool nativeFrames: !!home && home.onTv && !home.previewReturn
     property var previewTasks: []
+    property bool settingsVisited: false
+    property double settingsVisit: 0
+    function rememberSettings() {
+        settingsVisited = true;
+        if (home.previewReturn) rememberPreview(Cat.SETTINGS_ID);
+        else settingsVisit = frameRecord('foreground').visit || 0;
+    }
 
     function rememberPreview(id) {
         previewTasks = [id].concat(previewTasks.filter(function(previous) { return previous !== id; }));
@@ -81,6 +88,8 @@ QtObject {
     }
 
     function taskInfo(id) {
+        if (id === Cat.SETTINGS_ID)
+            return {id:id, name:Ui.text('Launcher Settings'), art:home.launcherSettingsApp, settings:true};
         var app=home.appById[id], metadata=(home.installed || {})[id] || {};
         var preview=(transition.previewFrames || {})[id] || {};
         return { id:id, name:Ui.appName(app) || metadata.title || id,
@@ -90,19 +99,28 @@ QtObject {
     function openRecentTasks(origin) {
         if (switcher.visible) { switcher.back(); return; }
         home.dismissCenterForTasks();
-        var ids = (home.previewReturn ? previewTasks : (frameRecord('tasks').apps || [])).slice();
+        var history = frameRecord('tasks');
+        var ids = (home.previewReturn ? previewTasks : (history.apps || [])).slice();
+        if (home.settingsOpenNow() && (!origin || origin === home.appId)) origin = Cat.SETTINGS_ID;
+        if (settingsVisited && !home.previewReturn) {
+            var visits = history.visits || {}, index = 0;
+            while (index < ids.length && visits[ids[index]] > settingsVisit) ++index;
+            ids.splice(index, 0, Cat.SETTINGS_ID);
+        }
         if (origin && origin !== home.appId && !home.nonCardTarget(origin))
             ids=[origin].concat(ids.filter(function(v){return v!==origin;}));
         var rows=ids.filter(function(id){ return id!==home.appId && !home.nonCardTarget(id); }).map(taskInfo);
         rows.unshift({id:home.appId, name:'', icon:'', image:''});
         lastReturnVisit=frameRecord('foreground').visit || lastReturnVisit;
         if (transition.drawsCard) transition.cancel();
+        if (home.settingsOpenNow()) home.closeSettings(true);
         home.away=false;
         switcher.present(rows,origin || home.appId);
         home.forceActiveFocus();
     }
     function resumeTask(entry) {
         if (entry.id===home.appId) { switcher.exitToHome(); return; }
+        if (entry.settings) { switcher.expand(); return; }
         if (!home.previewReturn) home.launchCover.begin(entry.id);
         switcher.expand();
         if (home.previewReturn) return;
@@ -115,6 +133,11 @@ QtObject {
     }
     function finishTaskExpansion(entry) {
         if (!entry || entry.id===home.appId) { switcher.reset(); return; }
+        if (entry.settings) {
+            home.resumeLauncherSettings();
+            switcher.reset();
+            return;
+        }
         if (home.previewReturn || home.launchCover.engaged) {
             // Keep the resumed card underneath the switcher when it leaves.
             transition.adoptResumedTask(home.appById[entry.id] || entry, entry.image);
