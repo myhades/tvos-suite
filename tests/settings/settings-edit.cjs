@@ -32,6 +32,8 @@ function qmlLibrary(file, imports={}) {
     return context;
 }
 c.Messages=qmlLibrary('data/Messages.js');c.Regions=qmlLibrary('data/Regions.js');
+const {inputIcon,inputIcons}=qmlLibrary('data/Catalog.js');
+Object.assign(c.Cat,{inputIcon,inputIcons});
 c.AppNameOrder=qmlLibrary('data/AppNameOrder.js',{Pinyin:qmlLibrary('data/PinyinData.js')});
 c.storeState=()=>({hidden:[]});c.Cat.isHidden=(id,state)=>state.hidden.includes(id);
 for(const n of ['settingsAppRows','visibilityLabel','sourceVisibilityLabel']) vm.runInContext(fn(n),c);
@@ -94,7 +96,13 @@ const following=c.choicePage(c.pageFor('preferences').rows[2]).rows;
 assert(following[0].checked);assert.equal(following[1].label,'English');assert(!following[1].checked);
 c.sources=[{id:'hdmi',label:'HDMI 1'}];c.sourcePref=()=>({name:'Console'});
 c.changeSource=(id,key,value)=>{c.sourceChange=[id,key,value];};
-const [visibility,rename]=c.pageFor('source:hdmi').rows;
+const [visibility,rename,icon]=c.pageFor('source:hdmi').rows;
+const inputChoices=c.choicePage(icon).rows;
+assert(inputChoices[0].checked);
+inputChoices.find(row=>row.label==='Game Console').pick();
+assert.deepEqual(c.sourceChange,['hdmi','icon','gameconsole']);
+inputChoices[0].pick();
+assert.deepEqual(c.sourceChange,['hdmi','icon','']);
 assert.equal(visibility.label,'Visibility');assert.deepEqual(Array.from(visibility.choices),['Automatic','On','Off']);
 const sourceOptions=c.choicePage(visibility).rows;
 assert.deepEqual(Array.from(sourceOptions,row=>row.label),['Automatic','Shown','Hidden']);
@@ -115,9 +123,17 @@ c.sources[0].connected=true;c.sourcePref=()=>({});
 assert.equal(c.pageFor('sources').rows[0].note,'“HDMI 1”已连接。');
 c.Ui.text=englishText;
 assert.equal(c.pageFor('about').rows[0].value,'2.1');
+vm.runInContext(fn('systemPage'),c);
+vm.runInContext(fn('companionSettingsPage'),c);
+for(const [paired,connected,outer,inner] of [[false,false,'Not Paired','Not Paired'],[true,false,'Paired','Not Connected'],[true,true,'Paired','Connected']]){
+    c.companionSettings={enabled:true,paired,connected};c.companionCameras=[];c.companionScenes=[];
+    assert.equal(c.pageFor('system').rows[1].value,outer);
+    assert.equal(c.pageFor('companion-settings').rows[0].value,inner);
+}
+c.companionSettings={enabled:true,paired:true,connected:true};
 for(const asHome of [false,true]){
     c.asHome=asHome;
-    const system=c.pageFor('system').rows;
+    const system=c.pageFor('system').rows.slice(2);
     assert.deepEqual(Array.from(system,r=>r.label),['Open System Settings','Open System Home']);
     assert.equal(system[0].act,c.openTvSettings);assert.equal(system[1].act,c.openSystemHome);
     assert(!system[1].note);
@@ -130,7 +146,10 @@ assert.equal(desktopRows[0].group,'Icon Sources');assert.equal(desktopRows[0].la
 c.onTv=true;
 const appRows=c.pageFor('apps').rows, resources=appRows.slice(0,3);
 assert.deepEqual(Array.from(resources,r=>r.label),['Update Icon Resources','App Store','Built-in']);
-assert.deepEqual(Array.from(appRows.slice(3),r=>r.label),['External Media Information','Swipe Up Hint']);
+assert.deepEqual(Array.from(appRows.slice(3),r=>r.label),['External Media Information','Swipe Up Hint','Cache Expiration']);
+assert.deepEqual(Array.from(appRows[5].choices,appRows[5].format),['2 Hours','1 Day','3 Days','7 Days','30 Days']);
+appRows[5].choose(720);
+assert.equal(c.prefs.shelfCacheHours,720);
 assert.equal(appRows[3].group,'Top Shelf');
 assert(!appRows[3].note);
 c.updateApps=()=>{};

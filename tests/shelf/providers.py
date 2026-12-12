@@ -47,6 +47,59 @@ class Providers(unittest.TestCase):
         with patch.object(p, "http_json", return_value={"items": []}):
             self.assertEqual(p.spotify_shelf("test")["sections"], [])
 
+    def test_spotify_offline_week(self):
+        app = "spotify-beehive"
+        with tempfile.TemporaryDirectory() as d, patch.object(p, "NATIVE", {}), \
+                patch.object(p.os, "chown", create=True), patch.object(p.time, "time") as clock, \
+                patch.object(p, "read_custom") as read, patch.object(p, "urlopen") as request:
+            root = Path(d)
+            (root / "spotify-session.json").write_text("{}")
+            def refresh(age):
+                clock.return_value = 1000000 + age
+                p.publish(root)
+                return json.loads((root / "shelf-content.json").read_text())
+            read.return_value = {"kind": "sectioned", "sections": [
+                {"items": [{"card": "https://example.org/a"}]}]}
+            response = request.return_value.__enter__.return_value
+            response.headers = {}
+            response.read.return_value = b"\xff\xd8\xfftest"
+            first = refresh(0)
+            cover, = (root / "spotify-covers").iterdir()
+            self.assertEqual(first["apps"][app]["sections"][0]["items"][0]["card"], cover.as_uri())
+            read.return_value = {"kind": "sectioned", "sections": []}
+            self.assertEqual(refresh(5000), first)
+            read.side_effect = OSError()
+            self.assertEqual(refresh(6 * 86400), first)
+            read.side_effect = HTTPError("", 401, "expired", {}, None)
+            self.assertEqual(refresh(7 * 86400), first)
+            self.assertTrue(cover.exists())
+            self.assertEqual(refresh(7 * 86400 + 1)["apps"][app]["sections"], [])
+            self.assertFalse(cover.exists())
+
+    def test_cache_expiration(self):
+        for hours in (2,24,72,168,720):
+            with self.subTest(hours=hours), tempfile.TemporaryDirectory() as d, \
+                    patch.object(p, "NATIVE", {"amazon":"sectioned"}), \
+                    patch.object(p.os, "chown", create=True), patch.object(p.time, "time") as clock, \
+                    patch.object(p, "read_native") as read, patch.object(p, "urlopen") as request:
+                root = Path(d)
+                response = request.return_value.__enter__.return_value
+                response.headers = {}
+                response.read.return_value = b"\xff\xd8\xfftest"
+                p.update_cache(root, {"hours":hours,"images":["w1280/example.jpg","../invalid"]})
+                self.assertEqual(len(json.loads((root / "shelf-images.json").read_text())), 1)
+                clock.return_value = 1000000
+                read.return_value = {"kind":"sectioned","sections":[{"items":[{"card":"https://example.org/a"}]}]}
+                p.publish(root)
+                cover, = (root / "shelf-covers").iterdir()
+                read.side_effect = OSError()
+                clock.return_value += hours * 3600
+                p.publish(root)
+                self.assertTrue(cover.exists())
+                clock.return_value += 1
+                p.publish(root)
+                self.assertFalse(cover.exists())
+
     def test_snapshot(self):
         with tempfile.TemporaryDirectory() as d, patch.object(p, "NATIVE", {"app":"sectioned"}), patch.object(p.os,"chown",create=True):
             root = Path(d)
@@ -62,6 +115,9 @@ class Providers(unittest.TestCase):
             (root / "shelf-providers.json").write_text('{"app":{"type":"json","url":"https://example.org"}}')
             with patch.object(p, "read_custom", return_value=initial): p.publish(root)
             with patch.object(p, "read_custom", side_effect=HTTPError("",401,"unauthorized",{},None)): p.publish(root)
+            self.assertEqual(read()["sections"], initial["sections"])
+            (root / "shelf-providers.json").write_text('{"app":{"type":"json","url":"https://other.example.org"}}')
+            with patch.object(p, "read_custom", side_effect=OSError()): p.publish(root)
             self.assertEqual(read(), empty)
 
 
