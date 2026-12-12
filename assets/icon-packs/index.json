@@ -1,0 +1,145 @@
+{
+  "id": "tvos-suite",
+  "schemaVersion": 1,
+  "apps": {
+    "amazon": {
+      "colors": [
+        "#007aff",
+        "#007aff"
+      ],
+      "mark": "amazon/mark.png",
+      "planes": [
+        "amazon/layer-0.png",
+        "amazon/layer-1.png"
+      ],
+      "tile": "amazon/tile.png"
+    },
+    "com.apple.applemusic": {
+      "colors": [
+        "#202020",
+        "#080808"
+      ],
+      "mark": "com.apple.applemusic/mark.png",
+      "planes": [
+        "com.apple.applemusic/layer-0.png",
+        "com.apple.applemusic/layer-1.png"
+      ],
+      "tile": "com.apple.applemusic/tile.png"
+    },
+    "com.apple.appletv": {
+      "colors": [
+        "#2b2b2b",
+        "#1c1c1c"
+      ],
+      "mark": "com.apple.appletv/mark.png",
+      "planes": [
+        "com.apple.appletv/layer-0.png",
+        "com.apple.appletv/layer-1.png"
+      ],
+      "tile": "com.apple.appletv/tile.png"
+    },
+    "com.disney.disneyplus-prod": {
+      "colors": [
+        "#063648",
+        "#0f7f90"
+      ],
+      "mark": "com.disney.disneyplus-prod/mark.png",
+      "planes": [
+        "com.disney.disneyplus-prod/layer-0.png",
+        "com.disney.disneyplus-prod/layer-1.png"
+      ],
+      "tile": "com.disney.disneyplus-prod/tile.png"
+    },
+    "com.haystacktv.app": {
+      "colors": [
+        "#d73728",
+        "#d73728"
+      ],
+      "mark": "com.haystacktv.app/mark.png",
+      "planes": [
+        "com.haystacktv.app/layer-0.png",
+        "com.haystacktv.app/layer-1.png"
+      ],
+      "tile": "com.haystacktv.app/tile.png"
+    },
+    "com.iq.app.iqiyiapp": {
+      "tile": "com.iq.app.iqiyiapp/tile.png"
+    },
+    "com.limelight.webos": {
+      "colors": [
+        "#555c64",
+        "#555c64"
+      ],
+      "mark": "com.limelight.webos/mark.png",
+      "planes": [
+        "com.limelight.webos/layer-0.png",
+        "com.limelight.webos/layer-1.png"
+      ],
+      "tile": "com.limelight.webos/tile.png"
+    },
+    "com.microsoft.xbox": {
+      "splash": "com.microsoft.xbox/splash.png"
+    },
+    "com.peacock.tv": {
+      "splash": "com.peacock.tv/splash.jpg"
+    },
+    "com.retroarch.webos": {
+      "tile": "com.retroarch.webos/tile.png"
+    },
+    "com.wbd.stream": {
+      "splash": "com.wbd.stream/splash.jpg"
+    },
+    "com.webos.app.discovery": {
+      "colors": [
+        "#0090f8",
+        "#1763eb"
+      ],
+      "mark": "com.webos.app.discovery/mark.png",
+      "planes": [
+        "com.webos.app.discovery/layer-0.png",
+        "com.webos.app.discovery/layer-1.png"
+      ],
+      "tile": "com.webos.app.discovery/tile.png"
+    },
+    "hulu": {
+      "splash": "hulu/splash.png"
+    },
+    "netflix": {
+      "colors": [
+        "#ffffff",
+        "#ffffff"
+      ],
+      "mark": "netflix/mark.png",
+      "planes": [
+        "white-base.png",
+        "netflix/layer-1.png"
+      ],
+      "tile": "netflix/tile.png"
+    },
+    "spotify-beehive": {
+      "colors": [
+        "#191414",
+        "#191414"
+      ],
+      "mark": "spotify-beehive/mark.png",
+      "planes": [
+        "spotify-beehive/layer-0.png",
+        "spotify-beehive/layer-1.png",
+        "spotify-beehive/layer-2.png"
+      ],
+      "tile": "spotify-beehive/tile.png"
+    },
+    "youtube.leanback.v4": {
+      "colors": [
+        "#ffffff",
+        "#ffffff"
+      ],
+      "mark": "youtube.leanback.v4/mark.png",
+      "planes": [
+        "white-base.png",
+        "youtube.leanback.v4/layer-1.png"
+      ],
+      "tile": "youtube.leanback.v4/tile.png"
+    }
+  }
+}

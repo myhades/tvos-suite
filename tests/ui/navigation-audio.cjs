@@ -1,0 +1,72 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const source = fs.readFileSync(path.join(__dirname, '../../app/ui/NavigationFeedback.qml'), 'utf8');
+const events = [];
+let now = 1000;
+const ctx = vm.createContext({
+    previous: null, lastFocus: 0, route: '', menuDepth: 0, selection: 'tile0', focusX: 0.5,
+    focusCue: 'focus_change_app_icon', silent: false, Date: {now: () => now},
+    player: {play: (...args) => events.push(args)}
+});
+for (const name of ['focusSound', 'settingsStep', 'settle']) {
+    const start = source.indexOf('    function ' + name + '(');
+    assert.notEqual(start, -1);
+    vm.runInContext(source.slice(start, source.indexOf('\n    }', start) + 6), ctx);
+}
+
+const icon = ctx.focusCue;
+ctx.settle();
+assert.equal(events.length, 0);
+ctx.selection = 'tile1'; ctx.settle();
+assert.deepEqual(events.at(-1), [icon, 1, 1]);
+now += 60; ctx.focusX = 0; ctx.selection = 'tile2'; ctx.settle();
+const [, left, right] = events.at(-1);
+assert.ok(left < 1 && left > right && right > 0);
+now += 20; ctx.selection = 'tile3'; ctx.settle();
+assert.equal(events.length, 2);
+now += 480; ctx.focusX = 1; ctx.selection = 'tile4'; ctx.settle();
+assert.equal(events.at(-1)[2], 1);
+assert.ok(events.at(-1)[1] < 1);
+function expectTransition(state, expected) {
+    now += 500;
+    const start = events.length;
+    Object.assign(ctx, state);
+    ctx.settle();
+    assert.deepEqual(events.slice(start).map(([cue]) => cue), expected);
+}
+const small = 'focus_change_small';
+for (const route of ['', '/folder']) {
+    expectTransition({route}, []);
+    expectTransition({menuDepth: 1, selection: 'row0', focusCue: small}, []);
+    expectTransition({selection: 'row1'}, [small]);
+    expectTransition({menuDepth: 2, selection: 'row0'}, []);
+    expectTransition({selection: 'row1'}, [small]);
+    expectTransition({menuDepth: 1}, []);
+    expectTransition({menuDepth: 0, selection: 'tile4', focusCue: icon}, []);
+}
+expectTransition({route: ''}, []);
+expectTransition({menuDepth: 1, selection: 'row0', focusCue: small}, []);
+expectTransition({menuDepth: 2}, []);
+expectTransition({menuDepth: 0, selection: 'tile4', focusCue: icon}, []);
+expectTransition({menuDepth: 1, selection: 'row0', focusCue: small}, []);
+expectTransition({menuDepth: 0, route: '/settings/top'}, []);
+expectTransition({selection: 'row2'}, [small]);
+expectTransition({route: '/settings/top/apps', selection: 'row0'}, []);
+expectTransition({selection: 'row1'}, [small]);
+expectTransition({route: '/settings/top', selection: 'row2'}, []);
+expectTransition({route: '', selection: 'tile4', focusCue: icon}, []);
+expectTransition({route: '/film/0/details', selection: 'button0', focusCue: small}, []);
+expectTransition({selection: 'button1'}, [small]);
+expectTransition({route: '/film/1/details', selection: 'button0'}, []);
+const beforeSilent = events.length;
+ctx.silent = true; ctx.selection = 'tile5'; ctx.settle();
+ctx.silent = false; ctx.settle();
+assert.equal(events.length, beforeSilent);
+ctx.settingsStep(true); ctx.settingsStep(false);
+assert.deepEqual(events.slice(beforeSilent), [['navigation_push', 1, 1], ['navigation_pop', 1, 1]]);
+ctx.silent = true; ctx.settingsStep(true);
+assert.equal(events.length, beforeSilent + 2);
+console.log('PASS: focus spacing, gain and stereo balance, silent context menus, page navigation and focus restoration');

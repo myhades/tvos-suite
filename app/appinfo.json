@@ -1,0 +1,14 @@
+{
+  "id": "com.myhades.tvossuite",
+  "version": "1.0.5",
+  "vendor": "myhades",
+  "type": "qml",
+  "main": "app/main.qml",
+  "title": "tvos-suite",
+  "icon": "assets/ui/launcher/icon.png",
+  "largeIcon": "assets/ui/launcher/icon-large.png",
+  "noSplashOnLaunch": true,
+  "spinnerOnLaunch": false,
+  "handlesRelaunch": true,
+  "appCategory": ["home"]
+}

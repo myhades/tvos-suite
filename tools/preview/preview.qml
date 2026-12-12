@@ -1,0 +1,304 @@
+import QtQuick 2.9
+import "../../app/home"
+import "../../app/ui"
+import QtQuick.Window 2.3
+import "../../app/data/Catalog.js" as Cat
+import "../../app/data/Store.js" as Store
+
+/* Desktop preview (qmlscene preview.qml): Home in a window scaled to fit, with local system-service stubs.
+   Scripted runs for checking layouts: --steps="keys:Right,Right wait:800 shot:/path.png ..." —
+   steps run in order, then the preview quits. */
+Window {
+    id: win
+    readonly property bool scripted: Qt.application.arguments.some(function(a) { return a.indexOf('--steps=') === 0; })
+    readonly property real targetWidth: 2560 / Screen.devicePixelRatio
+    readonly property real windowedWidth: Math.min(targetWidth, Screen.desktopAvailableWidth - 32, (Screen.desktopAvailableHeight - 72) * 16 / 9)
+    width: snapshot ? windowedWidth : 960
+    height: snapshot ? windowedWidth * 9 / 16 : 540
+    visibility: snapshot && !scripted && Qt.application.arguments.indexOf('--windowed') < 0 ? Window.FullScreen : Window.Windowed
+    color: 'black'
+    title: 'tvos-suite - Local Preview (' + captureWidth + '×' + captureWidth*9/7 + ', ' + captureHz + ' Hz)'
+    readonly property var snapshot: typeof tvSnapshot === 'undefined' ? null : tvSnapshot
+    readonly property var home: player.item
+    // F4 compares the current Home artwork as if it belonged to an external application.
+    property bool compareOverlay: Qt.application.arguments.indexOf('--sampled-overlay') >= 0
+    property int captureHz: Qt.application.arguments.indexOf('--sample-hz=20') >= 0 ? 20 : Qt.application.arguments.indexOf('--sample-hz=24') >= 0 ? 24 : Qt.application.arguments.indexOf('--sample-hz=30') >= 0 ? 30 : 36
+    property int captureWidth: Qt.application.arguments.indexOf('--sample-width=56') >= 0 ? 56 : Qt.application.arguments.indexOf('--sample-width=112') >= 0 ? 112 : 168
+    Shortcut { sequence: "F12"; onActivated: win.captureWidth = win.captureWidth === 168 ? 112 : win.captureWidth === 112 ? 56 : 168 }
+    Shortcut { sequence: "F3"; onActivated: win.captureHz = 20 }
+    Shortcut { sequence: "Shift+F3"; onActivated: win.captureHz = 24 }
+    Shortcut { sequence: "Ctrl+F3"; onActivated: win.captureHz = win.captureHz === 30 ? 36 : 30 }
+    Shortcut { sequence: "F4"; onActivated: {
+        if (!home || !home.shellWindow) return;
+        if (home.externalCenter || home.centerShade>0) home.toggleControlCenter();
+        else home.shellWindow.present();
+    } }
+    Shortcut { sequence: "F5"; enabled: !!win.snapshot; onActivated: previewHost.reload(home && home.apps[home.selected] ? home.apps[home.selected].id : '') }
+    Shortcut { sequence: "F6"; onActivated: if (home && home.away) win.returnFromDemo(); else win.previewLaunch() }
+    Shortcut {
+        sequence: "Shift+F12"
+        onActivated: if (home && !home.wakeScreenSaver()) home.tryScreenSaver("")
+    }
+    Shortcut { sequence: "F10"; onActivated: if (home) home.replayArrival() }
+    function previewLaunch() {
+        if (!home || home.settingsOpenNow()) return;
+        var app = home.folderGrid.shown ? home.folderGrid.members[home.folderGrid.selected] : home.apps[home.selected];
+        if (!app || app.folder) return;
+        if (app.id === Cat.SETTINGS_ID) home.openSettings();
+        else home.launch(app);
+    }
+    function returnFromDemo() {
+        if (!home || !home.away) return;
+        home.relaunch({t: Date.now()});
+        home.forceActiveFocus();
+    }
+    Shortcut { sequence:"F9"; onActivated:win.toggleMediaDemo() }
+    function toggleMediaDemo() {
+        if (!home) return;
+        home.previewMedia=!home.previewMedia;
+        home.media=home.previewMedia ? {active:true,audioOnly:true,playing:true,id:'preview',app:'spotify-beehive',sampledAt:Date.now(),duration:214000,position:107000,name:'tvos-suite',title:'Playback Study',artist:'tvos-suite'} : {};
+    }
+    property int previewVolume: 35
+    property int requestedVolume: previewVolume
+    Timer {
+        id: volumeReply
+        interval: 230
+        onTriggered: {
+            win.previewVolume = win.requestedVolume;
+            if (win.home) win.home.updateVolume(win.previewVolume / 100, false);
+        }
+    }
+    function volumeStep(delta,receiver) {
+        if (!home) return;
+        requestedVolume = Math.max(0, Math.min(100, (volumeReply.running && receiver ? requestedVolume : previewVolume) + delta * 2));
+        if (receiver) volumeReply.restart();
+        else {
+            volumeReply.stop();
+            previewVolume = requestedVolume;
+        }
+        home.displayVolume(previewVolume / 100, delta, receiver, false, receiver);
+    }
+    Shortcut { sequence: "]"; onActivated: win.volumeStep(1,false) }
+    Shortcut { sequence: "["; onActivated: win.volumeStep(-1,false) }
+    Shortcut { sequence: "Ctrl+]"; onActivated: win.volumeStep(1,true) }
+    Shortcut { sequence: "Ctrl+["; onActivated: win.volumeStep(-1,true) }
+    Shortcut { sequence: "F7"; onActivated: if (home) home.showNotification('screenshot','','') }
+    function debugDoorbell() {
+        if (!home) return;
+        var event = previewDoorbell.readEvent();
+        if (event) home.ringDoorbell(event);
+    }
+    Shortcut { sequence: "F8"; onActivated: win.debugDoorbell() }
+    Shortcut { sequence: "F11"; onActivated: win.visibility === Window.FullScreen ? win.showNormal() : win.showFullScreen() }
+
+    QtObject {
+        id: lunaStub
+        property int sleepMinutes: 0
+        property double sleepUntil: 0
+        function readRoutes(done) { done(win.snapshot && win.snapshot.routes || {}); }
+        function call(uri, payload, done) {
+            if (!done) return;
+            if (uri === 'luna://com.webos.service.connectionmanager/getStatus') {
+                done(win.snapshot && win.snapshot.networkStatus || {returnValue:false});
+            } else if (uri === 'luna://com.webos.service.connectionmanager/getinfo') {
+                done(win.snapshot && win.snapshot.networkInfo || {returnValue:false});
+            } else if (uri === 'luna://com.webos.service.tvReservationAgent/timer/sleep/add') {
+                sleepMinutes=Number(payload.sleepTimeMinute); sleepUntil=sleepMinutes ? Date.now()+sleepMinutes*60000 : 0;
+                done({returnValue:true});
+            } else if (uri === 'luna://com.webos.service.tvReservationAgent/timer/sleep/getRemainTime') {
+                var left=Math.max(0,Math.ceil((sleepUntil-Date.now())/1000));
+                done({returnValue:true,sleepTimeMinute:Math.floor(left/60),sleepTimeSecond:left%60});
+            } else if (payload.category === 'time' && uri.indexOf('com.webos.settingsservice/')>=0) {
+                var supported=win.snapshot && win.snapshot.sleepDurations || [120,60,30,15];
+                if (uri.endsWith('/getSystemSettingDesc')) {
+                    done({returnValue:true,results:[{values:{arrayExt:supported.map(function(m){return {value:String(m)};})}}]});
+                } else if (uri.endsWith('/getSystemSettings')) {
+                    done({returnValue:true,settings:{sleepTimer:sleepUntil>Date.now() ? String(sleepMinutes) : 'off'}});
+                } else if (uri.endsWith('/setSystemSettings')) {
+                    var value=payload.settings.sleepTimer, minutes=Number(value);
+                    if (value!=='off' && supported.indexOf(minutes)<0) { done({returnValue:false}); return; }
+                    sleepMinutes=minutes || 0; sleepUntil=Date.now()+60000*sleepMinutes; done({returnValue:true});
+                } else done({returnValue:false});
+            } else if (uri === 'luna://com.webos.applicationManager/launch' && home &&
+                       payload.id === home.appId && payload.params && payload.params.activateType === 'network') {
+                home.away=false;
+                home.interruptLaunchCover();
+                home.openNetworkSettings();
+                done({returnValue:true});
+            } else if (uri === 'luna://com.webos.applicationManager/launch' &&
+                       (payload.id === 'com.palm.app.settings' || payload.id === Cat.ESCAPE_ID || payload.id === 'com.webos.app.quicksettings')) {
+                done({returnValue:false, errorText:'webOS connection unavailable'});
+            } else if ((uri === 'luna://com.webos.applicationManager/launch' || uri === 'luna://airplay.service/showAirplayPage') &&
+                       home && home.externalCover) {
+                var id = payload.id;
+                if (id && win.snapshot && !home.installed[id] && !home.previewFrames[id]) {
+                    done({returnValue:false, errorText:'app not installed'});
+                    return;
+                }
+                home.away = true;
+                done({returnValue:true});
+            } else if (win.snapshot && uri === 'luna://com.webos.service.eim/getAllInputStatus') {
+                var inventory = win.snapshot.state.inputInventory || [];
+                done({returnValue: true, devices: inventory.map(function(d) {
+                    return { appId: d.id, label: d.label, id: d.port, connected: d.connected };
+                })});
+            } else if (win.snapshot && (uri === 'luna://com.webos.appInstallService/remove' ||
+                                        uri === 'luna://com.webos.appInstallService/dev/remove')) {
+                // Simulate an inventory notification for this preview session only.
+                var map = {}, installedApps = win.home.pendingInventory || win.home.installed;
+                Object.keys(installedApps).forEach(function (id) { if (id !== payload.id) map[id] = installedApps[id]; });
+                done({returnValue: true});
+                win.home.receiveInventory(map);
+            } else {
+                // The preview reads locale and clock from its snapshot; system actions stay local.
+                done({returnValue: false});
+            }
+        }
+    }
+
+    Loader {
+        id: player
+        active: false
+        width: 1920; height: 1080
+        readonly property bool widthLimited: win.width * height <= win.height * width
+        transformOrigin: Item.TopLeft
+        x: widthLimited ? 0 : (win.width - width * scale) / 2
+        y: widthLimited ? (win.height - height * scale) / 2 : 0
+        clip: true
+        scale: widthLimited ? win.width / width : win.height / height
+        focus: true
+        sourceComponent: Component {
+            Home {
+                id: launcher
+                shellWindow: previewShell.item
+                floatingHudHost: shellWindow && shellWindow.passiveActive ? shellWindow.controls : passiveHud
+                floatingHudPending: shellWindow && shellWindow.samplePending
+                floatingHudScene: shellWindow ? shellWindow.liveScene : null
+                Item { id: passiveHud; anchors.fill: parent; z:105 }
+                Loader {
+                    id: previewShell; anchors.fill: parent; z:112
+                    active: !!win.snapshot
+                    source: active ? "PreviewShell.qml" : ""
+                    onLoaded: {
+                        item.home = launcher;
+                        item.simulateHome = Qt.binding(function(){ return win.compareOverlay; });
+                        item.sampleColumns = Qt.binding(function(){ return win.captureWidth; });
+                        item.sampleHz = Qt.binding(function(){ return win.captureHz; });
+                    }
+                }
+                luna: lunaStub
+                appId: 'com.myhades.tvossuite'
+                version: 'preview'
+                companionAddress: typeof previewCompanionAddress === 'undefined' ? "" : previewCompanionAddress
+                fallbackCameraImage: win.snapshot && win.snapshot.doorbellImage || ""
+                fallbackCameraStream: win.snapshot && win.snapshot.cameraStream || ""
+                cameraPlayer: Qt.platform.os==="windows" ? Qt.resolvedUrl("PreviewCamera.qml") : Qt.resolvedUrl("../../app/controlcenter/CameraVideo.qml")
+                launchParams: ({ focus: win.snapshot && win.snapshot.focus || '',
+                                 activateType: Qt.application.arguments.indexOf('--control-center') >= 0 ? 'controlCenter' :
+                                               Qt.application.arguments.indexOf('--settings') >= 0 ? 'settings' : '' })
+                tvLanguage: win.snapshot ? win.snapshot.language : Qt.locale().name.replace('_', '-')
+                tvRegion: win.snapshot && win.snapshot.region || 'US'
+                tvTimeFormat: win.snapshot && win.snapshot.timeFormat || 'HH12'
+                previewFrames: win.snapshot && win.snapshot.appFrames || ({})
+                previewTasks: win.snapshot && win.snapshot.recentApps || []
+                previewReturn: win.returnFromDemo
+                watchInventory: false
+                loadPreviewIcons: win.snapshot ? function () { return previewHost.readIcons(); } : null
+                installed: win.snapshot ? win.snapshot.installed : null
+                shelfOverrides: win.snapshot && win.snapshot.shelfOverrides || ({})
+                shelfFeedFile: win.snapshot && win.snapshot.shelfFeedFile || ''
+                aerialPlayer: win.snapshot && Qt.platform.os==='windows' ? Qt.resolvedUrl('PreviewAerial.qml') : Qt.resolvedUrl('../../app/screensaver/AerialPlayer.qml')
+                snoopyPlayer: Qt.resolvedUrl('PreviewAerial.qml')
+                snoopySource: typeof previewSnoopy !== 'undefined' ? previewSnoopy : null
+                saverDirectory: Qt.resolvedUrl('../../.preview/screensaver')
+                downloadAerial: win.snapshot ? function(id,token){previewHost.downloadAerial(id,token);} : null
+                customIconFolder: Qt.resolvedUrl('../../.preview/custom/icons/')
+                pointerEnabled: !win.scripted
+                focus: true
+            }
+        }
+        onLoaded: item.forceActiveFocus()
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.MiddleButton
+        preventStealing: true
+        onPressed: if (win.home) win.home.homeDown()
+        onDoubleClicked: if (win.home) win.home.homeDown()
+        onReleased: if (win.home) win.home.homeUp()
+        onCanceled: if (win.home) win.home.cancelHomeGesture()
+    }
+    onActiveChanged: if (!active && home) home.cancelHomeGesture()
+
+    // ---- Scripted steps ----
+    property var steps: []
+    function keyCode(name) {
+        return { Center: Qt.Key_F2, Left: Qt.Key_Left, Right: Qt.Key_Right, Up: Qt.Key_Up, Down: Qt.Key_Down, Ok: Qt.Key_Return, Back: Qt.Key_Escape }[name];
+    }
+    Timer {
+        id: runner
+        interval: 10
+        onTriggered: {
+            if (!win.steps.length) { Qt.quit(); return; }
+            var step = win.steps.shift(), kind = step.split(':')[0], arg = step.slice(kind.length + 1);
+            interval = 10;
+            if (kind === 'wait') interval = parseInt(arg, 10);
+            else if (kind === 'keys') {
+                arg.split(',').forEach(function (k) { driver.queue.push(k); });
+                driver.start();
+                interval = arg.split(',').length * 180 + 50;
+            } else if (kind === 'js') { eval(arg); }
+            else if (kind === 'menu') {
+                // menu:3 = Quit / Edit / Delete (a running app), menu:2 = Edit / Delete, beside the selected app.
+                var rows = [{ id: 'edit', label: Ui.text('Edit Home Screen'), glyph: 'edit' }, { id: 'delete', label: Ui.text('Delete App'), glyph: 'delete', red: true }];
+                if (arg === '3') rows.unshift({ id: 'quit', label: Ui.text('Quit App'), glyph: 'quit' });
+                home.menuApp = home.apps[home.selected];
+                home.showMenu(rows);
+                interval = 500;
+            }
+            else if (kind === 'shot' || kind === 'windowshot') {
+                var path = arg;
+                // Include overlay siblings in windowshot. Wait for the saved frame before the next input.
+                var surface = kind === 'windowshot' ? win.contentItem : home;
+                if (!surface.grabToImage(function (result) {
+                    if (!result.saveToFile(path)) { console.error('Could not save frame', path); Qt.exit(1); return; }
+                    runner.start();
+                })) { console.error('Could not capture frame', path); Qt.exit(1); }
+                return;
+            }
+            start();
+        }
+    }
+    Timer {
+        id: driver
+        interval: 180
+        repeat: true
+        property var queue: []
+        onTriggered: {
+            if (!queue.length) { stop(); return; }
+            var k = queue.shift();
+            if (k === 'Hold') { home.openAppMenu(); return; }
+            var code = win.keyCode(k);
+            // Straight into Home's key handlers (qmlscene has no key injection from scripts).
+            if (!home.centerPress(code,false)) home.keyDown(code,false);
+            if (!home.centerRelease(code,false)) home.keyUp(code,false);
+        }
+    }
+    Component.onCompleted: {
+        if (snapshot) {
+            Cat.DATA_DIR = snapshot.dataPath;
+            if (Store.get('previewSeed', '') !== snapshot.id) {
+                Object.keys(snapshot.state).forEach(function(key) { Store.set(key, snapshot.state[key]); });
+                Store.set('previewSeed', snapshot.id);
+            } else if (snapshot.state.tmdb && Store.get('previewMediaRoot', '') !== snapshot.mediaRoot) {
+                Store.set('tmdb', snapshot.state.tmdb);
+            }
+            if (Store.get('previewMediaRoot', '') !== snapshot.mediaRoot)
+                Store.set('previewMediaRoot', snapshot.mediaRoot);
+        }
+        player.active = true;
+        var env = Qt.application.arguments.filter(function (a) { return a.indexOf('--steps=') === 0; })[0];
+        if (env) { steps = env.slice(8).split(' ').filter(function (s) { return s; }); runner.start(); }
+    }
+}

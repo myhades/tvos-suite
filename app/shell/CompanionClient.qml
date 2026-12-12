@@ -1,0 +1,110 @@
+import QtQuick 2.9
+
+QtObject {
+    id: client
+    property string address
+    property bool busy: false
+    property var pairing: null
+    property string dismissedPairing: ""
+    property var catalog: null
+    property string catalogKey: ""
+    property var settings: null
+    property int updateGeneration: 0
+    signal notification(var event)
+    signal doorbell(var event)
+
+    onPairingChanged: {
+        pairingTimeout.stop();
+        if (pairing) {
+            var remaining = pairing.remainingMs === undefined ? 60000 : pairing.remainingMs;
+            pairingTimeout.interval = Math.max(1, Math.min(60000, remaining));
+            pairingTimeout.start();
+        }
+    }
+
+    function request(path, payload, complete) {
+        if (!address) return;
+        var req = new XMLHttpRequest();
+        req.onreadystatechange = function() {
+            if (req.readyState !== XMLHttpRequest.DONE) return;
+            var result = null;
+            try { result = JSON.parse(req.responseText); } catch (e) {}
+            if (complete) complete(req.status === 200 ? result : null, result && result.error);
+        };
+        req.open(payload ? "POST" : "GET", address + path);
+        if (payload) req.setRequestHeader("Content-Type", "application/json");
+        req.send(payload ? JSON.stringify(payload) : "");
+    }
+
+    function update() {
+        if (busy) return;
+        busy = true;
+        var generation = updateGeneration;
+        request("/ui", null, function(state) {
+            busy = false;
+            if (generation !== updateGeneration) return;
+            if (!state) { pairing = null; return; }
+            var challenge = state.pairing && state.pairing.id !== dismissedPairing ? state.pairing : null;
+            if ((pairing || {}).id !== (challenge || {}).id) pairing = challenge;
+            if (JSON.stringify(state.settings) !== JSON.stringify(settings)) settings = state.settings || null;
+            var key = JSON.stringify(state.catalog);
+            if (key !== catalogKey) { catalogKey = key; catalog = state.catalog; }
+            (state.events || []).forEach(function(event) {
+                if (event.type === "doorbell") client.doorbell(event);
+                if (event.type === "notification") client.notification(event);
+            });
+        });
+    }
+
+    function configure(field, value, complete) {
+        updateSettings("/ui/settings", {field: field, value: value}, complete);
+    }
+
+    function unpair(complete) {
+        updateSettings("/ui/unpair", {}, complete);
+    }
+
+    function updateSettings(path, payload, complete) {
+        updateGeneration++;
+        request(path, payload, function(reply, error) {
+            updateGeneration++;
+            if (reply) {
+                settings = reply.settings;
+                if (!settings.enabled || path === "/ui/unpair") {
+                    pairing = null; catalog = null; catalogKey = "null";
+                }
+            }
+            complete(!!reply, error);
+        });
+    }
+
+    function cancel() {
+        if (!pairing) return;
+        dismissedPairing = pairing.id;
+        request("/ui/cancel", {id: pairing.id});
+        pairing = null;
+    }
+
+    function runScene(id, done) {
+        request("/ui/scene", {id: id}, function(reply) { if (reply && done) done(); });
+    }
+
+    function toggleAccessory(cameraId, id) {
+        request("/ui/accessory", {camera_id: cameraId, id: id});
+    }
+
+    function cameraSnapshot(id, payload, done) {
+        request("/ui/camera-snapshot/" + encodeURIComponent(id), payload, done);
+    }
+
+    property Timer pairingTimeout: Timer { onTriggered: client.cancel() }
+
+    property Timer poll: Timer {
+        interval: 400
+        running: client.address !== ""
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: client.update()
+    }
+}
+

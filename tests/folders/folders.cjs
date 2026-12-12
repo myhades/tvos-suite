@@ -1,0 +1,20 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const catalog = vm.createContext({});
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../../app/data/Catalog.js'), 'utf8').replace('.pragma library', ''), catalog);
+const folder = {id: 'folder:1', name: 'Movies', members: ['netflix', 'amazon']};
+const installed = {netflix: {}, amazon: {}};
+const state = {order: ['netflix', folder.id, 'amazon'], hidden: []};
+function arrange() { return catalog.arrange(installed, state, [], {folders: [folder]}); }
+let result = arrange();
+assert.equal(result.apps[0].id, folder.id);
+assert.equal(result.apps[0].members.length, 2);
+assert(result.candidates.some(a => a.id === 'amazon'));
+assert(!result.apps.some(a => a.id === 'amazon'));
+state.hidden.push('amazon');
+assert.equal(arrange().apps[0].members.length, 1);
+delete installed.netflix;
+assert(!arrange().apps.some(a => a.folder));
+console.log('PASS: folder placement, membership, hidden and uninstalled members');
