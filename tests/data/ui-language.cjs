@@ -41,9 +41,12 @@ for (const file of fs.readdirSync(app, {recursive: true}).filter(name => name.en
 }
 const ui = fs.readFileSync(path.join(app, 'ui/Ui.qml'), 'utf8');
 const appName = ui.match(/function appName\(app\) \{[\s\S]*?\n    \}/)[0];
-const display = vm.createContext({Catalog: {SETTINGS_ID: 'atlauncher.settings'}, text: key => messages.format('de', key)});
+const display = vm.createContext({spaced:messages.spaced, Catalog: {SETTINGS_ID: 'tvos-suite.settings'}, text: key => messages.format('de', key)});
 vm.runInContext(appName, display);
-assert.equal(display.appName({id: 'atlauncher.settings', name: 'Settings'}), 'Einstellungen');
+assert.equal(display.appName({id: 'tvos-suite.settings', name: 'Settings'}), 'Einstellungen');
 assert.equal(display.appName({id: 'third.party', name: 'Settings'}), 'Settings');
 assert.equal(display.appName({id: 'folder:1', name: 'Folder'}), 'Folder');
+assert.equal(messages.spaced('中文42号'), '中文\u200942\u2009号');
+assert.equal(messages.spaced('Sony 条形音响，4K'), 'Sony 条形音响，4K');
+assert.equal(messages.spaced('第0集'), '第\u20090\u2009集');
 console.log('PASS: language resolution, translation coverage, placeholders and original app names');

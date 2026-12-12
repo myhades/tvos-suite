@@ -1,23 +1,122 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const s=fs.readFileSync(require('path').join(__dirname, '../../app/home/Home.qml'),'utf8');
-function fn(n){let a=s.indexOf('function '+n+'('),b=s.indexOf('{',a),d=1,i=b+1;for(;d;i++){if(s[i]==='{')d++;if(s[i]==='}')d--;}return s.slice(a,i);}
+const handoffSource=fs.readFileSync(require('path').join(__dirname,'../../app/shell/AppHandoff.qml'),'utf8');
+function fn(n,source=s){let a=source.indexOf('function '+n+'(');assert(a>=0,n);let b=source.indexOf('{',a),d=1,i=b+1;for(;d;i++){if(source[i]==='{')d++;if(source[i]==='}')d--;}return source.slice(a,i);}
 const c={Cat:{SETTINGS_ID:"settings",ESCAPE_ID:"escape"}}; vm.createContext(c);
 const main=fs.readFileSync(require('path').join(__dirname,'../../app/main.qml'),'utf8');
 assert(!/luna:\s*luna\s*(?:\n|$)/.test(main),'Home.luna must not bind to itself');
 assert(/id:\s*lunaClient/.test(main)&&/luna:\s*lunaClient/.test(main));
+// Only a fully visible Home icon can supply the origin of an application launch.
+const layout=vm.createContext({width:1920,height:1080,settings:{open:false},carouselFull:false,
+    tileBounds:tile=>tile.bounds});
+vm.runInContext(fn('launchBounds'),layout);
+const tile={visible:true,opacity:1,bounds:{x:90,y:930,width:250,height:150}};
+assert.equal(layout.launchBounds(tile),tile.bounds);
+tile.bounds.y=1005;
+assert.equal(layout.launchBounds(tile),null);
+tile.bounds.y=930; layout.carouselFull=true;
+assert.equal(layout.launchBounds(tile),null);
 let launched;
 const settingsSounds=[];
-c.navigationFeedback={settingsStep:forward=>settingsSounds.push(forward)};
+c.away=false;
+c.previewReturn=false;
+c.installed={};
+const animated=[];
+c.handoff={openExternal(id, dispatch){animated.push(id);dispatch(1);}};
+c.appMotion={resolveLaunch(ticket, success, title, detail) {
+    assert.equal(ticket,1);
+    if (!success) alerts.push([title,detail]);
+    return true;
+}};
+c.navigationFeedback={applicationStep:forward=>settingsSounds.push(forward)};
 c.luna={call(uri,payload,done){launched={uri,payload};if(done)done({returnValue:true});}};
 c.Store={set(){}};
 c.Ui={text:(key,name)=>key.replace('%1',name),appName:app=>app.name};
 let alerts=[];
 c.confirmDialog={alert:(title,detail)=>alerts.push([title,detail])};
-for(const name of ['call','launch','launchTarget','reportFailure','serviceErrorDetail']) vm.runInContext(fn(name),c);
+for(const name of ['call','requestAppLaunch','launch','nonCardTarget','openTarget','launchTarget','reportFailure','serviceErrorDetail']) vm.runInContext(fn(name),c);
 c.launch({id:'netflix',name:'Netflix'});
 assert.equal(launched.uri,'luna://com.webos.applicationManager/launch');
 assert.equal(launched.payload.id,'netflix');
+assert.equal(launched.payload.noSplash,true);
+assert.equal(launched.payload.spinner,false);
 console.log('PASS: unambiguous QML service binding and launch dispatch');
+
+// A recent task starts its launch on selection, without waiting for expansion
+// or making the application launch sound. Home stays inside the switcher.
+{
+    const events=[];
+    const recents=vm.createContext({
+        appId:'launcher', previewReturn:false,
+        launchCover:{begin(id){events.push(['cover',id]);},generation:1},
+        switcher:{expand(){events.push('expand');},exitToHome(){events.push('home');}},
+        call(uri,data,done){events.push([uri,data.id,data.noSplash,data.spinner]);done({returnValue:true});}
+    });
+    recents.home=recents;
+    vm.runInContext(fn('requestAppLaunch'),recents);
+    vm.runInContext(fn('resumeTask',handoffSource),recents);
+    recents.resumeTask({id:'netflix'});
+    assert.deepEqual(events,[['cover','netflix'],'expand',['luna://com.webos.applicationManager/launch','netflix',true,false]]);
+    events.length=0;
+    recents.resumeTask({id:'launcher'});
+    assert.deepEqual(events,['home']);
+    const link={id:'amazon',launchPointId:'amazon_default',params:{contentTarget:'title-id'}};
+    recents.call=(uri,data)=>{assert.deepEqual(data.params,link.params);assert.equal(data.launchPointId,link.launchPointId);};
+    recents.requestAppLaunch(link);
+    assert(!Object.hasOwn(link,'noSplash'));
+}
+
+// A return uses the most recent foreground visit, even if another app
+// originally opened the cover. Old LS2 snapshot replies cannot replace its image.
+{
+    const returns=[];
+    let reply;
+    const ctx=vm.createContext({
+        home:{
+            appById:{kodi:{id:'kodi'}}, nonCardTarget:()=>false,
+            call(uri,params,done){reply=done;}
+        },
+        transition:{phase:'covered',covered:true,app:{id:'netflix'},serial:1,
+            returnExternal(...args){returns.push(args);}},
+        frameRecord:()=>({visit:7,id:'kodi'}),lastReturnVisit:3,nativeFrames:true,
+        knownFrame:id=>id+'.jpg',systemFrames:{}
+    });
+    for(const name of ['returnCard','readRecentFrame']) vm.runInContext(fn(name,handoffSource),ctx);
+    ctx.readRecentFrame(1,'netflix');
+    ctx.returnCard();
+    assert.equal(ctx.lastReturnVisit,7);
+    assert.equal(returns[0][0].id,'kodi');
+    assert.deepEqual(returns[0].slice(1),['kodi.jpg',true]);
+    ctx.transition.serial++;
+    reply({recentsAppList:[{appId:'netflix',cardSnapShotFilePath:'/old.jpg'}]});
+    assert.deepEqual(ctx.systemFrames,{});
+}
+
+// Land on the returning app's settled focus pose, even if another app was selected.
+{
+    const tile = {visible: true, departing: false};
+    const landing = {y: 800, height: 184};
+    let measuredFocus;
+    const state = vm.createContext({
+        settings: {open: false}, carouselFull: false, height: 1080, mode: 'home',
+        selected: 0, grid: false, apps: [{id: 'netflix'}, {id: 'kodi'}],
+        folderGrid: {shown: false}, launchTile: () => tile, row: () => 0,
+        setMode(next) { state.mode = next; }, drawerTravel: {stop() {}}, followFocus() {},
+        tileBounds(_, focused) {
+            if (!focused) return {y: 823, height: 150};
+            measuredFocus = state.selected;
+            return landing;
+        }
+    });
+    vm.runInContext(fn('returnTarget'), state);
+    assert.equal(state.returnTarget('kodi').bounds, landing);
+    assert.equal(measuredFocus, 1);
+    state.folderGrid = {shown: true, selected: 0, members: [{id: 'netflix'}, {id: 'kodi'}]};
+    assert.equal(state.returnTarget('kodi').tile, tile);
+    assert.equal(state.folderGrid.selected, 1);
+    state.tileBounds = () => ({y: 1054, height: 150});
+    assert.equal(state.returnTarget('kodi'), null);
+}
 
 const catalog=vm.createContext({});
 vm.runInContext(fs.readFileSync(require('path').join(__dirname,'../../app/data/Catalog.js'),'utf8').replace('.pragma library',''),catalog);
@@ -73,11 +172,16 @@ vm.runInContext(fn('openTvSettings'), c);
 c.openSettings = () => { launched = {local: true}; };
 c.launch({id: 'settings'});
 assert.equal(launched.payload.id, 'com.palm.app.settings');
+assert(!animated.includes('com.palm.app.settings'));
+c.launchTarget('System Home',{id:c.Cat.ESCAPE_ID});
+assert.equal(launched.payload.id,c.Cat.ESCAPE_ID);
+assert(!animated.includes(c.Cat.ESCAPE_ID));
 c.prefs.settingsDestination = 'Quick Settings';
 c.launch({id: 'settings'});
 assert.equal(launched.uri, 'luna://com.webos.applicationManager/launch');
 assert.equal(launched.payload.id, 'com.webos.app.quicksettings');
-assert.deepEqual(settingsSounds,[true,true]);
+assert(!animated.includes('com.webos.app.quicksettings'));
+assert.deepEqual(settingsSounds,[]);
 c.prefs.settingsDestination = 'Launcher Settings';
 c.launch({id: 'settings'});
 assert.equal(launched.local, true);
@@ -90,15 +194,15 @@ replies=[{returnValue:false,errorText:'app does not exist'}];
 c.launch({id:'netflix',name:'Netflix'});
 assert.deepEqual(alerts.pop(),['Unable to Open “Netflix”','This app isn’t installed.']);
 replies=[null];c.openTvSettings();
-assert.deepEqual(alerts.pop(),['Unable to Open “System Settings”','Unknown error.']);
+assert.deepEqual(alerts.pop(),['Unable to Open System Settings','Unknown error.']);
 c.prefs.settingsDestination='Quick Settings';
 replies=[{returnValue:false,errorText:'permission denied'}];c.launch({id:'settings'});
-assert.deepEqual(alerts.pop(),['Unable to Open “Quick Settings”','The TV didn’t allow this action.']);
+assert.deepEqual(alerts.pop(),['Unable to Open Quick Settings','The TV didn’t allow this action.']);
 replies=[{returnValue:false},{returnValue:true}];c.launch(receiver);assert.equal(alerts.length,0);
 replies=[{returnValue:false,errorText:'unsupported'},{}];c.launch(receiver);
 assert.deepEqual(alerts.pop(),['Unable to Open “AirPlay”','This TV doesn’t support this action.']);
 c.luna=null;c.openTvSettings();
-assert.deepEqual(alerts.pop(),['Unable to Open “System Settings”','Can’t connect to the TV service.']);
+assert.deepEqual(alerts.pop(),['Unable to Open System Settings','Can’t connect to the TV service.']);
 c.luna=service;
 assert.equal(c.serviceErrorDetail({errorText:'Application manager service not found'}),'Can’t connect to the TV service.');
 assert.equal(c.serviceErrorDetail({errorText:'Request timed out'}),'The TV didn’t respond.');
@@ -107,6 +211,10 @@ Object.assign(c, {mode: 'shelf', style: 'carousel', apps: [{id: 'netflix'}],
     shelfApp: 0, pill: 0, carouselFull: true, filmTurning: false, filmDetails: false, pagerIdle: {arm() {}},
     pressTarget: '', pressTimer: {restart() {}}});
 vm.runInContext(fn('press'), c);
+c.TopShelf=vm.createContext({});
+const pressedApps=[];
+c.launch=app=>pressedApps.push(app.id);
+vm.runInContext(fs.readFileSync(require('path').join(__dirname,'../../app/data/TopShelf.js'),'utf8').replace('.pragma library',''),c.TopShelf);
 c.shownScene = {appId: 'amazon', item: {name: 'Old title'}};
 c.press();
 assert.equal(c.pressTarget, '');
@@ -117,13 +225,13 @@ assert.equal(c.filmDetails, false);
 c.filmTurning = false;
 c.press();
 assert.equal(c.filmDetails, true);
-assert.equal(c.pressTimer.app, undefined);
+assert.deepEqual(pressedApps, []);
 c.pill = 1;
 c.press();
 assert.equal(c.pressTarget, 'info');
-assert.equal(c.pressTimer.app.id, 'netflix');
+assert.deepEqual(pressedApps, ['netflix']);
 c.pill = 0;
 c.press();
 assert.equal(c.pressTarget, 'play');
-assert.equal(c.pressTimer.app.id, 'netflix');
+assert.deepEqual(pressedApps, ['netflix','netflix']);
 console.log('PASS: settings destinations and displayed title actions');

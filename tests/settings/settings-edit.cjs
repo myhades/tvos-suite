@@ -23,9 +23,9 @@ Object.defineProperty(c,'editing',{get(){return !!this.dragScene;}});
 vm.createContext(c);for(const n of ['startVisualEdit','chooseEditApp','startEditing','finishEditing','moveGrabbedApp','editKey','keyDown','pageFor'])vm.runInContext(fn(n),c);
 c.candidates=[];c.isHidden=()=>false;c.onTv=true;
 c.iconRefresh={busy:false,begin(){this.busy=true;}};
-c.navigationFeedback={settingsStep(){}};
+c.navigationFeedback={applicationStep(){}};
 vm.runInContext(fn('updateIconResources'),c);
-Object.assign(c,{prefs:{},initial:'',version:'2.1',asHome:false,tmdbNotice:'',openTvSettings(){},restartIntoLgHome(){}});
+Object.assign(c,{prefs:{},initial:'',version:'2.1',asHome:false,tmdbNotice:'',openTvSettings(){},openSystemHome(){}});
 function qmlLibrary(file, imports={}) {
     const context=vm.createContext(imports);
     vm.runInContext(fs.readFileSync(require('path').join(__dirname,'../../app',file),'utf8').replace('.pragma library','').replace(/^\.import .*$/gm,''),context);
@@ -44,7 +44,7 @@ c.Ui.localizedLanguageName=tag=>c.Messages.format(c.Ui.language,({de:'German',en
 c.tvTimeFormat='HH24';c.clock={update(){}};c.onOff=v=>v?'On':'Off';
 vm.runInContext(fn('choicePage'),c);
 const pages=id=>c.pageFor(id).rows.map(r=>r.page);
-assert.deepEqual(Array.from(pages('top')),['preferences','accounts','av','sources','apps','system']);
+assert.deepEqual(Array.from(pages('top')),['preferences','accounts','av','saver','sources','remote','apps','network','system']);
 assert(c.pageFor('top').rows.every(r=>!r.note));
 assert.deepEqual(Array.from(c.pageFor('accounts').rows,r=>[r.group,r.label,!!(r.page||r.act||r.choices||r.input)]),
     [['Default','Add Default Profile',false],['Other','Add New Profile',false]]);
@@ -119,27 +119,27 @@ for(const asHome of [false,true]){
     c.asHome=asHome;
     const system=c.pageFor('system').rows;
     assert.deepEqual(Array.from(system,r=>r.label),['Open System Settings','Open System Home']);
-    assert.equal(system[0].act,c.openTvSettings);assert.equal(system[1].act,c.restartIntoLgHome);
-    assert.equal(!!system[1].note,asHome);
+    assert.equal(system[0].act,c.openTvSettings);assert.equal(system[1].act,c.openSystemHome);
+    assert(!system[1].note);
 }
 c.onTv=false;
-assert.deepEqual(Array.from(pages('top')),['preferences','accounts','av','apps']);
+assert.deepEqual(Array.from(pages('top')),['preferences','accounts','av','saver','remote','apps']);
 assert(pages('preferences').includes('about'));
 const desktopRows=c.pageFor('apps').rows;
 assert.equal(desktopRows[0].group,'Icon Sources');assert.equal(desktopRows[0].label,'App Store');
 c.onTv=true;
-const appRows=c.pageFor('apps').rows;
-assert.deepEqual(Array.from(appRows,r=>r.label),['Update Icon Resources','App Store','Built-in','Movies and Shows','Poster Number','Swipe Up Hint']);
-assert.deepEqual(Array.from(appRows.filter(r=>r.group),r=>[r.group,r.label]),[['Icon Sources','Update Icon Resources'],['Top Shelf','Movies and Shows']]);
-assert(appRows.filter(r => ['Movies and Shows','Poster Number'].includes(r.label)).every(r => !r.note));
+const appRows=c.pageFor('apps').rows, resources=appRows.slice(0,3);
+assert.deepEqual(Array.from(resources,r=>r.label),['Update Icon Resources','App Store','Built-in']);
+assert.deepEqual(Array.from(appRows.slice(3),r=>r.label),['External Media Information','Swipe Up Hint']);
+assert.equal(appRows[3].group,'Top Shelf');
+assert(!appRows[3].note);
 c.updateApps=()=>{};
-appRows[1].act();appRows[2].act();
+resources[1].act();resources[2].act();
 assert.equal(c.prefs.storeIcons,false);assert.equal(c.prefs.layeredArtwork,false);
-assert(!appRows.some(r=>r.label==='Edit Apps'));
-appRows[0].act();
+resources[0].act();
 assert(c.pageFor('apps').rows[0].busy && c.pageFor('apps').rows[0].readOnly);
 c.iconRefresh.busy=false;
-c.Cat.SETTINGS_ID='atlauncher.settings';
+c.Cat.SETTINGS_ID='tvos-suite.settings';
 c.candidates=[{id:c.Cat.SETTINGS_ID,name:'Settings'},
     {id:'z',name:'Zed'}, {id:'b',name:'白色'}, {id:'hidden',name:'AAA'},
     {id:'s2',name:'香港',systemEntry:true}, {id:'s1',name:'爱奇艺',systemEntry:true},
@@ -155,10 +155,10 @@ assert([...listed('apps'),...listed('lg-apps'),c.pageFor('apps').rows.at(-1)].ev
 vm.runInContext(fn('appPage'),c);
 c.runningIds=[];c.deletable=()=>true;
 const detail=c.pageFor('app:a').rows;
-assert.deepEqual(Array.from(detail,r=>r.label),['Visibility','Icon Source','Delete App']);
+assert.deepEqual(Array.from(detail,r=>r.label),['Visibility','Delete App','Icon Source','Top Shelf']);
 assert.equal(detail[0].value,'Shown');assert.equal(typeof detail[0].act,'function');
-assert(!detail[0].note && !detail[1].note && detail[1].readOnly && !detail[1].act && !detail[1].page);
-assert.equal(c.Messages.format('zh-Hans',detail[2].note,'Äpp'),'从电视上删除“Äpp”及其数据。');
+assert(!detail[0].note && !detail[2].note && detail[2].readOnly && detail[2].plain && detail[2].group==='Resources' && !detail[2].act && !detail[2].page);
+assert.equal(c.Messages.format('zh-Hans',detail[1].note,'Äpp'),'从电视上删除“Äpp”及其数据。');
 c.candidates=[];
 c.settings.open=true;
 c.startVisualEdit();assert(c.visualEdit&&!c.settings.open&&!c.editing);

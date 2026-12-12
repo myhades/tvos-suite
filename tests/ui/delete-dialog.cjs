@@ -19,7 +19,7 @@ const settle = {
     start() { this.running = true; },
     stop() { this.running = false; }
 };
-const dialog = vm.createContext({ settle, initialFocus: {stop() {}}, shown: false, notices: [], Ui: {text: key => key} });
+const dialog = vm.createContext({ settle, initialFocus: {stop() {}}, dismissed() {}, shown: false, notices: [], Ui: {text: key => key} });
 Object.defineProperty(dialog,'active',{get(){return !!this.prepared;}});
 Object.defineProperty(dialog,'singleButton',{get(){return this.actionRole==='notice';}});
 methods('ui/ConfirmDialog.qml', ['prepare', 'present', 'dismiss', 'alert', 'showNextNotice'], dialog);
