@@ -25,6 +25,7 @@ Item {
                                                : Math.pow(Math.max(0, 1 - host.titleMix / 0.50), 1.70)
     readonly property var selection: page.rows[rowIndex] || ({})
     readonly property int rowHeight: page.twoLineRows ? 120 : 66
+    function heightFor(index) { return page.rows[index] && page.rows[index].twoLine ? 120 : rowHeight; }
     readonly property int rowGap: 14
     readonly property int listOrigin: 173
     readonly property real navigationHeight: panel.height - listOrigin - 37
@@ -49,9 +50,10 @@ Item {
     function scrollFor(index, offset) {
         if (index < 0 || index >= rowOffsets.length) return 0;
         // At the lower stop, the second row below the focus is about 10% clipped. Mirror this at the top.
-        var buffer = 2 * (rowHeight + rowGap) - 0.10 * rowHeight;
+        var h = heightFor(index);
+        var buffer = 2 * (h + rowGap) - 0.10 * h;
         var top = topInset + rowOffsets[index];
-        var lowerStop = navigationHeight - rowHeight - buffer;
+        var lowerStop = navigationHeight - h - buffer;
         var visibleOffset = Math.max(top - lowerStop, Math.min(offset, top - buffer));
         return Math.max(0, Math.min(maxScroll, visibleOffset));
     }
@@ -125,7 +127,7 @@ Item {
             var shown = proportions[i];
             if (page.rows[i].group) y += (i === 0 ? 45 : 80) * shown;
             offsets.push(y);
-            y += (rowHeight + rowGap) * shown;
+            y += (heightFor(i) + rowGap) * shown;
         }
         return {offsets: offsets, end: y};
     }
@@ -194,7 +196,7 @@ Item {
                     delegate: Loader {
                         property int modelIndex: index
                         x: listWindow.sideBleed; y: panel.rowOffsets[index] || 0
-                        width: panel.listWidth; height: panel.rowHeight
+                        width: panel.listWidth; height: panel.heightFor(index)
                         opacity: {
                             var progress = Math.max(0, ((panel.proportions[index] || 0) - 0.35) / 0.65);
                             return progress * progress * (3 - 2 * progress);
@@ -249,15 +251,16 @@ Item {
                             Loader {
                                 id: leading
                                 anchors.verticalCenter: parent.verticalCenter
-                                active: !!row.info.symbol || !!row.info.colorChip
+                                active: !!row.info.symbol || !!row.info.imageMask || !!row.info.colorChip
                                 width: active ? 55 : 0; height: 44
                                 sourceComponent: Item {
                                     HomeSymbol {
-                                        visible: !!row.info.symbol
+                                        visible: !!row.info.symbol || !!row.info.imageMask
+                                        imageMask: row.info.imageMask || ""
                                         symbol: row.info.symbol || ""
                                         ink: row.highlighted ? "#202020" : panel.host.labelColor
                                         anchors.verticalCenter: parent.verticalCenter
-                                        width: 32; height: 32
+                                        width: row.info.imageMask ? 46 : 32; height: width
                                     }
                                     Rectangle {
                                         visible: !!row.info.colorChip && !row.info.symbol
@@ -274,7 +277,7 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 UiText {
                                     width: parent.width; text: Ui.spaced(row.info.label); elide: Text.ElideRight
-                                    font.weight: panel.page.twoLineRows ? Font.DemiBold : Font.Medium; font.pixelSize: 38
+                                    font.weight: panel.page.twoLineRows || row.info.twoLine ? Font.DemiBold : Font.Medium; font.pixelSize: 38
                                     color: row.info.destructive ? (row.highlighted || panel.host.light ? '#c42629' : '#ff4f53') : row.highlighted ? 'black' : panel.host.labelColor
                                     opacity: row.labelOpacity
                                 }

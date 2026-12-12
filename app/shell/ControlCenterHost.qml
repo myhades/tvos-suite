@@ -7,7 +7,9 @@ Loader {
     readonly property bool external: !!externalWindow && externalWindow.centerVisible
     readonly property bool opened: !!item && item.opened
     readonly property bool blocking: !!item && item.blocking
+    property bool powerPending: false
     property bool networkPending: false
+    signal standbySelected()
     signal networkSelected(bool fromExternal)
 
     parent: external ? externalWindow.controls : localSurface
@@ -31,6 +33,9 @@ Loader {
         networkPending = false;
         active = false;
         if (fromExternal) externalWindow.hide();
-        if (network) networkSelected(fromExternal);
+        if (powerPending) {
+            powerPending = false;
+            standbySelected();
+        } else if (network) networkSelected(fromExternal);
     }
 }

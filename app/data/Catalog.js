@@ -20,6 +20,17 @@ function syncAppModel(model, ids) {
 var OWN_ID = 'com.myhades.tvossuite';
 var APP_DIR = '/media/developer/apps/usr/palm/applications/' + OWN_ID;
 var DATA_DIR = '/var/lib/tvos-suite';
+// Transparent line artwork provided by webOS. Keep port branding and baked backgrounds out.
+var INPUT_ICON_DIR = '/usr/palm/plugins/inputapps/assets/small/light';
+var inputIcons = {
+    hdmigeneric: 'HDMI', pc: 'Computer', gameconsole: 'Game Console', tv: 'TV',
+    settopbox: 'Set-Top Box', hometheater: 'Home Theater', sound: 'Speaker',
+    camera: 'Video Camera', mobile: 'Mobile Phone', satellite: 'Satellite',
+    dvd: 'Disc', vcr: 'Cassette', usbcgeneric: 'USB-C', dpgeneric: 'DisplayPort'
+};
+function inputIcon(key) {
+    return Object.prototype.hasOwnProperty.call(inputIcons, key) ? 'file://' + INPUT_ICON_DIR + '/' + key + '.png' : '';
+}
 var SETTINGS_ID = 'tvos-suite.settings';
 var ESCAPE_ID = 'com.webos.app.home';
 var APP_STORE_ID = 'com.webos.app.discovery';
@@ -155,8 +166,15 @@ function arrange(installed, store, ownIds, opts) {
     sources.forEach(function (source) {
         var pref = sourcePrefs[source.id] || {};
         if (pref.mode === 'Off' || (pref.mode !== 'On' && !source.connected)) return;
-        pool.push(withArt({ id: source.id, name: pref.name || source.label, builtin: true, input: true },
-                          installed && installed[source.id], opts));
+        var input = withArt({ id: source.id, name: pref.name || source.label, builtin: true, input: true },
+                            installed && installed[source.id], opts);
+        var icon = inputIcon(pref.icon);
+        if (icon) {
+            delete input.tile;
+            delete input.planes;
+            input.icon = input.shelfIcon = icon;
+        }
+        pool.push(input);
     });
     pool.forEach(function (a) { byId[a.id] = a; });
     var grouped = {};

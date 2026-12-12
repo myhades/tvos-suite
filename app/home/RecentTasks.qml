@@ -12,6 +12,8 @@ Item {
     signal resumeRequested(var entry)
     signal expansionFinished(var entry)
     property Item homeScene
+    property Item settingsScene
+    readonly property bool showingSettings: tasks.some(function(t){return !!t.settings})
     property var ground
     readonly property color groundTint: lightAppearance ? Styles.switcher.light : Styles.switcher.dark
     property bool lightAppearance
@@ -109,6 +111,12 @@ Item {
         live:false
         onSourceItemChanged: if (sourceItem) scheduleUpdate()
     }
+    ShaderEffectSource {
+        id: settingsTexture
+        visible: false
+        hideSource: true
+        sourceItem: switcher.showingSettings ? switcher.settingsScene : null
+    }
     Repeater {
         model: switcher.tasks
         delegate: Item {
@@ -143,8 +151,8 @@ Item {
             }
             ShaderEffect {
                 anchors.fill:parent
-                property variant surface: modelData.id===switcher.homeId ? homeTexture : picture
-                property real loaded: modelData.id===switcher.homeId || picture.status===Image.Ready ? 1 : 0
+                property variant surface: modelData.id===switcher.homeId ? homeTexture : modelData.settings ? settingsTexture : picture
+                property real loaded: modelData.id===switcher.homeId || modelData.settings || picture.status===Image.Ready ? 1 : 0
                 property real corner:24*card.blend
                 property real edgeAmount:Styles.switcher.cardEdge * card.blend
                 property real edgeOpacity:Styles.switcher.edgeOpacity

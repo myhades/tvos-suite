@@ -116,6 +116,7 @@ class Bridge:
         self.state = {**previous, **next_settings}
         if not next_settings["enabled"]:
             self.state["token"] = ""
+            self.state.pop("catalog", None)
         try:
             self.save()
         except OSError:
@@ -148,15 +149,39 @@ class Bridge:
         self.lock.notify_all()
 
     def revoke_pairing(self):
-        token = self.state["token"]
-        self.state["token"] = ""
+        previous = self.state
+        self.state = {**previous, "token": ""}
+        self.state.pop("catalog", None)
         try:
             self.save()
         except OSError:
-            self.state["token"] = token
+            self.state = previous
             return False
         self.clear_session()
         return True
+
+    def remember_catalog(self, catalog):
+        # Only persist presentation data. Camera URLs contain capabilities, and
+        # power changes must not rewrite the device file on every state event.
+        def summary(row):
+            return {"id": row["id"], "title": row.get("title", row["id"])}
+        cached = {"scenes": [summary(row) for row in catalog["scenes"]], "cameras": [
+            {**summary(row), "stream": "", "accessories": [
+                {**summary(item), "type": item.get("type", "switch"), "on": None}
+                for item in row.get("accessories", [])]}
+            for row in catalog["cameras"]]}
+        if self.state.get("catalog") != cached:
+            previous = self.state
+            self.state = {**previous, "catalog": cached}
+            try:
+                self.save()
+            except OSError:
+                self.state = previous
+
+    def display_catalog(self):
+        if not self.enabled or not self.state["token"]:
+            return None
+        return self.catalog if self.catalog is not None else self.state.get("catalog")
 
     def settings(self):
         return {"enabled": self.enabled, "discovery": self.discovery, "port": self.port,
@@ -346,7 +371,7 @@ class Bridge:
         return bool(token and secrets.compare_digest(auth, "Bearer " + token))
 
     def camera_snapshot(self, entity):
-        camera = next((row for row in (self.catalog or {}).get("cameras", []) if row["id"] == entity), None)
+        camera = next((row for row in (self.display_catalog() or {}).get("cameras", []) if row["id"] == entity), None)
         if not camera:
             return None, ""
         key = sha256((self.state["token"] + ":" + entity).encode()).hexdigest()
@@ -454,14 +479,15 @@ class Bridge:
                         self.pairing = None
                     return 403, {"error": "invalid_code"}
                 self.pairing = None
-                self.state["token"] = secrets.token_urlsafe(32)
-                self.catalog = None
-                self.connected_until = 0
-                self.actions.clear()
-                self.events.clear()
-                self.images.clear()
-                self.save()
-                self.lock.notify_all()
+                previous = self.state
+                self.state = {**previous, "token": secrets.token_urlsafe(32)}
+                self.state.pop("catalog", None)
+                try:
+                    self.save()
+                except OSError:
+                    self.state = previous
+                    return 500, {"error": "save_failed"}
+                self.clear_session()
                 return 200, {"token": self.state["token"]}
             token = self.state["token"]
             if not self.authorized(auth):
@@ -487,7 +513,9 @@ class Bridge:
                 scenes, cameras = data["scenes"], data["cameras"]
                 if not isinstance(scenes, list) or not isinstance(cameras, list):
                     raise ValueError("invalid catalog")
-                self.catalog = {"scenes": scenes, "cameras": cameras}
+                catalog = {"scenes": scenes, "cameras": cameras}
+                self.remember_catalog(catalog)
+                self.catalog = catalog
                 self.connected_until = now + CONTACT_TIMEOUT
                 return 200, {}
             if method == "POST" and path == "/v1/notify":
@@ -539,7 +567,7 @@ class Bridge:
                     "code": self.pairing["code"],
                     "remainingMs": max(0, round((self.pairing["expires"] - time.monotonic()) * 1000)),
                 }
-            return 200, {"pairing": pairing, "catalog": self.catalog, "events": self.take(self.events),
+            return 200, {"pairing": pairing, "catalog": self.display_catalog(), "events": self.take(self.events),
                          "settings": self.settings()}
         if method == "POST" and path == "/ui/settings":
             return self.set_network(data.get("field"), data.get("value"))
@@ -553,6 +581,8 @@ class Bridge:
             if self.pairing and self.pairing["id"] == data.get("id"):
                 self.pairing = None
             return 200, {}
+        if method == "POST" and path in ("/ui/scene", "/ui/accessory") and not self.settings()["connected"]:
+            return 503, {"error": "not_connected"}
         if method == "POST" and path == "/ui/scene":
             entity = data.get("id")
             if self.catalog and any(row["id"] == entity for row in self.catalog["scenes"]):

@@ -92,6 +92,10 @@ Item {
     readonly property bool editing: !!dragScene
     property string style: 'none'       // none | carousel | row (what the Top Shelf shows now)
     property var tmdbItems: ({})
+    property var tmdbDates: ({})
+    readonly property int shelfCacheHours: [2,24,72,168,720].indexOf(prefs.shelfCacheHours) >= 0 ? prefs.shelfCacheHours : 168
+    readonly property var launcherSettingsApp: appById[Cat.SETTINGS_ID] ||
+        candidates.filter(function(a){return a.id === Cat.SETTINGS_ID;})[0] || Cat.knownApp(Cat.SETTINGS_ID)
     property var shelfOverrides: ({})
     property url shelfFeedFile: onTv ? Cat.dataUrl('shelf-content.json') : ''
     readonly property var shelfViews: shelfLibrary.views
@@ -101,6 +105,13 @@ Item {
     function shelfImageFailed(item, url) { shelfLibrary.imageFailed(item, url); }
     ShelfLibrary {
         id: shelfLibrary
+        retention: home.shelfCacheHours * 3600000
+        diskCache: home.onTv && !home.previewReturn
+        onCacheRequested: if (home.onTv && !home.previewReturn)
+            home.call('luna://com.webos.settingsservice/setSystemSettings',
+                      {app_id:home.appId, category:'tvos-suite', settings:{shelfCache:request}}, function(reply) {
+                if (!reply || !reply.returnValue) shelfLibrary.lastRequest = '';
+            })
         apps: home.apps
         discovery: home.tmdbItems
         overrides: home.shelfOverrides
@@ -316,6 +327,7 @@ Item {
             tmdbContext = context;
             tmdbRequest++; // Discard replies still in flight for the previous locale.
             tmdbItems = {};
+            tmdbDates = {};
             tmdbAsked = false;
             cacheFresh = loadCache();
             rev++;
@@ -669,6 +681,15 @@ Item {
     }
 
     // ---- webOS ----
+    function requestStandby() {
+        if (!onTv || previewReturn) return;
+        call('luna://com.webos.settingsservice/setSystemSettings', {
+            app_id: appId, category: 'tvos-suite', settings: {powerRequest: String(Date.now())}
+        }, function(result) {
+            if (!result || !result.returnValue) console.warn('Standby request failed');
+        });
+    }
+
     function call(uri, payload, done) {
         if (luna) luna.call(uri, payload || {}, done || function () {});
         else if (done) done({ returnValue: false, errorText: 'webOS connection unavailable' });
@@ -789,14 +810,27 @@ Item {
         var parts = String(cache.context || '').split('|');
         if (parts.length !== 3 || parts[0] !== options.region || parts[1] !== options.language ||
             !/^(10|[1-9])$/.test(parts[2])) return false;
-        var items = {};
+        var items = {}, dates = {}, now = Date.now();
         Object.keys(cache.items).forEach(function (id) {
+            var ts = (cache.dates || {})[id] || cache.ts;
+            if (!ts || now - ts > shelfLibrary.retention) return;
+            dates[id] = ts;
             items[id] = cache.items[id].slice(0, options.posterNumber);
             items[id].forEach(function (it) { if (it.logo) it.logo = Tmdb.pngLogo(it.logo); });
         });
+        tmdbDates = dates;
         tmdbItems = items;
         // Serve available artwork immediately while a larger or newer catalogue is fetched.
-        return Number(parts[2]) >= options.posterNumber && Date.now() - cache.ts < Tmdb.TTL;
+        return Number(parts[2]) >= options.posterNumber && Object.keys(items).length > 0 &&
+               Object.keys(cache.items).every(function(id){return now - dates[id] < Math.min(Tmdb.TTL,shelfLibrary.retention/2);});
+    }
+    Timer {
+        interval: 300000; repeat: true; running: !!home.tmdbKey && !home.prefs.tmdbOff
+        onTriggered: {
+            var ids = Object.keys(home.tmdbDates);
+            if (!ids.length || ids.some(function(id){return Date.now()-home.tmdbDates[id] >= Math.min(Tmdb.TTL,shelfLibrary.retention/2);}))
+                home.refreshTmdb();
+        }
     }
     function refreshTmdb() {
         if (!tmdbKey) return;
@@ -805,13 +839,20 @@ Item {
             return TopShelf.usesDiscovery(app, shelfOverrides[app.id], shelfLibrary.feeds[app.id]);
         });
         Tmdb.refresh(tmdbKey, discoveryApps, function (fresh, unavailable) {
-            if (!fresh || request !== tmdbRequest || context !== Locale.context(localeOptions())) return;
+            if (request !== tmdbRequest || context !== Locale.context(localeOptions())) return;
+            fresh = fresh || {};
+            var dates = {}, now = Date.now();
+            Object.keys(fresh).forEach(function(id){dates[id]=now;});
             // A partial network failure must not evict another provider's usable posters.
-            (unavailable || []).forEach(function (id) {
-                if (!fresh[id] && tmdbItems[id]) fresh[id] = tmdbItems[id];
+            discoveryApps.forEach(function (app) {
+                var id = app.id;
+                if (!fresh[id] && tmdbItems[id] && now - tmdbDates[id] <= shelfLibrary.retention) {
+                    fresh[id] = tmdbItems[id]; dates[id] = tmdbDates[id];
+                }
             });
+            tmdbDates = dates;
             tmdbItems = fresh;
-            Store.set('tmdb:localized', { ts: Date.now(), context: context, items: fresh });
+            Store.set('tmdb:localized', { dates: dates, context: context, items: fresh });
             rev++;
             render(true);
         }, options);
@@ -1489,7 +1530,16 @@ Item {
         refreshSettings(0);
     }
     function openSettings() { openPage('top'); }
+    function resumeLauncherSettings() {
+        handoff.rememberSettings();
+        settingsFade.animated = false;
+        settings.open = true;
+        carouselTimer.stop();
+        appMotion.adoptSettings(launcherSettingsApp, settingsView);
+        refreshSettings();
+    }
     function openPage(id,forceFree) {
+        handoff.rememberSettings();
         if (!settings.open) navigationFeedback.applicationStep(true);
         settingsView.reset();
         settings.stack = [{ page: id, index: 0 }];
@@ -1700,16 +1750,19 @@ Item {
     onCompanionSettingsChanged: if (!companionSettings.paired) cameraSnapshots = ({})
     property bool companionSaving: false
     readonly property var companionCameras: companionEntities(true)
+    property var previewCameras: []
+    readonly property var viewerCameras: companionCameras.concat(previewCameras)
     readonly property var companionScenes: companionEntities(false)
-    readonly property bool companionHomeAvailable: companionCameras.length + companionScenes.length > 0
+    readonly property bool companionHomeAvailable: viewerCameras.length + companionScenes.length > 0
     onCompanionHomeAvailableChanged: if (!companionHomeAvailable) cameraPinned = false
-    readonly property var companionCamera: companionCameras.filter(function(camera) {
+    readonly property var companionCamera: viewerCameras.filter(function(camera) {
         return camera.id === home.companionCameraId;
-    })[0] || companionCameras[0] || null
+    })[0] || viewerCameras[0] || null
     readonly property bool hasHomeCamera: !!companionCamera
-    readonly property string cameraSnapshotId: companionCamera ? companionCamera.id : ""
+    readonly property string cameraSnapshotId: companionCamera && !companionCamera.preview ? companionCamera.id : ""
     property var cameraSnapshots: ({})
-    readonly property var cameraSnapshot: cameraSnapshots[cameraSnapshotId] || ({})
+    readonly property var cameraSnapshot: companionCamera && companionCamera.preview ?
+        companionCamera.snapshot : cameraSnapshots[cameraSnapshotId] || ({})
     onCameraSnapshotIdChanged: if (controlCenter.item && controlCenter.item.cameraInUse) refreshCameraSnapshot()
     function storeCameraSnapshot(id, result) {
         if (!result || !result.timestamp ||
@@ -1805,9 +1858,9 @@ Item {
         changeCompanionSetting("port", port);
     }
     function cycleCompanionCamera(direction) {
-        if (companionCameras.length < 2) return;
-        var index = companionCameras.indexOf(companionCamera);
-        companionCameraId = companionCameras[(index + direction + companionCameras.length) % companionCameras.length].id;
+        if (viewerCameras.length < 2) return;
+        var index = viewerCameras.indexOf(companionCamera);
+        companionCameraId = viewerCameras[(index + direction + viewerCameras.length) % viewerCameras.length].id;
     }
 
     CompanionClient {
@@ -1985,7 +2038,8 @@ Item {
         scale: saver.origin === 'surface' ? saver.backdropZoom : 1
         onResumeRequested: handoff.resumeTask(entry)
         onExpansionFinished: handoff.finishTaskExpansion(entry)
-        homeScene: underlying
+        homeScene: menuScene
+        settingsScene: settingsView
         ground: backdrop.appearanceGround
         lightAppearance: settingsView.light
     }
@@ -2981,13 +3035,13 @@ Item {
     }
     SettingsView {
         id: settingsView
-        parent: underlying; z: appMotion.localCard ? -1 : 2
+        parent: underlying; z: appMotion.localCard || !settings.open && recentTasks.visible ? -1 : 2
         appearance: home.prefs.appearance || 'Automatic'
-        opened: settings.open
+        opened: settings.open || recentTasks.showingSettings
         chooserShift: aerialChooser.travel
         chooserObscure: aerialChooser.departure
         suspendFocus: confirmDialog.active || controlCenter.opened || aerialChooser.blocking
-        reveal: appMotion.localCard ? 1 : settingsFade.progress
+        reveal: appMotion.localCard || recentTasks.showingSettings ? 1 : settingsFade.progress
         pointerEnabled: home.pointerEnabled
         onTransitioningChanged: home.showSaverDisabledNotice()
         onDeferredKeyReady: if (settings.open && !confirmDialog.active && !nameDialog.visible)
@@ -3025,6 +3079,7 @@ Item {
         localSurface: home
         externalWindow: home.shellWindow
         onOpenedChanged: if (opened && home.pinReturnOrigin.width > 0) Qt.callLater(home.finishPinReturn)
+        onStandbySelected: home.requestStandby()
         onNetworkSelected: {
             if (fromExternal && !home.previewReturn)
                 home.call('luna://com.webos.applicationManager/launch',{id:home.appId,params:{activateType:'network',t:Date.now()}});
@@ -3050,8 +3105,8 @@ Item {
                 onTriggered: home.fetchCameraSnapshot(home.cameraSnapshotId, true)
             }
             hasHomeCamera: home.hasHomeCamera
-            cameraChoices: home.companionCameras.length
-            cameraIndex: Math.max(0, home.companionCameras.indexOf(home.companionCamera))
+            cameraChoices: home.viewerCameras.length
+            cameraIndex: Math.max(0, home.viewerCameras.indexOf(home.companionCamera))
             companionScenes: home.companionScenes
             showHomeTab: home.companionHomeAvailable
             cameraSymbol: home.companionCamera ? home.companionCamera.symbol : ""
@@ -3059,7 +3114,8 @@ Item {
             pinCorner: home.pinCorner
             cameraAccessories: home.companionCamera ? home.companionCamera.accessories : []
             onAccessoryRequested: function(accessoryId) {
-                if (home.companionCamera) companion.toggleAccessory(home.companionCamera.id, accessoryId);
+                if (home.companionCamera && home.companionCamera.preview) home.companionCamera.toggle(accessoryId);
+                else if (home.companionCamera) companion.toggleAccessory(home.companionCamera.id, accessoryId);
             }
             onCameraStep: home.cycleCompanionCamera(direction)
             runScene: function(id, done) { companion.runScene(id, done); }
@@ -3074,6 +3130,10 @@ Item {
                 home.launch(home.appById[id] || { id:id, name:home.media.name || id });
             }
             endTimeText: device.deadline ? home.formatClock(new Date(device.deadline)) : ''
+            onPowerRequested: {
+                controlCenter.powerPending = true;
+                controlCenter.dismiss();
+            }
             onNetworkRequested: controlCenter.selectNetwork()
             scene: home.externalCenter ? home.shellWindow.liveScene : localOverlay.item
             sampledBackground: true

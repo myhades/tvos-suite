@@ -158,6 +158,13 @@ Item {
             showingFailure = true;
         }
     }
+    function adoptSettings(entry, surface) {
+        serial++;
+        destination = surface;
+        app = entry;
+        untargeted = false;
+        phase = 'inside';
+    }
     function adoptResumedTask(entry, frame) {
         suspendLocalDestination();
         serial++;

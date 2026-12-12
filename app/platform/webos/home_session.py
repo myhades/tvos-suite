@@ -171,6 +171,19 @@ def request_screen_saver(automatic=False):
         launch(APP, "shellSaver")
 
 
+def request_standby(token, previous, asleep):
+    # The first settings reply is persisted state. Never replay it at boot.
+    if (previous is None or token == previous or asleep or not isinstance(token, str)
+            or not re.fullmatch(r"[0-9]{13}", token) or not 0 <= time.time()*1000-int(token) < 4000):
+        return
+    try:
+        result = call("com.webos.service.tvpower/power/powerOff", {"reason": "remoteKey"})
+        if not result.get("returnValue"):
+            print("Standby refused:", result.get("errorText"), flush=True)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print("Standby request failed:", error, flush=True)
+
+
 def run():
     os.umask(0o077)
     CACHE.mkdir(exist_ok=True, mode=0o700)
@@ -193,7 +206,8 @@ def run():
         tasks = list(dict.fromkeys(tasks + [v for v in initial if external(v)]))[:MAX_TASKS]
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
-    publish(CACHE/"tasks.json", {"apps": tasks})
+    visits = {}
+    publish(CACHE/"tasks.json", {"apps": tasks, "visits": visits})
     active = ""
     prepared = None
     capture = None
@@ -337,8 +351,9 @@ def run():
             active = app
             if external(app):
                 tasks = ([app] + [v for v in tasks if v != app])[:MAX_TASKS]
-                publish(CACHE/"tasks.json", {"apps":tasks})
-                publish(CACHE/"foreground.json", {"id":app, "visit":time.monotonic_ns()//1000})
+                visits[app] = time.monotonic_ns()//1000
+                publish(CACHE/"tasks.json", {"apps":tasks, "visits":{v:visits.get(v,0) for v in tasks}})
+                publish(CACHE/"foreground.json", {"id":app, "visit":visits[app]})
             elif app in HOME:
                 recent_due = time.monotonic()+.35
 
@@ -441,11 +456,31 @@ def run():
             native_settings = subscribe(SETTINGS, category="option", keys=["screenSaverTimer"])
             subscriptions.append(native_settings)
             sel.register(native_settings.stdout, selectors.EVENT_READ, "saver-timing")
+            power_scope = {"app_id": APP, "category": "tvos-suite"}
+            last_power = None
+            try:
+                call("com.webos.settingsservice/setSystemSettings",
+                     {**power_scope, "settings": {"powerRequest": "idle"}})
+                power_requests = subscribe(SETTINGS, **power_scope, keys=["powerRequest"])
+                subscriptions.append(power_requests)
+                sel.register(power_requests.stdout, selectors.EVENT_READ, "standby")
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                print("Standby listener unavailable:", error, flush=True)
             while STATE.is_file():
                 deadlines = [d for d in (recent_due, missing_due, verify_center, idle_due) if d is not None]
                 timeout = max(0,min(deadlines)-time.monotonic()) if deadlines else None
                 for key,_ in sel.select(timeout):
                     which = key.data
+                    if which == "standby":
+                        line = key.fileobj.readline()
+                        reply = json.loads(line) if line else {}
+                        if not reply.get("returnValue"):
+                            sel.unregister(key.fileobj)
+                            continue
+                        token = reply.get("settings", {}).get("powerRequest", "")
+                        request_standby(token, last_power, asleep)
+                        last_power = token
+                        continue
                     if which == "install":
                         os.read(installed_fd,65536)
                         missing_due = time.monotonic()+15 if not (INSTALL/"app/main.qml").is_file() else None

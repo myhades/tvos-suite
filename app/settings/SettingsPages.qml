@@ -257,13 +257,19 @@ QtObject {
             var sourceId = id.slice(7), d = host.sources.filter(function (item) { return item.id === sourceId; })[0];
             if (!d) return { title: Ui.text('Input Sources'), rows: [] };
             var pref = host.sourcePref(sourceId), mode = pref.mode || 'Automatic';
+            var currentIcon = Cat.inputIcon(pref.icon) ? pref.icon : 'default';
+            var inputName = function(key) { return Ui.text(Cat.inputIcons[key] || 'Default'); };
             return { title: pref.name || d.label, rows: [
                 { label: Ui.text('Visibility'), value: host.sourceVisibilityLabel(mode), glyph: 'tv', note: Ui.text('Automatic shows this input while a device is connected.'),
                   choices: ['Automatic', 'On', 'Off'], current: mode, format: host.sourceVisibilityLabel,
                   choose: function (v) { host.changeSource(sourceId, 'mode', v); } },
                 { label: Ui.text('Rename'), value: pref.name || d.label, glyph: 'tv', note: Ui.text('Leave blank to use the system name.'),
                   input: { title: Ui.text('Rename Input'), text: pref.name || d.label, limit: 64,
-                      save: function (value) { host.changeSource(sourceId, 'name', value); } } }
+                      save: function (value) { host.changeSource(sourceId, 'name', value); } } },
+                { label: Ui.text('Icon'), value: inputName(currentIcon), current: currentIcon,
+                  choices: ['default'].concat(Object.keys(Cat.inputIcons)), format: inputName,
+                  choiceImage: Cat.inputIcon,
+                  choose: function (key) { host.changeSource(sourceId, 'icon', key === 'default' ? '' : key); } }
             ] };
         }
         if (id === 'lg-apps') return { title: Ui.text('More System Apps'), rows: settingsAppRows(true) };
@@ -288,6 +294,13 @@ QtObject {
                   format: function (v) { return Ui.text(v === 'full' ? 'Full' : 'Arrow'); },
                   choose: function (v) { host.setPref('shelfHint', v); } }
             );
+            var durations = [2,24,72,168,720];
+            function durationLabel(hours) {
+                return Ui.text(['2 Hours','1 Day','3 Days','7 Days','30 Days'][durations.indexOf(hours)]);
+            }
+            rows.push({ label: Ui.text('Cache Expiration'), glyph: 'shelf',
+                value: durationLabel(host.shelfCacheHours), choices: durations, current: host.shelfCacheHours,
+                format: durationLabel, choose: function (hours) { host.setPref('shelfCacheHours', hours); } });
             var appRows = settingsAppRows(false);
             if (appRows.length) appRows[0].group = Ui.text('Applications');
             rows = rows.concat(appRows);
@@ -306,7 +319,7 @@ QtObject {
               note: Ui.text('Use the companion Home Assistant integration to access cameras and scenes and send notifications to this device.'),
               readOnly: !host.companionSettingsReady || host.companionSaving, act: host.toggleCompanion },
             { label: Ui.text('Integration Settings'), page: 'companion-settings',
-              value: Ui.text(config.connected ? 'Connected' : 'Not Connected'), hidden: !config.enabled },
+              value: Ui.text(config.paired ? 'Paired' : 'Not Paired'), hidden: !config.enabled },
             { group: Ui.text('Device'), label: Ui.text('Open System Settings'), act: host.openTvSettings },
             { label: Ui.text('Open System Home'), act: host.openSystemHome }
         ] };
@@ -331,13 +344,16 @@ QtObject {
         ] };
     }
 
+    function entityRow(item, group, page) {
+        return {group: group, label: item.title, detail: item.title === item.id ? '' : item.id,
+                symbol: item.symbol, twoLine: true, page: page};
+    }
+
     function companionEntityList() {
         function group(items, heading, emptyLabel) {
             if (!items.length) return [{group: Ui.text(heading), label: Ui.text(emptyLabel), plain: true, readOnly: true}];
             return items.map(function(item,index) {
-                return {group: index === 0 ? Ui.text(heading) : '', label: item.title,
-                        detail: item.title === item.id ? '' : item.id, symbol: item.symbol,
-                        page: 'companion-entity:' + item.id};
+                return entityRow(item, index === 0 ? Ui.text(heading) : '', 'companion-entity:' + item.id);
             });
         }
         return {title: Ui.text('Cameras and Scenes'), twoLineRows: true, rows:
@@ -358,8 +374,7 @@ QtObject {
             var nearby = Ui.text('Nearby Accessories');
             if (!entity.accessories.length) rows.push({group: nearby, label: Ui.text('None'), plain: true, readOnly: true});
             entity.accessories.forEach(function(accessory, index) {
-                rows.push({group: index === 0 ? nearby : '', label: accessory.title, symbol: accessory.symbol,
-                    page: 'companion-accessory:' + id + ':' + accessory.id});
+                rows.push(entityRow(accessory, index === 0 ? nearby : '', 'companion-accessory:' + id + ':' + accessory.id));
             });
         } else rows.push({label: Ui.text('Color'), value: colorName(entity.tint),
             choices: HomeAppearance.colors.map(function(entry){return entry[0];}), current: entity.tint,
@@ -390,7 +405,11 @@ QtObject {
         var entity = camera && camera.accessories.filter(function(item){return item.id === ids[1];})[0];
         if (!entity) return {title: Ui.text('Nearby Accessories'), rows: []};
         var types = HomeAppearance.accessoryTypes;
-        function typeName(value) { return Ui.text(types[value].label); }
+        function typeName(value) {
+            // Light also names the light appearance in English.
+            if (value === 'light' && Ui.language !== 'en') return Ui.text('Accessory Light');
+            return Ui.text(types[value].label);
+        }
         return {title: entity.title, rows: [
             companionRenameRow(entity),
             {label: Ui.text('Accessory Type'), value: typeName(entity.type), current: entity.type,
@@ -423,6 +442,7 @@ QtObject {
             return { label: owner.format ? owner.format(v) : Ui.text(String(v)),
                      note: owner.choiceNote ? owner.choiceNote(v) : '',
                      detail: owner.formatDetail ? owner.formatDetail(v) : '', checked: v === owner.current,
+                     imageMask: owner.choiceImage ? owner.choiceImage(v) : '',
                      symbol: owner.choiceSymbol ? owner.choiceSymbol(v) : '',
                      colorChip: owner.choiceColor ? owner.choiceColor(v) : '',
                      pick: function () { owner.choose(v); } };

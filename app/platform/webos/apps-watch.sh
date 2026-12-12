@@ -160,6 +160,15 @@ aerial_cancel_watch() {
     sleep 2
   done
 }
+shelf_cache_watch() {
+  while :; do
+    timeout 300 luna-send -i luna://com.webos.settingsservice/getSystemSettings \
+      '{"app_id":"com.myhades.tvossuite","category":"tvos-suite","keys":["shelfCache"],"subscribe":true}' 2>/dev/null |
+      python3 "$DATA/providers.py" --watch-cache
+    sleep 2
+  done
+}
+shelf_cache_watch &
 python3 "$DATA/audio_routes.py" &
 aerial_watch &
 aerial_cancel_watch &

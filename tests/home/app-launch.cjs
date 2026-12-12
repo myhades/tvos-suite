@@ -235,3 +235,23 @@ c.press();
 assert.equal(c.pressTarget, 'play');
 assert.deepEqual(pressedApps, ['netflix','netflix']);
 console.log('PASS: settings destinations and displayed title actions');
+
+const records={tasks:{apps:['kodi','netflix','music'],visits:{kodi:13,netflix:12,music:9}},foreground:{visit:10}};
+let taskRows,origin,opened=true;
+const tasks=vm.createContext({
+    Cat:c.Cat, Ui:{text:t=>t}, transition:{drawsCard:false},
+    home:{appId:'launcher',settingsOpenNow:()=>opened,closeSettings(){opened=false;},
+          dismissCenterForTasks(){},nonCardTarget:()=>false,forceActiveFocus(){}},
+    frameRecord:key=>records[key],
+    switcher:{present(rows,from){taskRows=rows;origin=from;}}
+});
+vm.runInContext(['rememberSettings','openRecentTasks'].map(n=>fn(n,handoffSource)).join('\n'),tasks);
+tasks.taskInfo=id=>({id});
+tasks.rememberSettings();
+tasks.openRecentTasks('');
+assert.equal(origin,'settings');
+assert.deepEqual(Array.from(taskRows,r=>r.id),['launcher','settings','kodi','netflix','music']);
+tasks.openRecentTasks('kodi');
+assert.deepEqual(Array.from(taskRows,r=>r.id),['launcher','kodi','netflix','settings','music']);
+assert.equal(vm.runInContext('('+fn('taskInfo',handoffSource)+')("settings").name',tasks),'Launcher Settings');
+console.log('PASS: separate launcher settings task and external activation order');

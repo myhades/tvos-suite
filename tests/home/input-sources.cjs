@@ -9,10 +9,10 @@ vm.runInContext(source.replace('.pragma library', ''), catalog);
 const hdmi = 'com.webos.app.hdmi2';
 const installed = { netflix: {}, extra: { visible: true } };
 const state = { order: ['extra', 'netflix'] };
-function arrange(mode, connected) {
+function arrange(mode, connected, icon) {
     return catalog.arrange(installed, state, [catalog.OWN_ID], {
         sources: [{ id: hdmi, label: 'HDMI 2', connected }],
-        sourcePrefs: { [hdmi]: { mode, name: 'Soundbar' } }
+        sourcePrefs: { [hdmi]: { mode, icon, name: 'Soundbar' } }
     });
 }
 for (const [mode, connected, visible] of [
@@ -30,4 +30,14 @@ for (const [mode, connected, visible] of [
 }
 state.order.unshift(hdmi);
 assert.equal(arrange('On', true).apps[0].id, hdmi);
+installed[hdmi] = { iconColor: '#6d757f', tileIcon: 'appicons/hdmi.png' };
+for (const key of Object.keys(catalog.inputIcons)) {
+    const tile = arrange('On',true,key).apps[0];
+    assert.equal(tile.color, installed[hdmi].iconColor);
+    assert.equal(tile.icon, catalog.inputIcon(key));
+    assert.equal(tile.shelfIcon, tile.icon);
+}
+for (const key of ['', '../invalid']) {
+    assert.equal(arrange('On',true,key).apps[0].icon,catalog.dataUrl(installed[hdmi].tileIcon));
+}
 console.log('PASS: input visibility modes, rename, inline placement and saved order');

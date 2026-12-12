@@ -19,15 +19,13 @@ import webbrowser
 from shelf_cache import CACHE, ROOT, cache_feed
 
 sys.path.insert(0, str(ROOT / "app/shelf"))
-from providers import spotify_shelf
+from providers import SPOTIFY_SCOPES, spotify_shelf
 
 APP = "spotify-beehive"
 REDIRECT = "http://127.0.0.1:8765/spotify/callback"
-SCOPES = "user-read-recently-played user-library-read playlist-read-private"
 
 
-def browser_token(client_id):
-    """One preview session. The code verifier and token live only in this process."""
+def browser_grant(client_id):
     verifier = secrets.token_urlsafe(64)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     state = secrets.token_urlsafe(32)
@@ -48,10 +46,11 @@ def browser_token(client_id):
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(b"You can close this tab and return to tvos-suite Preview.")
+            self.wfile.write(b"You can close this tab and return to tvOS Suite.")
 
     query = urlencode(dict(client_id=client_id, redirect_uri=REDIRECT, response_type="code",
-                           scope=SCOPES, state=state, code_challenge=challenge, code_challenge_method="S256"))
+                           scope=SPOTIFY_SCOPES, show_dialog="true", state=state,
+                           code_challenge=challenge, code_challenge_method="S256"))
     with HTTPServer(("127.0.0.1", 8765), Callback) as server:
         server.timeout = 1
         url = "https://accounts.spotify.com/authorize?" + query
@@ -65,7 +64,10 @@ def browser_token(client_id):
     body = urlencode(dict(grant_type="authorization_code", code=result["code"], client_id=client_id,
                           redirect_uri=REDIRECT, code_verifier=verifier)).encode()
     with urlopen(Request("https://accounts.spotify.com/api/token", data=body), timeout=15) as response:
-        return json.load(response)["access_token"]
+        grant = json.load(response)
+    if set(grant.get("scope", "").split()) != set(SPOTIFY_SCOPES.split()):
+        raise ValueError("Unexpected Spotify permissions. No credentials were installed.")
+    return grant
 
 
 def home_assistant_shelf(host):
@@ -116,8 +118,18 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--ha-ssh", metavar="HOST", help="Home Assistant SSH host with /config and python3")
     source.add_argument("--client-id", help="Spotify app client ID for browser sign-in using PKCE")
+    parser.add_argument("--tv-ssh", metavar="HOST", help="Install the read-only PKCE grant on webOS instead of previewing")
     args = parser.parse_args()
-    feed = home_assistant_shelf(args.ha_ssh) if args.ha_ssh else spotify_shelf(browser_token(args.client_id))
+    if args.tv_ssh:
+        if not args.client_id:
+            parser.error("--tv-ssh requires --client-id")
+        grant = browser_grant(args.client_id)
+        payload = dict(client_id=args.client_id, refresh_token=grant["refresh_token"])
+        command = """cd /var/lib/tvos-suite && python3 -c 'import json,sys,providers as p; p.spotify_session(p.DATA,json.load(sys.stdin))'"""
+        subprocess.run(["ssh", "-T", "-o", "BatchMode=yes", "--", args.tv_ssh, command],
+                       input=json.dumps(payload).encode(), check=True, timeout=90)
+        return 0
+    feed = home_assistant_shelf(args.ha_ssh) if args.ha_ssh else spotify_shelf(browser_grant(args.client_id)["access_token"])
     print("Spotify:", ", ".join(s["titleKey"] + " " + str(len(s["items"])) for s in feed["sections"])
           or "no items", flush=True)
     path = preview_document(feed)

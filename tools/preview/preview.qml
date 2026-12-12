@@ -4,6 +4,7 @@ import "../../app/ui"
 import QtQuick.Window 2.3
 import "../../app/data/Catalog.js" as Cat
 import "../../app/data/Store.js" as Store
+import "../../app/data/HomeAppearance.js" as HomeAppearance
 
 /* Desktop preview (qmlscene preview.qml): Home in a window scaled to fit, with local system-service stubs.
    Scripted runs for checking layouts: --steps="keys:Right,Right wait:800 shot:/path.png ..." —
@@ -89,6 +90,31 @@ Window {
         if (event) home.ringDoorbell(event);
     }
     Shortcut { sequence: "F8"; onActivated: win.debugDoorbell() }
+    // Keep sample cameras out of the paired catalogue and its settings.
+    property bool manyCameras: false
+    property double sampleTime: Date.now()
+    property var sampleLights: ({})
+    Shortcut { sequence: "Shift+F8"; onActivated: win.manyCameras = !win.manyCameras }
+    function sampleCameras(count) {
+        var cameras = [];
+        for (var n = 1; n <= count; ++n) {
+            var id = 'preview.camera.' + n;
+            var camera = HomeAppearance.style({id:id, title:Ui.text('Front Door') + (count > 1 ? ' ' + n : ''),
+                stream:'', accessories:[{id:id+'.light',title:Ui.text('Light'),type:'light',on:!!sampleLights[id+'.light']},
+                    {id:id+'.switch',title:Ui.text('Switch'),type:'switch',on:!sampleLights[id+'.switch']}]}, {}, true);
+            camera.preview = true;
+            camera.symbol = 'video.doorbell.fill';
+            camera.snapshot = {url: n % 2 && win.snapshot && win.snapshot.doorbellImage ||
+                Qt.resolvedUrl('../../assets/ui/screen-saver/aerials.jpg').toString(), timestamp:sampleTime - n*3000};
+            camera.toggle = function(key) {
+                var next = Object.assign({},win.sampleLights);
+                next[key] = !next[key];
+                win.sampleLights = next;
+            };
+            cameras.push(camera);
+        }
+        return cameras;
+    }
     Shortcut { sequence: "F11"; onActivated: win.visibility === Window.FullScreen ? win.showNormal() : win.showFullScreen() }
 
     QtObject {
@@ -191,6 +217,7 @@ Window {
                 version: 'preview'
                 companionAddress: typeof previewCompanionAddress === 'undefined' ? "" : previewCompanionAddress
                 fallbackCameraImage: win.snapshot && win.snapshot.doorbellImage || ""
+                previewCameras: win.sampleCameras(win.manyCameras ? Math.max(1,12-companionCameras.length) : 1)
                 fallbackCameraStream: win.snapshot && win.snapshot.cameraStream || ""
                 cameraPlayer: Qt.platform.os==="windows" ? Qt.resolvedUrl("PreviewCamera.qml") : Qt.resolvedUrl("../../app/controlcenter/CameraVideo.qml")
                 launchParams: ({ focus: win.snapshot && win.snapshot.focus || '',
@@ -288,6 +315,7 @@ Window {
     Component.onCompleted: {
         if (snapshot) {
             Cat.DATA_DIR = snapshot.dataPath;
+            Cat.INPUT_ICON_DIR = snapshot.dataPath + '/lg-inputs/light';
             if (Store.get('previewSeed', '') !== snapshot.id) {
                 Object.keys(snapshot.state).forEach(function(key) { Store.set(key, snapshot.state[key]); });
                 Store.set('previewSeed', snapshot.id);
