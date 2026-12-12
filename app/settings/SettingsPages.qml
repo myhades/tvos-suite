@@ -306,7 +306,7 @@ QtObject {
               note: Ui.text('Use the companion Home Assistant integration to access cameras and scenes and send notifications to this device.'),
               readOnly: !host.companionSettingsReady || host.companionSaving, act: host.toggleCompanion },
             { label: Ui.text('Integration Settings'), page: 'companion-settings',
-              value: Ui.text(config.paired ? 'Paired' : 'Not Paired'), hidden: !config.enabled },
+              value: Ui.text(config.connected ? 'Connected' : 'Not Connected'), hidden: !config.enabled },
             { group: Ui.text('Device'), label: Ui.text('Open System Settings'), act: host.openTvSettings },
             { label: Ui.text('Open System Home'), act: host.openSystemHome }
         ] };
@@ -316,6 +316,8 @@ QtObject {
         var config = host.companionSettings;
         var locked = !host.companionSettingsReady || host.companionSaving;
         return { title: Ui.text('Integration Settings'), rows: [
+            { label: Ui.text('Status'), readOnly: true,
+              value: Ui.text(!config.paired ? 'Not Paired' : config.connected ? 'Connected' : 'Not Connected') },
             { label: Ui.text('Port'), value: String(config.port), readOnly: locked,
               act: host.editCompanionPort },
             { label: Ui.text('Automatic Discovery'), value: host.onOff(config.discovery),

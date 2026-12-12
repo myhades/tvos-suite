@@ -43,7 +43,11 @@ QtObject {
         request("/ui", null, function(state) {
             busy = false;
             if (generation !== updateGeneration) return;
-            if (!state) { pairing = null; return; }
+            if (!state) {
+                pairing = null;
+                if (settings && settings.connected) settings = Object.assign({}, settings, {connected: false});
+                return;
+            }
             var challenge = state.pairing && state.pairing.id !== dismissedPairing ? state.pairing : null;
             if ((pairing || {}).id !== (challenge || {}).id) pairing = challenge;
             if (JSON.stringify(state.settings) !== JSON.stringify(settings)) settings = state.settings || null;

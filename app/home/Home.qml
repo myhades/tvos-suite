@@ -1768,8 +1768,7 @@ Item {
     function finishCompanionChange(success, error) {
         companionSaving = false;
         refreshCompanionSettings();
-        if (error === "port_locked_while_paired") showPairedPortAlert();
-        else if (!success) confirmDialog.alert(Ui.text("Unable to Update Home Assistant"),
+        if (!success) confirmDialog.alert(Ui.text("Unable to Update Home Assistant"),
             Ui.text(error === "port_unavailable" ? "This port is unavailable. Choose a different port." :
                     "The setting could not be saved."));
     }
@@ -1793,15 +1792,7 @@ Item {
             });
         confirmDialog.present(false);
     }
-    function showPairedPortAlert() {
-        confirmDialog.alert(Ui.text("Port Cannot Be Changed"),
-            Ui.text("The port can only be changed when unpaired."));
-    }
     function editCompanionPort() {
-        if (companionSettings.paired) {
-            showPairedPortAlert();
-            return;
-        }
         nameDialog.edit(String(companionSettings.port), 5, changeCompanionPort, Ui.text("Port"), "", true);
     }
     function changeCompanionPort(text) {
@@ -1811,8 +1802,7 @@ Item {
             confirmDialog.alert(Ui.text("Invalid Port"), Ui.text("Enter a number from 1024 to 65535."));
             return;
         }
-        if (companionSettings.paired) showPairedPortAlert();
-        else changeCompanionSetting("port", port);
+        changeCompanionSetting("port", port);
     }
     function cycleCompanionCamera(direction) {
         if (companionCameras.length < 2) return;

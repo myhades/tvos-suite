@@ -27,6 +27,8 @@ DISCOVERY_GROUP = ("239.255.255.250", 1900)
 MAX_BODY = 6 * 1024 * 1024
 MAX_SNAPSHOT = 4 * 1024 * 1024
 PAIRING_SECONDS = 60
+ACTION_POLL_SECONDS = 20
+CONTACT_TIMEOUT = ACTION_POLL_SECONDS + 5
 
 
 class BridgeServer(ThreadingHTTPServer):
@@ -56,6 +58,7 @@ class Bridge:
         self.pairing = None
         self.next_pair = 0
         self.catalog = None
+        self.connected_until = 0
         self.events = deque(maxlen=16)
         self.actions = deque(maxlen=16)
         self.images = {}
@@ -95,8 +98,6 @@ class Bridge:
         if field == "port":
             if type(value) is not int or not 1024 <= value <= 65535 or value == self.local_port:
                 return 400, {"error": "invalid_port"}
-            if value != self.port and self.state["token"]:
-                return 409, {"error": "port_locked_while_paired"}
         elif type(value) is not bool:
             return 400, {"error": "invalid_setting"}
 
@@ -128,6 +129,8 @@ class Bridge:
             self.clear_session()
         if replacing:
             old, self.network = self.network, candidate
+            self.connected_until = 0
+            self.lock.notify_all()
             if candidate:
                 self.start(candidate)
             if old:
@@ -137,6 +140,7 @@ class Bridge:
     def clear_session(self):
         self.pairing = None
         self.catalog = None
+        self.connected_until = 0
         self.actions.clear()
         self.events.clear()
         self.images.clear()
@@ -156,6 +160,7 @@ class Bridge:
 
     def settings(self):
         return {"enabled": self.enabled, "discovery": self.discovery, "port": self.port,
+                "connected": bool(self.state["token"] and self.network and time.monotonic() < self.connected_until),
                 "paired": bool(self.state["token"]), "listening": self.network is not None}
 
     def save(self):
@@ -312,7 +317,7 @@ class Bridge:
                         if not isinstance(data, dict):
                             raise ValueError("not an object")
                     status, result = bridge.route(local, self.command, path, data,
-                                                  auth)
+                                                  auth, self.server)
                     self.reply(status, result)
                 except (ValueError, TypeError, KeyError):
                     self.reply(400, {"error": "invalid_payload"})
@@ -406,7 +411,7 @@ class Bridge:
         except (HTTPException, OSError, ValueError):
             return 200, self.snapshot_info(entity, file)
 
-    def route(self, local, method, path, data, auth):
+    def route(self, local, method, path, data, auth, server=None):
         if local and method == "POST" and path.startswith("/ui/camera-snapshot/"):
             entity = path.rsplit("/", 1)[-1]
             if "jpeg" in data:
@@ -421,7 +426,7 @@ class Bridge:
                 del self.images[key]
             if local:
                 return self.ui(method, path, data)
-            if not self.enabled:
+            if not self.enabled or (server is not None and server is not self.network):
                 return 503, {"error": "integration_disabled"}
             if method == "GET" and path == "/upnp.xml":
                 return 200, (f'<root xmlns="urn:schemas-upnp-org:device-1-0"><specVersion><major>1</major>'
@@ -451,6 +456,7 @@ class Bridge:
                 self.pairing = None
                 self.state["token"] = secrets.token_urlsafe(32)
                 self.catalog = None
+                self.connected_until = 0
                 self.actions.clear()
                 self.events.clear()
                 self.images.clear()
@@ -467,8 +473,13 @@ class Bridge:
                 # A receiver restart can preserve pairing without interrupting the listener.
                 if self.catalog is None:
                     return 409, {"error": "catalog_required"}
+                listener = self.network
+                self.connected_until = now + CONTACT_TIMEOUT
                 self.lock.wait_for(lambda: self.actions or self.closed.is_set()
-                                   or self.state["token"] != token, timeout=20)
+                                   or self.network is not listener or self.state["token"] != token,
+                                   timeout=ACTION_POLL_SECONDS)
+                if self.network is not listener:
+                    return 503, {"error": "listener_changed"}
                 if self.state["token"] != token:
                     return 401, {"error": "not_paired"}
                 return 200, {"actions": self.take(self.actions)}
@@ -477,6 +488,7 @@ class Bridge:
                 if not isinstance(scenes, list) or not isinstance(cameras, list):
                     raise ValueError("invalid catalog")
                 self.catalog = {"scenes": scenes, "cameras": cameras}
+                self.connected_until = now + CONTACT_TIMEOUT
                 return 200, {}
             if method == "POST" and path == "/v1/notify":
                 content, icon = data["content"], data.get("icon", "bell.fill")
