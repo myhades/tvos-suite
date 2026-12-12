@@ -1,6 +1,7 @@
 """Adapt LG content cards and custom HTTP feeds to tvos-suite's Top Shelf document."""
 import argparse
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ from urllib.request import Request, urlopen
 NATIVE = {"netflix": "carousel", "amazon": "sectioned", "com.disney.disneyplus-prod": "carousel",
           "youtube.leanback.v4": "sectioned", "com.apple.appletv": "carousel", "spotify-beehive": "sectioned", "org.xbmc.kodi": "sectioned"}
 DATA = Path("/var/lib/tvos-suite")
+SHELF_RETENTION = 7 * 86400
 
 
 FILM_APPS = {"netflix", "amazon", "com.disney.disneyplus-prod", "com.apple.appletv"}
@@ -82,6 +84,51 @@ def native_feed(app_id, cards, layout=None, match_films=False):
     if layout == "carousel":
         return {"kind": layout, "style": "details", "items": ordered}
     return {"kind": layout, "items": ordered}
+
+
+SPOTIFY_SCOPES = "user-read-recently-played user-library-read playlist-read-private"
+
+
+def atomic_write(path, payload, group=None):
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+            tmp = Path(out.name)
+            out.write(payload)
+        if group is not None:
+            if hasattr(os, "chown"):
+                os.chown(tmp, -1, group)
+            os.chmod(tmp, 0o640)
+        os.replace(tmp, path)
+    finally:
+        if tmp and tmp.exists():
+            tmp.unlink()
+
+
+def spotify_session(data, pairing=None):
+    """Keep the PKCE grant outside the launcher-readable shelf cache."""
+    from urllib.parse import urlencode
+    path = data / "spotify-session.json"
+    session = pairing if pairing is not None else json.loads(path.read_text())
+    now = int(time.time())
+    if pairing is None and 90 < session.get("expires_at", 0) - now <= 3600:
+        return session["access_token"]
+    body = urlencode(dict(grant_type="refresh_token", client_id=session["client_id"],
+                          refresh_token=session["refresh_token"], scope=SPOTIFY_SCOPES)).encode()
+    with urlopen(Request("https://accounts.spotify.com/api/token", data=body), timeout=12) as response:
+        grant = json.load(response)
+    if set(grant["scope"].split()) != set(SPOTIFY_SCOPES.split()):
+        raise ValueError("Unexpected Spotify permissions")
+    updated = dict(client_id=session["client_id"], access_token=grant["access_token"],
+                   refresh_token=grant.get("refresh_token") or session["refresh_token"],
+                   expires_at=now + int(grant["expires_in"]))
+    if pairing is not None or "cache_id" in session:
+        updated["cache_id"] = os.urandom(16).hex() if pairing is not None else session["cache_id"]
+    if pairing is not None:
+        feed = spotify_shelf(updated["access_token"])
+        print({s["id"]: len(s["items"]) for s in feed["sections"]}, flush=True)
+    atomic_write(path, json.dumps(updated).encode())
+    return updated["access_token"]
 
 
 SPOTIFY_API = "https://api.spotify.com/v1/"
@@ -179,7 +226,8 @@ def read_custom(app_id, spec, data):
             raise ValueError("Invalid film shelf layout")
         return read_native(app_id, layout, match_films=True)
     if spec.get("type") in ("spotify-recent-albums", "spotify-library") and app_id == "spotify-beehive":
-        token = (data / "spotify-access.token").read_text().strip()
+        token = (spotify_session(data) if (data / "spotify-session.json").is_file()
+                 else (data / "spotify-access.token").read_text().strip())
         groups = SPOTIFY_GROUPS[:1] if spec["type"] == "spotify-recent-albums" else SPOTIFY_GROUPS
         return spotify_shelf(token, groups)
     if spec.get("type") == "json":
@@ -193,11 +241,114 @@ def read_custom(app_id, spec, data):
     raise ValueError("Unknown provider")
 
 
+def cache_images(data, name, urls, partial=False):
+    if not urls:
+        return {}
+    from concurrent.futures import ThreadPoolExecutor
+    directory = data / name
+    directory.mkdir(mode=0o750, exist_ok=True)
+    if hasattr(os, "chown"):
+        key = data / "tmdb.key"
+        os.chown(directory, -1, key.stat().st_gid if key.exists() else 5000)
+
+    def download(url):
+        path = directory / hashlib.sha256(url.encode()).hexdigest()
+        if not path.exists():
+            with urlopen(url, timeout=8) as response:
+                body = response.read(12_000_001)
+                size = response.headers.get("Content-Length")
+                if (len(body) > 12_000_000 or (size and len(body) != int(size))
+                        or not body.startswith((b"\xff\xd8\xff", b"\x89PNG", b"RIFF"))):
+                    raise ValueError("Invalid shelf image")
+            atomic_write(path, body, directory.stat().st_gid)
+        return path.resolve().as_uri()
+
+    def fetch(url):
+        try:
+            return download(url)
+        except (ValueError, OSError, HTTPException):
+            if not partial:
+                raise
+            return None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return {url: path for url, path in zip(urls, pool.map(fetch, urls)) if path}
+
+
+def artwork_fields(feed):
+    groups = feed.get("sections", [])[:4] if feed.get("kind") == "sectioned" else [feed]
+    limit = {"sectioned": 8, "inset": 4}.get(feed.get("kind"), 10)
+    for group in groups:
+        for item in group.get("items", [])[:limit]:
+            for field in ("card", "largeCard", "backdrop", "logo"):
+                if isinstance(item.get(field), str):
+                    yield item, field
+
+
+def cache_feed(data, feed, spotify):
+    if feed.get("matchFilms"):
+        return  # The launcher resolves these to localized TMDB images.
+    fields = list(artwork_fields(feed))
+    if spotify and not fields:
+        raise ValueError("No usable Spotify cards")
+    urls = dict.fromkeys(item[k] for item, k in fields if item[k].startswith("https://"))
+    images = cache_images(data, "spotify-covers" if spotify else "shelf-covers", urls)
+    for item, k in fields:
+        if item[k] in images:
+            item[k] = images[item[k]]
+
+
+def prune(directory, active):
+    for path in directory.glob("*"):
+        if re.fullmatch(r"[a-f0-9]{64}(?:\.jpg|\.png)?", path.name) and path.resolve().as_uri() not in active:
+            path.unlink()
+
+
+def write_document(data, filename, doc):
+    key = data / "tmdb.key"
+    group = key.stat().st_gid if key.exists() else 5000
+    atomic_write(data / filename, json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode(), group)
+
+
+def update_cache(data, request):
+    hours = request["hours"]
+    if hours not in (2, 24, 72, 168, 720):
+        raise ValueError("Invalid shelf lifetime")
+    policy = data / "shelf-hours"
+    if not policy.exists() or policy.read_text() != str(hours):
+        atomic_write(policy, str(hours).encode())
+    urls = {"https://image.tmdb.org/t/p/" + path for path in request["images"][:256]
+            if re.fullmatch(r"(?:original|w1280)/[a-zA-Z0-9_-]+\.(?:png|jpg|webp)", path)}
+    images = cache_images(data, "shelf-tmdb", urls, partial=True)
+    index = data / "shelf-images.json"
+    if not index.exists() or images != json.loads(index.read_text()):
+        write_document(data, index.name, images)
+    prune(data / "shelf-tmdb", set(images.values()))
+
+
+def watch_cache(data):
+    for line in sys.stdin:
+        try:
+            value = json.loads(line).get("settings", {}).get("shelfCache")
+            if value:
+                update_cache(data, json.loads(value))
+        except (ValueError, OSError, TypeError, KeyError, AttributeError):
+            continue
+
+
 def publish(data):
+    policy = data / "shelf-hours"
+    hours = policy.read_text().strip() if policy.exists() else ""
+    retention = int(hours)*3600 if hours in ("2","24","72","168","720") else SHELF_RETENTION
     config_path = data / "shelf-providers.json"
     custom = json.loads(config_path.read_text()) if config_path.is_file() else {}
     if not isinstance(custom, dict):
         raise ValueError("Expected a map of application IDs to provider settings")
+    if (data / "spotify-session.json").is_file():
+        session = json.loads((data / "spotify-session.json").read_text())
+        custom.setdefault("spotify-beehive", {"type": "spotify-library"})
+        if session.get("cache_id"):
+            custom["spotify-beehive"]["cache_id"] = session["cache_id"]
     path = data / "shelf-content.json"
     old = json.loads(path.read_text()) if path.is_file() else {}
     apps = {}
@@ -207,6 +358,8 @@ def publish(data):
     sources = {}
     for app_id in dict.fromkeys(list(NATIVE) + list(custom)):
         spec = custom.get(app_id)
+        spotify = app_id == "spotify-beehive" and isinstance(spec, dict) and spec.get("type") in (
+            "spotify-library", "spotify-recent-albums")
         source = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest() if app_id in custom else ("kodi:2" if app_id == KODI else "webos")
         sources[app_id] = source
         try:
@@ -218,40 +371,30 @@ def publish(data):
                 apps[app_id] = kodi_shelf(data)
             else:
                 apps[app_id] = read_native(app_id)
+            cache_feed(data, apps[app_id], spotify)
             checked[app_id] = now
-        except (ValueError, OSError, subprocess.SubprocessError, sqlite3.Error, KeyError, IndexError, TypeError) as exc:
+        except (ValueError, OSError, HTTPException, subprocess.SubprocessError, sqlite3.Error, KeyError, IndexError, TypeError):
             previous = old.get("checked", {}).get(app_id, 0)
-            revoked = isinstance(exc, HTTPError) and exc.code in (401, 403)
-            if (not revoked and now - previous < 3600 and old.get("sources", {}).get(app_id) == source
+            if (previous and now - previous <= retention and old.get("sources", {}).get(app_id) == source
                     and app_id in old.get("apps", {})):
                 apps[app_id] = old["apps"][app_id]
                 checked[app_id] = previous
             else:
                 apps[app_id] = {"kind": "sectioned", "sections": []}
     doc = {"version": 1, "apps": apps, "sources": sources, "checked": checked}
-    if doc == old:
-        return
-    # Same reader group as this launcher's TMDB key; never publish personalized actions world-readable.
-    tmp = None
-    try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=data, delete=False) as out:
-            tmp = Path(out.name)
-            if hasattr(os, "chown"):
-                key = data / "tmdb.key"
-                os.chown(tmp, -1, key.stat().st_gid if key.exists() else 5000)
-            os.chmod(tmp, 0o640)
-            json.dump(doc, out, ensure_ascii=False, separators=(",", ":"))
-        os.replace(tmp, path)
-    finally:
-        if tmp and tmp.exists():
-            tmp.unlink()
+    if doc != old:
+        write_document(data, path.name, doc)
+    active = {item[k] for feed in apps.values() for item, k in artwork_fields(feed)}
+    for directory in ("spotify-covers", "shelf-covers", "kodi-posters"):
+        prune(data / directory, active)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=DATA)
+    parser.add_argument("--watch-cache", action="store_true")
     args = parser.parse_args()
     try:
-        publish(args.data)
+        (watch_cache if args.watch_cache else publish)(args.data)
     except (OSError, ValueError, TypeError):
         sys.exit("Could not refresh Top Shelf content")

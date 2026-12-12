@@ -23,7 +23,86 @@ QtObject {
     property string lastDocument: ''
     property string lastFeeds: ''
     property bool reading: false
-    readonly property var views: TopShelf.collect(overrides, feeds, discovery, apps, limit, art, failedCards, language)
+    property double retention: 7 * 86400000
+    property bool diskCache: false
+    property var localImages: ({})
+    property string lastRequest: ''
+    signal cacheRequested(string request)
+    readonly property var current: TopShelf.collect(overrides, feeds, discovery, apps, limit, art, failedCards, language)
+    property var lastMatches: ({})
+    property double cacheClock: Date.now()
+    readonly property var projected: withPreviousMatches(current, lastMatches, cacheClock)
+    function withPreviousMatches(raw, previous, now) {
+        var result = Object.assign({},raw);
+        Object.keys(previous).forEach(function(id) {
+            var view = raw[id], saved = previous[id];
+            if (view && !view.items.length && view.candidates && view.candidates.length &&
+                    now - saved.date <= retention && !overrides[id])
+                result[id] = Object.assign({},view,{items:saved.items});
+        });
+        return result;
+    }
+    // Keep the last resolved wall while a different native recommendation list is being matched.
+    property Timer saveMatches: Timer {
+        interval: 800
+        onTriggered: {
+            var next = {}, now = Date.now();
+            Object.keys(library.current).forEach(function(id) {
+                var view = library.current[id], feed = library.feeds[id];
+                if (!feed || !TopShelf.filmFeed(feed,id) || library.overrides[id] || !view.candidates || !view.candidates.length) return;
+                var date = view.items.reduce(function(t,item){return Math.max(t,library.checkedAt[item.artworkKey] || 0);},0);
+                var saved = library.lastMatches[id];
+                if (date && now-date <= library.retention)
+                    next[id] = {date:date,items:view.items};
+                else if (saved && now-saved.date <= library.retention)
+                    next[id] = saved;
+            });
+            if (library.lastDocument && library.apps.length && JSON.stringify(next) !== JSON.stringify(library.lastMatches)) {
+                library.lastMatches = next;
+                Store.set(library.artStoreKey + ':walls',next);
+            }
+        }
+    }
+    onCurrentChanged: saveMatches.restart()
+    readonly property var views: localize(projected, localImages)
+    function localize(raw, images) {
+        if (!Object.keys(images).length) return raw;
+        var result = {};
+        Object.keys(raw).forEach(function(id) {
+            var view = Object.assign({},raw[id]);
+            view.items = view.items.map(function(item) {
+                var copy = Object.assign({}, item);
+                ['card','backdrop','logo','fallbackCard'].forEach(function(k) {
+                    if (images[item[k]]) copy[k] = images[item[k]];
+                });
+                return copy;
+            });
+            result[id] = view;
+        });
+        return result;
+    }
+    onProjectedChanged: if (diskCache && !requestTimer.running) requestTimer.restart()
+    onRetentionChanged: { if (diskCache) requestTimer.restart(); enrich.restart(); }
+    property Timer requestTimer: Timer {
+        interval: 2000; running: library.diskCache
+        onTriggered: {
+            var paths = {};
+            Object.keys(library.projected).forEach(function(id) {
+                var view = library.projected[id];
+                view.items.forEach(function(item) {
+                    (view.kind === 'carousel' ? ['backdrop','logo'] : ['card','fallbackCard']).forEach(function(k) {
+                        var url = item[k];
+                        if (url && url.indexOf(Tmdb.IMG) === 0) paths[url.slice(Tmdb.IMG.length)] = true;
+                    });
+                });
+            });
+            var request = JSON.stringify({hours:library.retention/3600000, images:Object.keys(paths).sort()});
+            if (library.lastDocument && library.apps.length && request !== library.lastRequest) {
+                library.lastRequest = request;
+                library.cacheRequested(request);
+            }
+        }
+    }
     function imageFailed(item, url) {
         if (!item || !item.fallbackCard || item.largeCard !== String(url) || failedCards[item.largeCard]) return;
         var failed = Object.assign({}, failedCards);
@@ -32,7 +111,23 @@ QtObject {
     }
     property Timer poll: Timer {
         interval: 12000; running: !!String(library.feedFile); repeat: true; triggeredOnStart: true
-        onTriggered: library.readFeed()
+        onTriggered: {
+            library.readFeed();
+            if (library.diskCache) {
+                library.readImages();
+                if (!library.lastRequest) library.requestTimer.restart();
+            }
+        }
+    }
+    property string lastImages: ''
+    function readImages() {
+        var req = new XMLHttpRequest();
+        req.onreadystatechange = function() {
+            if (req.readyState !== XMLHttpRequest.DONE || !req.responseText || req.responseText === lastImages) return;
+            try { localImages = JSON.parse(req.responseText); lastImages = req.responseText; } catch (e) {}
+        };
+        req.open('GET', String(feedFile).replace(/shelf-content\.json$/, 'shelf-images.json'));
+        try { req.send(); } catch (e) {}
     }
     function readFeed() {
         if (reading || !String(feedFile)) return;
@@ -57,7 +152,10 @@ QtObject {
         try { req.send(); } catch (e) { reading = false; }
     }
     property Timer enrich: Timer { interval: 40; onTriggered: library.nextArtwork() }
-    property Timer retry: Timer { interval: 300000; running: !!library.apiKey && library.fetchArtwork; repeat: true; onTriggered: library.enrich.restart() }
+    property Timer retry: Timer {
+        interval: 300000; running: !!library.apiKey && library.fetchArtwork; repeat: true
+        onTriggered: { library.cacheClock = Date.now(); library.enrich.restart(); }
+    }
     onSelectedAppChanged: enrich.restart()
     onApiKeyChanged: enrich.restart()
     onFeedsChanged: enrich.restart()
@@ -69,6 +167,7 @@ QtObject {
     Component.onCompleted: restoreArtwork()
     function restoreArtwork() {
         var cache = Store.get(artStoreKey, {});
+        lastMatches = Store.get(artStoreKey + ':walls', {});
         art = cache.art || {};
         checkedAt = cache.checkedAt || {};
         retriedAt = {};
@@ -81,19 +180,25 @@ QtObject {
         var now = Date.now();
         for (var i = 0; i < view.candidates.length; i++) {
             var candidate = view.candidates[i], item = candidate.item, key = candidate.key;
-            var ttl = art[key] && art[key].tmdbId ? 7 * 86400000 : 86400000;
+            var ttl = Math.min(retention / 2, art[key] && art[key].tmdbId ? 7 * 86400000 : 86400000);
             if (now - (checkedAt[key] || 0) < ttl || now - (retriedAt[key] || 0) < 300000) continue;
             var lang = language, storeKey = artStoreKey;
             busy = true;
             retriedAt[key] = now;
             var finish = function (result) {
                 busy = false;
-                if (result !== null && artStoreKey === storeKey) {
+                var usable = result && result.tmdbId && result.backdrop;
+                var keep = !usable && art[key] && art[key].tmdbId && Date.now()-checkedAt[key] <= retention;
+                if (artStoreKey === storeKey && !keep && (result !== null || art[key])) {
                     var kept = {}, dates = {}, keys = Object.keys(checkedAt);
                     keys.sort(function (a,b) { return checkedAt[b] - checkedAt[a]; });
                     keys.slice(0,255).forEach(function (k) { kept[k] = art[k]; dates[k] = checkedAt[k]; });
-                    kept[key] = result;
-                    dates[key] = Date.now();
+                    if (result === null) {
+                        delete kept[key]; delete dates[key];
+                    } else {
+                        kept[key] = result;
+                        dates[key] = Date.now();
+                    }
                     checkedAt = dates;
                     art = kept;
                     Store.set(storeKey, {art: kept, checkedAt: dates});
