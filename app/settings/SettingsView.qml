@@ -1,6 +1,6 @@
 import QtQuick 2.9
 import "../ui"
-import "../shelf/ShelfMotion.js" as Motion
+import "../design/motion/Curves.js" as Motion
 
 // The settings surface covers the launcher immediately. Its controls can fade independently.
 Item {
@@ -45,6 +45,13 @@ Item {
     readonly property var otherPanel: currentSlot === 0 ? second : first
     readonly property var page: currentPanel.page
     readonly property bool showGlobe: page.illustration === 'globe' || currentPanel.selection.illustration === 'globe'
+    readonly property string artworkName: currentPanel.selection.illustration || page.illustration || ''
+    property real chooserShift: 0
+    property real chooserObscure: 0
+    readonly property string outgoingArt: otherPanel.selection.illustration || otherPanel.page.illustration || ''
+    readonly property real artMix: transitioning && outgoingArt !== artworkName ? progress : 1
+    readonly property real saverPresence: (artworkName.indexOf('saver:') === 0 ? artMix : 0) +
+                                          (outgoingArt.indexOf('saver:') === 0 ? 1 - artMix : 0)
     readonly property alias illustration: deviceBox
     readonly property int index: currentPanel.rowIndex
     signal hovered(int row)
@@ -82,7 +89,7 @@ Item {
         currentPanel.selectRow(n);
     }
     function holdRow() {
-        if (opened && !transitioning && !currentPanel.selection.readOnly) heldIndex = index;
+        if (opened && !transitioning && !currentPanel.selection.readOnly && !currentPanel.selection.hidden) heldIndex = index;
     }
     function iconSourceFor(id) {
         var shown = appArt.shown;
@@ -140,34 +147,65 @@ Item {
         opacity: view.opened ? 1 : view.reveal
         color: view.baseColor
     }
+    Item {
+        id: controlsLayer
+        anchors.fill: parent
+        opacity: 1 - view.chooserObscure
+        visible: opacity > 0
+        transform: Translate { x: -200 * view.chooserShift }
+    }
     Rectangle {
         id: deviceBox
+        parent: controlsLayer
         x: 255; y: 237; width: 540; height: 540; radius: 115
-        visible: !view.showGlobe
-        antialiasing: true; opacity: view.reveal * (1 - appArt.presence)
+        visible: !view.showGlobe && opacity > 0
+        antialiasing: true; opacity: view.reveal * (1 - appArt.presence) * (1 - view.saverPresence)
         color: view.illustrationColor
-        Text {
+        Image {
             anchors.centerIn: parent
-            anchors.horizontalCenterOffset: -1
-            anchors.verticalCenterOffset: -8
-            text: '\uf8ff'
-            color: view.baseColor
-            // Rasterize the locally installed outline at 4K density before scaling it to the box.
-            font.family: Style.font; font.pixelSize: 512; scale: 0.36
-            renderType: Text.NativeRendering
-            layer.enabled: visible
-            layer.smooth: true
-            layer.mipmap: true
+            anchors.horizontalCenterOffset: -1; anchors.verticalCenterOffset: -8
+            width: 129; height: 140; source: "../../assets/ui/settings-device-mark.png"
+            smooth: true; mipmap: true; fillMode: Image.PreserveAspectFit
+            layer.enabled: true
+            layer.effect: ShaderEffect {
+                property variant source
+                property color tint: view.baseColor
+                fragmentShader: "varying highp vec2 qt_TexCoord0; uniform sampler2D source;
+                    uniform lowp vec4 tint; uniform lowp float qt_Opacity;
+                    void main(){gl_FragColor=tint*texture2D(source,qt_TexCoord0).a*qt_Opacity;}"
+            }
+        }
+    }
+    Repeater {
+        parent: controlsLayer
+        model: 2
+        delegate: Loader {
+            id: artLayer
+            readonly property string name: index === 0 ? view.artworkName : view.outgoingArt
+            anchors.centerIn: deviceBox
+            opacity: view.reveal * (index === 0 ? view.artMix : 1 - view.artMix)
+            active: view.visible && opacity > 0 && name.indexOf('saver:') === 0
+            sourceComponent: ScreenSaverIllustration { art: artLayer.name.slice(6); theme: view }
         }
     }
     SettingsAppArtwork {
         id: appArt
+        parent: controlsLayer
         anchors.centerIn: deviceBox
-        width: 400; height: 240
+        width: view.currentPanel.selection.aerialStorage ? 800 : 400
+        height: view.currentPanel.selection.aerialStorage ? 450 : 240
+        cornerRadius: view.currentPanel.selection.aerialStorage ? 30 : 42
         opacity: view.reveal * presence
-        requested: view.opened ? (view.page.appArtwork || view.currentPanel.selection.appArtwork || null) : null
+        requested: {
+            if (!view.opened) return null;
+            var row = view.currentPanel.selection;
+            var photo = row.thumbnail && row.thumbnail();
+            if (photo) return {id: row.artworkId, tile: photo};
+            return view.page.appArtwork || row.appArtwork || null;
+        }
     }
     Canvas {
+        parent: controlsLayer
         visible: view.showGlobe; opacity: view.reveal
         property color ink: view.illustrationColor
         onInkChanged: requestPaint()
@@ -187,6 +225,6 @@ Item {
             ctx.stroke(); ctx.restore();
         }
     }
-    SettingsPage { id: first; host: view; slot: 0 }
-    SettingsPage { id: second; host: view; slot: 1 }
+    SettingsPage { id: first; parent: controlsLayer; host: view; slot: 0 }
+    SettingsPage { id: second; parent: controlsLayer; host: view; slot: 1 }
 }

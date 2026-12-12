@@ -1,20 +1,31 @@
 import QtQuick 2.9
+import "../design/materials/MaterialStyles.js" as Styles
+import "../design/materials/BackdropRegion.js" as Region
+import "../design/materials"
+import "../design/motion/Curves.js" as Curves
+import "../controlcenter"
+import "../shell"
+import "../data"
 import "../folders"
 import "../settings"
+import "../screensaver"
 import "../shelf"
 import "../ui"
 import QtQuick.Window 2.3
 import "../data/Catalog.js" as Cat
 import "../data/Store.js" as Store
 import "../data/Tmdb.js" as Tmdb
+import "../data/TopShelf.js" as TopShelf
+import "../data/MediaSessions.js" as MediaSessions
 import "../data/Locale.js" as Locale
 import "../data/Regions.js" as Regions
 import "../data/Messages.js" as Messages
+import "../data/HomeAppearance.js" as HomeAppearance
 import "../shelf/ShelfMotion.js" as Motion
 import "../shelf/ShelfScene.js" as ShelfScene
-import "../ui/FocusMotion.js" as FocusMotion
+import "../design/focus/FocusMotion.js" as FocusMotion
 
-/* ATLauncher: a Home Screen for LG webOS TVs, inspired by Apple TV, native QtQuick (drawn on the GPU). Runs inside
+/* tvos-suite: a Home Screen for LG webOS TVs, inspired by Apple TV, native QtQuick (drawn on the GPU). Runs inside
    main.qml (the TV's WebOSWindow and luna calls) or preview.qml (a desktop window with stubs).
    Geometry: 6 columns of 250x150 icons, 48px gaps, 90px margins, 28px corners, 1.2x focus; Dock glass at
    x 39-1881 / y 784-1012, radius 66; the next row peeks at y 1053. */
@@ -26,12 +37,13 @@ Item {
 
     // Provided by the host: luna.call(uri, payload, callback(result)) and the launch parameters.
     property var luna: null
-    property string appId: 'com.ratelimits.atlauncher'
+    property string appId: 'com.myhades.tvossuite'
     property var launchParams: ({})
     property string version: ''
     // Test only ({"art": "4k"}): decode backdrops at 3840x2160 instead of 1920x1080.
     property bool art4k: false
-    readonly property bool asHome: appId === Cat.ESCAPE_ID
+    property var shellWindow: null
+    readonly property bool externalCenter: !!shellWindow && shellWindow.centerVisible
     // 'tv' (LG webOS) or 'mac' (a desktop build: no LG settings, no installed-app list).
     property string platform: 'tv'
     readonly property bool onTv: platform === 'tv'
@@ -61,6 +73,10 @@ Item {
     property var installed: null
     property int rev: 0                 // bumped whenever apps / TMDB items change (bindings read it)
     property int selected: 0
+    onSelectedChanged: {
+        if (saver) saver.activity();
+        if (backSaverDelay) backSaverDelay.stop();
+    }
     // Programmatic focus restoration and background inventory updates stay silent.
     property int tileFocusStep: 0
     property url soundDirectory: Qt.resolvedUrl('../../assets/sounds')
@@ -68,6 +84,7 @@ Item {
     property int shelfApp: 0
     property int page: 0
     property int card: 0
+    onCardChanged: if (saver) saver.activity()
     property int pill: 0
     property bool visualEdit: false
     // Freeze the displayed page until a grabbed tile takes a Dock slot.
@@ -76,6 +93,45 @@ Item {
     property string style: 'none'       // none | carousel | row (what the Top Shelf shows now)
     property var tmdbItems: ({})
     property var shelfOverrides: ({})
+    property url shelfFeedFile: onTv ? Cat.dataUrl('shelf-content.json') : ''
+    readonly property var shelfViews: shelfLibrary.views
+    function shelfSourceFor(app) {
+        return TopShelf.sourceLabel(app,shelfOverrides[app.id],shelfLibrary.feeds[app.id]);
+    }
+    function shelfImageFailed(item, url) { shelfLibrary.imageFailed(item, url); }
+    ShelfLibrary {
+        id: shelfLibrary
+        apps: home.apps
+        discovery: home.tmdbItems
+        overrides: home.shelfOverrides
+        feedFile: home.shelfFeedFile
+        fetchArtwork: !home.prefs.tmdbOff
+        limit: home.localeOptions().posterNumber
+        language: home.localeOptions().language
+        apiKey: home.prefs.tmdbOff ? '' : home.tmdbKey
+        selectedApp: home.apps[home.shelfApp] ? home.apps[home.shelfApp].id : ''
+        onViewsChanged: Qt.callLater(home.reconcileShelf)
+    }
+    function reconcileShelf() {
+        var app = apps[shelfApp];
+        if (!app) return;
+        var items = itemsOf(shelfApp), last = Math.max(0, items.length - 1);
+        var old = shownScene && shownScene.appId === app.id && shownScene.item;
+        var idx = -1;
+        if (old && old.id) {
+            for (var i = 0; i < items.length; i++)
+                if (items[i].id === old.id && items[i].groupId === old.groupId) { idx = i; break; }
+        }
+        if (mode === 'shelf' && idx >= 0 && !filmTurning) {
+            if (style === 'row') card = idx;
+            else page = idx;
+        }
+        page = Math.min(page,last);
+        card = Math.min(card,last);
+        if (filmDetails) pill = Math.min(pill, Math.max(0, TopShelf.focusButtons(items[page]).length - 1));
+        if (revealedId !== app.id && !revealTimer.running) armReveal();
+        render(true);
+    }
     property string revealedId: ''
     property bool tmdbAsked: false
     property bool cacheFresh: false
@@ -93,10 +149,13 @@ Item {
         id: navigationFeedback
         directory: home.soundDirectory
         clicksEnabled: home.prefs.navigationClicks !== false
+        effectsEnabled: home.prefs.soundEffectsAndMusic !== false
+        screenSaverAudio: saver.playing && saver.voiced && saver.sceneVolume > 0
         foreground: !!home.Window.window && home.Window.window.active
         readonly property bool inFolder: home.folderGrid.shown
         readonly property bool onWall: home.mode === 'shelf' && home.style === 'row'
         focusX: {
+            if (controlCenter.opened) return 0.84;
             if (confirmDialog.prepared) return confirmDialog.singleButton ? 0.5 : (confirmDialog.choice ? 0.58 : 0.42);
             if (folderMenu.shown) return (folderMenu.x + folderMenu.width / 2) / home.width;
             if (appMenu.shown) return (appMenu.x + appMenu.width / 2) / home.width;
@@ -114,15 +173,17 @@ Item {
         }
         route: {
             if (home.renameAfterMenu || (inFolder && home.folderGrid.editNameOnOpen)) return '/folder/input';
+            if (controlCenter.opened) return '/control-center';
             var path = inFolder ? '/folder' : home.carouselFull ? '/film/' + home.page + (home.filmDetails ? '/details' : '') : '';
             if (settings.open) path = '/settings/' + settings.stack.map(function (level) { return level.page; }).join('/');
             if (nameDialog.visible) return path + '/input';
             if (confirmDialog.prepared) return path + '/confirm';
             return path;
         }
-        menuDepth: folderMenu.shown ? 2 : appMenu.shown ? 1 : 0
+        menuDepth: controlCenter.opened && controlCenter.item ? controlCenter.item.focusContext : folderMenu.shown ? 2 : appMenu.shown ? 1 : 0
         selection: {
             if (nameDialog.visible) return '';
+            if (controlCenter.opened) return controlCenter.item.page + '/' + controlCenter.item.row;
             if (confirmDialog.prepared) return 'button' + confirmDialog.choice;
             if (folderMenu.shown) return 'row' + folderMenu.index;
             if (appMenu.shown) return 'row' + appMenu.index;
@@ -134,14 +195,16 @@ Item {
         }
         focusCue: {
             if (nameDialog.visible) return '';
-            if (confirmDialog.prepared || appMenu.shown || settings.open || home.carouselFull ||
+            if (controlCenter.opened || confirmDialog.prepared || appMenu.shown || settings.open || home.carouselFull ||
                 (inFolder && home.folderGrid.selected < 0)) return 'focus_change_small';
             return onWall ? 'focus_change_large' : 'focus_change_app_icon';
         }
     }
 
     readonly property int focusIndex: {
+        if (!arrival.focusReady || controlCenter.opened) return -1;
         if (folderGrid.blocking && apps[selected] && apps[selected].id === folderGrid.folderId) return selected;
+        if (appMotion.phase === 'closing' && appMotion.targeted) return selected;
         return mode === 'shelf' || restoringMenuFocus || confirmDialog.active ||
                (apps[selected] && fadingRemovals[apps[selected].id]) ? -1 : selected;
     }
@@ -191,20 +254,22 @@ Item {
         onTriggered: {
             var elapsed = Date.now() - started;
             var fraction = elapsed < 0 ? 1 : elapsed / duration;
-            home.gridProgress = fraction >= 1 ? to : from + (to - from) * Motion.progressAt(Motion.drawer, fraction);
+            home.gridProgress = fraction >= 1 ? to : from + (to - from) * Curves.progressAt(Motion.drawer, fraction);
             if (fraction >= 1) stop();
         }
     }
     property real scrollDepth: deep
     property real shelfShift: carouselFull ? 440 : 0
-    Behavior on scrollDepth { NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
-    Behavior on shelfShift { NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
+    property bool seatingReturnFocus: false
+    Behavior on scrollDepth { enabled: !home.seatingReturnFocus; NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
+    Behavior on shelfShift { enabled: !home.seatingReturnFocus; NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
     readonly property real dockShift: -723 * gridProgress - scrollDepth + shelfShift
     readonly property real gridShift: -694 * gridProgress - scrollDepth + shelfShift
     readonly property string interactiveShelf: selected === shelfApp && row(selected) === 0 && shownScene &&
         apps[selected] && shownScene.appId === apps[selected].id && shownScene.item && shownScene.style === style ? style : 'none'
     readonly property bool statusShown: (mode === 'home' || (mode === 'shelf' && style === 'row')) &&
-        !editing && !menuApp && !restoringMenuFocus && !settings.open && !folderGrid.blocking && !confirmDialog.active
+        !editing && !menuApp && !restoringMenuFocus && (!settings.open || (appMotion.targeted && appMotion.localCard)) &&
+        !folderGrid.blocking && !confirmDialog.active && !controlCenter.opened
 
     function row(i) { return Math.floor(i / cols); }
 
@@ -270,6 +335,339 @@ Item {
         return Ui.text(hours < 12 ? '%1 AM' : '%1 PM', time);
     }
 
+    // ---- webOS and desktop presentation ----
+    property url saverDirectory: Cat.dataUrl('screensaver')
+    property var downloadAerial: null
+    property var snoopySource: null
+    property url snoopyPlayer: Qt.resolvedUrl('../screensaver/SnoopyPlayer.qml')
+    property url aerialPlayer: Qt.resolvedUrl('../screensaver/AerialPlayer.qml')
+    property var media: ({})
+    property bool previewMedia: false
+    property bool mediaAvailable: true
+    property int mediaEpoch: 0
+    function refreshMedia() {
+        if (!luna || previewMedia || !mediaAvailable) return;
+        var epoch=++mediaEpoch;
+        call('luna://com.webos.media/getActivePipelines',{},function(r){
+            if (epoch!==mediaEpoch || previewMedia) return;
+            if (r && r.returnValue===false) {mediaAvailable=false;media={};return;}
+            var session=MediaSessions.current(r,media.id,appById,appId);
+            if (!session.active || !controlCenter.opened) {media=session;return;}
+            if (session.id!==media.id) media=session;
+            call('luna://com.webos.media/getPipelineState',{mediaId:session.id},function(result){
+                if (epoch!==mediaEpoch || previewMedia) return;
+                media=MediaSessions.withTiming(session,result);
+            });
+        });
+    }
+    function toggleMediaPlayback() {
+        if (!mediaActive || !media.id) return;
+        if (previewMedia) {
+            var changed={};Object.keys(media).forEach(function(key){changed[key]=media[key];});
+            if (changed.playing && changed.sampledAt)
+                changed.position=Math.min(changed.duration,changed.position+Date.now()-changed.sampledAt);
+            changed.sampledAt=Date.now(); changed.playing=!changed.playing; media=changed; return;
+        }
+        call('luna://com.webos.media/'+(media.playing?'pause':'play'),{mediaId:media.id},function(r){
+            if (r && r.returnValue) refreshMedia();
+            else {controlCenter.dismiss();confirmDialog.alert(Ui.text('Now Playing'),serviceErrorDetail(r) || Ui.text('This TV doesn’t support this action.'));}
+        });
+    }
+    Timer { interval:5000;running:home.onTv && !home.away && home.mediaAvailable && !home.previewMedia && !!home.luna;repeat:true;onTriggered:home.refreshMedia() }
+    readonly property bool mediaActive: !!(media && media.active)
+    readonly property alias screenSaver: saver
+    property bool nativeSaverActive: false
+    property int nativeSaverMinutes: 0
+    onNativeSaverActiveChanged: if (nativeSaverActive && saver.playing) saver.finish()
+    property int saverWakeKey: 0
+    readonly property int firstHomeApp: apps.findIndex(function(app, index) { return index < cols && !app.gap; })
+    readonly property bool canArmBackSaver: !away && !settings.open && !controlCenter.blocking &&
+        !recentTasks.visible && !folderGrid.blocking && !appMotion.drawsCard && !appMenu.shown &&
+        !confirmDialog.blocking && !nameDialog.visible && !editing && !visualEdit &&
+        mode === 'home' && firstHomeApp >= 0 && selected === firstHomeApp && !saver.playing
+    onCanArmBackSaverChanged: if (!canArmBackSaver) backSaverDelay.stop()
+    Timer {
+        id: backSaverDelay
+        interval: 1000
+        onTriggered: if (home.canArmBackSaver) saver.start('', 'home', false)
+    }
+    function wakeScreenSaver() {
+        if (!saver.playing) return false;
+        saver.stop();
+        return true;
+    }
+    function askDeleteSnoopyPackage(key) {
+        var detail=key==='base' ?
+            Ui.text('The “%1” screen saver will be disabled and its downloaded optional data will be deleted.',Ui.text('Snoopy')) :
+            Ui.text('You can download this data again.');
+        confirmDialog.prepare(Ui.text('Delete “%1”?',saver.snoopyPackageName(key)),detail,
+            Ui.text('Delete'), 'destructive', function(){
+                if (saver.voiced && saver.playing) saver.stop();
+                saver.snoopy.deletePackage(key);
+            });
+        confirmDialog.present(false);
+    }
+    function saverMessage(message) { confirmDialog.alert(Ui.text('Screen Saver'), Ui.text(message)); }
+    function showSaverDisabledNotice() {
+        if (!settings.saverDisabledNotice || settingsView.transitioning) return;
+        settings.saverDisabledNotice = false;
+        saverMessage('There’s nothing to play. The screen saver won’t start automatically.');
+    }
+    function setSaverMinutes(minutes) {
+        function save() {
+            home.setPref('saverMinutes', minutes);
+            if (settings.open) home.refreshSettings();
+        }
+        function compare() {
+            if (home.nativeSaverMinutes > 0 && minutes >= home.nativeSaverMinutes) {
+                confirmDialog.prepare(Ui.text('Use This Start Time?'),
+                    Ui.text('The LG screen saver starts after %1 and may appear first.', Ui.text('%1 Minutes', home.nativeSaverMinutes)),
+                    Ui.text('Continue'), 'normal', save);
+                confirmDialog.present(false);
+            } else save();
+        }
+        if (!minutes) { save(); return; }
+        if (!onTv) { compare(); return; }
+        call('luna://com.webos.settingsservice/getSystemSettings', {
+            category: 'option', keys: ['screenSaverTimer']
+        }, function(reply) {
+            var value = reply && reply.returnValue && reply.settings && Number(reply.settings.screenSaverTimer);
+            if (reply && reply.returnValue) home.nativeSaverMinutes = value > 0 ? value : 0;
+            compare();
+        });
+    }
+    function askDeleteAerial(id) {
+        var title = id ? Ui.text('Delete “%1”?', saver.aerials.title(saver.aerials.entry(id))) :
+                         Ui.text('Delete All Aerials?');
+        var detail = id ? Ui.text('You can download this aerial again.') :
+                          Ui.text('Downloaded aerials will be removed from this device.');
+        confirmDialog.prepare(title, detail, Ui.text('Delete'), 'destructive',
+                              function() { saver.aerials.remove(id); });
+        confirmDialog.present(false);
+    }
+    Connections {
+        target: saver.aerials
+        onDownloadFailed: confirmDialog.alert(title ? Ui.text('Unable to Download “%1”',title) : Ui.text('Unable to Download Aerial'),
+                                             Ui.text('Check the network connection and available storage, then try again.'))
+        onRemovalFailed: confirmDialog.alert(id === 'all' ? Ui.text('Unable to Delete Aerials') :
+                                            Ui.text('Unable to Delete “%1”',saver.aerials.title(saver.aerials.entry(id))),
+                                            Ui.text('Try again later.'))
+    }
+    function tryScreenSaver(mode) {
+        if (nativeSaverActive || saver.playing || controlCenter.blocking || confirmDialog.blocking || nameDialog.visible) return false;
+        var error = mode && saver.missingContent(mode);
+        if (error) { saverMessage(error); return false; }
+        var origin = away ? 'external' : settings.open ? 'settings' :
+                     recentTasks.visible || folderGrid.blocking || mode === 'shelf' ? 'surface' : 'home';
+        if (origin === 'external' && onTv && !previewReturn) {
+            if (!shellWindow || shellWindow.visible || !saver.start(mode, origin, false)) return false;
+            shellWindow.mountSaver();
+            return true;
+        }
+        return saver.start(mode, origin, grid);
+    }
+    ScreenSavers {
+        id: saver
+        host: home
+        parent: external && home.onTv && !home.previewReturn ? home.shellWindow.saverSurface : home
+        anchors.fill: parent
+        z: homeMotion ? -1 : 109
+        backdropSnapshot: external && home.onTv && !home.previewReturn ? home.shellWindow.saverSnapshot : ''
+        onFinished: if (external && home.onTv && !home.previewReturn) home.shellWindow.unmountSaver()
+        directory:home.saverDirectory; download:home.downloadAerial
+        onSnoopyRemovalFinished: {
+            if (error) confirmDialog.alert(Ui.text('Unable to Delete “%1”',snoopyPackageName(key)),Ui.text('Try again later.'));
+            else if (key==='base' && selection==='Snoopy') {
+                home.setPref('saverMinutes',0);
+                changed();
+            }
+        }
+        onSnoopyFailed:confirmDialog.alert(Ui.text('Unable to Download “%1”',snoopyPackageName(key)),Ui.text(message))
+        foreground:!home.away && (!Window.window || Window.window.active)
+        canIdle: !settings.open && !controlCenter.blocking && !appMenu.shown && !confirmDialog.blocking &&
+                 !nameDialog.visible && !folderGrid.blocking && !recentTasks.visible && !appMotion.drawsCard &&
+                 !home.visualEdit && home.mode !== 'shelf' &&
+                 (home.onTv || !home.media.playing || (home.media.audioOnly && home.prefs.saverDuringAudio!==false))
+        onChanged:if(settings.open && settings.stack.length && settings.stack[settings.stack.length-1].page.indexOf('saver')===0) home.refreshSettings()
+    }
+    MouseArea {
+        anchors.fill: parent
+        z: 110
+        visible: saver.playing && (!saver.external || !!home.previewReturn)
+        acceptedButtons: Qt.AllButtons
+        onPressed: home.wakeScreenSaver()
+        onWheel: home.wakeScreenSaver()
+    }
+    function chooseAerials() { aerialChooser.show(); }
+    AerialChooser {
+        id:aerialChooser;anchors.fill:parent;parent:underlying;z:2.5
+        library:home.screenSaver.aerials;theme:settingsView
+    }
+    HomeArrival {
+        id: arrival
+        iconsReady: {
+            if (!waiting) return true;
+            if (!home.iconPackRead || (home.watchInventory && !home.inventoryReadOnce)) return false;
+            var count=Math.min(home.apps.length,2*home.cols);
+            if (!count || tileRepeater.count<count) return false;
+            for (var i=0; i<count; ++i) {
+                var t=tileRepeater.itemAt(i);
+                if (!t || (!home.apps[i].gap && (!t.artReady || t.app.id!==home.apps[i].id))) return false;
+            }
+            return true;
+        }
+        ready: !!home.shownScene &&
+               (!home.firstPicture(home.shelfApp) || !!home.shownScene.item)
+    }
+    AppTransition {
+        id: appMotion; anchors.fill: parent; z: 72
+        scale: home.previewReturn && saver.external ? saver.backdropZoom : 1
+        cover: home.launchCover
+        homeScene: launcherScene
+        homeBackdropLayer: appLaunchFrost
+        resolveReturnTarget: function(id, local) { return home.returnTarget(id, local); }
+        lightAppearance: settingsView.light
+        onExternalTransitionStarted: navigationFeedback.applicationStep(entering)
+        onTapped: if (home.away && covered && home.previewReturn) home.previewReturn()
+    }
+    function frameRecord(name) { return handoff.frameRecord(name); }
+    property alias previewFrames: appMotion.previewFrames
+    property var launchCover: null
+    readonly property url handoffFrame: recentTasks.exiting && recentTasks.destination ?
+                                            (recentTasks.destination.image || '') : appMotion.recentImage
+    function interruptLaunchCover() { appMotion.cancel(); }
+    function checkUnmappedLaunch() { appMotion.checkUnmappedLaunch(); }
+    readonly property Item previewScene: away && appMotion.drawsCard ? appMotion : underlying
+    property var previewReturn: null
+    readonly property bool externalCover: appMotion.covered
+    function launchTile(id) {
+        if (folderGrid.shown) {
+            var first = folderGrid.page * folderGrid.capacity;
+            for (var m = first; m < Math.min(first + folderGrid.capacity, folderGrid.members.length); m++)
+                if (folderGrid.members[m].id === id) return folderGrid.tileAt(m);
+            return null;
+        }
+        for (var i = 0; i < apps.length; i++)
+            if (apps[i].id === id) return tileAt(i);
+        return null;
+    }
+    function tileBounds(tile, landing) {
+        if (!tile) return null;
+        var a = tile.mapToItem(home, 0, 0);
+        var b = tile.mapToItem(home, tile.width, tile.height);
+        if (b.x <= 0 || b.y <= 0 || a.x >= width || a.y >= height) return null;
+        if (landing) {
+            // Aim at the settled focus pose even while the delegate is still growing underneath.
+            var ratio = tile.focusScale / tile.scale;
+            var w = (b.x - a.x) * ratio, h = (b.y - a.y) * ratio;
+            return Qt.rect((a.x + b.x - w) / 2, (a.y + b.y - h) / 2 + tile.lift - tile.focusLift, w, h);
+        }
+        return Qt.rect(a.x, a.y, b.x-a.x, b.y-a.y);
+    }
+    function launchBounds(tile) {
+        if (!tile || !tile.visible || tile.opacity <= 0 || tile.departing || settings.open || carouselFull) return null;
+        var bounds = tileBounds(tile);
+        if (!bounds || bounds.width <= 0 || bounds.height <= 0 ||
+            bounds.x < 0 || bounds.y < 0 ||
+            bounds.x + bounds.width > width || bounds.y + bounds.height > height) return null;
+        return bounds;
+    }
+    function openingTarget(id) {
+        var app = appById[id], tile = launchTile(id);
+        if (!tile && (id === Cat.ESCAPE_ID || id === Cat.OWN_ID || id === 'com.palm.app.settings' || id === 'com.webos.app.quicksettings')) {
+            app = appById[Cat.SETTINGS_ID]; tile = launchTile(Cat.SETTINGS_ID);
+        }
+        if (folderGrid.shown && tile && tile === folderGrid.tileAt(folderGrid.selected)) app = folderGrid.members[folderGrid.selected];
+        var bounds = launchBounds(tile);
+        return {app: app, tile: tile, bounds: bounds};
+    }
+    function returnTarget(id, local) {
+        var tile = (!settings.open || local) && !carouselFull ? launchTile(id) : null;
+        // A local app hides the entire Home scene until its return card starts.
+        var bounds = tile && (local || tile.visible) && !tile.departing ? tileBounds(tile) : null;
+        // The next row peeks out below the Dock. Its sliver is not a return target.
+        if (!bounds || bounds.y + bounds.height/2 >= height || bounds.y + bounds.height/2 < 0) return null;
+        if (folderGrid.shown) {
+            folderGrid.selected = folderGrid.members.findIndex(function(member) { return member.id === id; });
+        } else {
+            var index = apps.findIndex(function(app) { return app.id === id; });
+            var nextMode = row(index) > 0 ? 'grid' : 'home';
+            // Seat the drawer under the full-screen card before measuring the landing point.
+            seatingReturnFocus = true;
+            selected = index;
+            returningToDock = false;
+            shelfDirection = 0;
+            setMode(nextMode);
+            drawerTravel.stop();
+            gridProgress = grid ? 1 : 0;
+            seatingReturnFocus = false;
+            followFocus();
+        }
+        return {tile: tile, bounds: tileBounds(tile, true)};
+    }
+    readonly property bool waitingForReturnFrame: appMotion.waitingForReturnFrame
+    function returnFramePresented() { appMotion.returnFramePresented(); }
+    property double activatedFromAppAt: 0
+    readonly property bool returningFromHandoff: appMotion.parallelLaunch && appMotion.covered &&
+                                                launchCover && !launchCover.engaged
+    function becameActive() {
+        if (recentTasks.visible) return;
+        if (away || returningFromHandoff) {
+            activatedFromAppAt = Date.now();
+            away = false;
+            handoff.returnCard();
+        }
+        mediaAvailable = true;
+        refreshMedia();
+    }
+    onAwayChanged: if (away) { activatedFromAppAt = 0; appMotion.wentAway(); }
+    function replayArrival() {
+        if (appMotion.drawsCard || settings.open || folderGrid.blocking || controlCenter.blocking) return;
+        if (mode !== 'home') openAt(0);
+        arrival.replay();
+    }
+    // Manual ingress. Producers can attach an event JPEG directly as a data URL.
+    function ringDoorbell(event, fromHomeAssistant) {
+        if (!event) return;
+        passive.presentDoorbell({id:event.id, name:event.name || cameraName, thumbnail:event.thumbnail || "",
+                                 stream:event.stream || ""}, fromHomeAssistant);
+    }
+    function showNotification(kind, label, picture) {
+        if (kind === 'doorbell') {
+            ringDoorbell({name: label, thumbnail: picture, stream: cameraStream});
+            return;
+        }
+        passive.presentNotice(kind, label, picture);
+    }
+    Loader {
+        id: localOverlay
+        active: !home.away && !home.externalCenter && (controlCenter.active || passive.glassActive)
+        sourceComponent: LocalOverlayScene {
+            scene: underlying
+            fieldColumns: home.previewReturn && home.shellWindow ? home.shellWindow.sampleColumns : Region.columns
+            sampleInterval: home.previewReturn && home.shellWindow ? Math.round(1000 / home.shellWindow.sampleHz) : Region.interval
+        }
+    }
+    readonly property bool passiveGlassActive: passive.glassActive
+    property bool floatingHudPending: false
+    property Item floatingHudScene
+    readonly property bool noticeOwnsSlot: passive.noticeActive
+    PassiveHudHost {
+        id: passive
+        doNotDisturb: !!home.prefs.doNotDisturb
+        cameraFeed: cameraFeedLoader
+        cameraPlayer: home.cameraPlayer
+        localSurface: home
+        floatingSurface: home.floatingHudHost
+        centerSurface: home.externalCenter ? home.shellWindow.controls : null
+        backdropPending: home.externalCenter ? home.shellWindow.samplePending : home.away && home.floatingHudPending
+        localScene: localOverlay.item
+        sampledScene: home.externalCenter ? home.shellWindow.liveScene : home.floatingHudScene
+        away: home.away
+        cameraPinned: home.cameraPinned
+        slotReady: home.away || !status.visible
+    }
+
     // ---- webOS ----
     function call(uri, payload, done) {
         if (luna) luna.call(uri, payload || {}, done || function () {});
@@ -291,12 +689,37 @@ Item {
     function reportFailure(title, result, earlierResult) {
         confirmDialog.alert(title, serviceErrorDetail(result) || serviceErrorDetail(earlierResult) || Ui.text('Unknown error.'));
     }
-    function launchTarget(name, payload, earlierResult) {
-        call('luna://com.webos.applicationManager/launch', payload, function (r) {
-            if (!r || r.returnValue !== true) reportFailure(Ui.text('Unable to Open “%1”', name), r, earlierResult);
-            else if (payload.id === 'com.palm.app.settings' || payload.id === 'com.webos.app.quicksettings')
-                navigationFeedback.settingsStep(true);
-        });
+    function nonCardTarget(id) {
+        if (id === Cat.ESCAPE_ID || id === 'com.palm.app.settings' || id === 'com.webos.app.quicksettings' || id === 'airplay') return true;
+        var type = String((installed && installed[id] || {}).defaultWindowType || '').toLowerCase();
+        return !!type && type !== 'card' && type !== '_webos_window_type_card';
+    }
+    function openTarget(id, name, request, systemTarget, coverTarget) {
+        var title = Ui.text(systemTarget ? 'Unable to Open %1' : 'Unable to Open “%1”', name);
+        if (nonCardTarget(id)) {
+            request(function (result, earlier) {
+                if (!result || result.returnValue !== true) reportFailure(title, result, earlier);
+            });
+            return;
+        }
+        handoff.openExternal(id, function (ticket) {
+            request(function (result, earlier) {
+                var success = !!result && result.returnValue === true;
+                if (success && previewReturn) handoff.rememberPreview(id);
+                appMotion.resolveLaunch(ticket, success, title, success ? '' :
+                    serviceErrorDetail(result) || serviceErrorDetail(earlier) || Ui.text('Unknown error.'), away);
+            });
+        }, name, title, coverTarget || id);
+    }
+    function requestAppLaunch(payload, done) {
+        var request = Object.assign({}, payload, {noSplash:true, spinner:false});
+        call('luna://com.webos.applicationManager/launch', request, done);
+    }
+    function launchTarget(name, payload) {
+        openTarget(payload.id, name, function (done) {
+            requestAppLaunch(payload, done);
+        }, payload.id === 'com.palm.app.settings' || payload.id === 'com.webos.app.quicksettings' || payload.id === Cat.ESCAPE_ID,
+            payload.id === 'com.webos.app.quicksettings' ? '' : payload.id);
     }
     function openTvSettings() {
         launchTarget(Ui.text('System Settings'), { id: 'com.palm.app.settings', params: { target: 'general' } });
@@ -327,35 +750,20 @@ Item {
             } else openTvSettings();
             return;
         }
-        if (app.id !== Cat.ESCAPE_ID) Store.set('lastApp', app.id);
         if (app.open) {
-            call(app.open, {}, function (r) {
-                if (!r || r.returnValue !== true) launchTarget(Ui.appName(app), { id: app.id }, r);
+            openTarget(app.id, Ui.appName(app), function (done) {
+                call(app.open, {}, function (r) {
+                    if (r && r.returnValue === true) done(r);
+                    else requestAppLaunch({id:app.id}, function (fallback) { done(fallback, r); });
+                });
             });
             return;
         }
         launchTarget(Ui.appName(app), { id: app.id });
     }
 
-    function restartIntoLgHome() {
-        var name = Ui.text('System Home');
-        if (!asHome) { launchTarget(name, { id: Cat.ESCAPE_ID }); return; }
-        confirmDialog.prepare(Ui.text('Restart into the system Home Screen?'),
-                              Ui.text('The TV will restart into the system Home Screen. The next restart returns to ATLauncher.'),
-                              Ui.text('Restart'), 'primary', function () {
-            call('luna://com.webos.settingsservice/setSystemSettings',
-                 { app_id: Cat.OWN_ID, category: 'atlauncher', settings: { lgHome: String(Date.now()) } }, function (r) {
-                if (r && r.returnValue === true) launchTarget(name, { id: Cat.OWN_ID });
-                else reportFailure(Ui.text('Unable to Open “%1”', name), r);
-            });
-        });
-        confirmDialog.present(false);
-    }
-
-    function returnToPriorViewing() {
-        var prev = Store.get('lastApp', '');
-        var app = apps.filter(function (a) { return a.id === prev && a.id !== Cat.ESCAPE_ID; })[0];
-        if (app) launch(app);
+    function openSystemHome() {
+        launchTarget(Ui.text('System Home'), { id: Cat.ESCAPE_ID });
     }
 
     // ---- TMDB ----
@@ -376,7 +784,7 @@ Item {
         });
     }
     function loadCache() {
-        var cache = Store.get('tmdb', null), options = localeOptions();
+        var cache = Store.get('tmdb:localized', null) || (previewReturn ? Store.get('tmdb', null) : null), options = localeOptions();
         if (!cache || !cache.items) return false;
         var parts = String(cache.context || '').split('|');
         if (parts.length !== 3 || parts[0] !== options.region || parts[1] !== options.language ||
@@ -393,14 +801,17 @@ Item {
     function refreshTmdb() {
         if (!tmdbKey) return;
         var options = localeOptions(), context = Locale.context(options), request = ++tmdbRequest;
-        Tmdb.refresh(tmdbKey, Cat.tmdbApps(candidates), function (fresh, unavailable) {
+        var discoveryApps = Cat.tmdbApps(candidates).filter(function (app) {
+            return TopShelf.usesDiscovery(app, shelfOverrides[app.id], shelfLibrary.feeds[app.id]);
+        });
+        Tmdb.refresh(tmdbKey, discoveryApps, function (fresh, unavailable) {
             if (!fresh || request !== tmdbRequest || context !== Locale.context(localeOptions())) return;
             // A partial network failure must not evict another provider's usable posters.
             (unavailable || []).forEach(function (id) {
                 if (!fresh[id] && tmdbItems[id]) fresh[id] = tmdbItems[id];
             });
             tmdbItems = fresh;
-            Store.set('tmdb', { ts: Date.now(), context: context, items: fresh });
+            Store.set('tmdb:localized', { ts: Date.now(), context: context, items: fresh });
             rev++;
             render(true);
         }, options);
@@ -408,18 +819,19 @@ Item {
 
     function tmdbStyle(i) {
         var app = apps[i];
-        return !prefs.tmdbOff && app && app.style && itemsOf(i).length ? app.style : 'none';
+        var view = app && shelfViews[app.id];
+        return view && (!prefs.tmdbOff || (view.mediaType === 'music' || view.mediaType === 'library')) && view.items.length ? view.style : 'none';
     }
     function styleOf(i) { return apps[i] && apps[i].id === revealedId ? tmdbStyle(i) : 'none'; }
     function itemsOf(i) {
         var app = apps[i];
-        return app && (shelfOverrides[app.id] || tmdbItems[app.id]) || [];
+        return app && shelfViews[app.id] ? shelfViews[app.id].items : [];
     }
 
     function firstPicture(index) {
         var items = itemsOf(index);
-        if (!items.length || !apps[index] || prefs.tmdbOff) return '';
-        return apps[index].style === 'row' ? items[0].card : items[0].backdrop;
+        if (!items.length || tmdbStyle(index) === 'none') return '';
+        return tmdbStyle(index) === 'row' ? items[0].card : items[0].backdrop;
     }
     function pictureReady(index) {
         var warm = firstPictures.itemAt(index < cols ? index : cols);
@@ -436,7 +848,7 @@ Item {
         revealTimer.stop();
         var app = apps[shelfApp];
         revealedId = app && pictureReady(shelfApp) ? app.id : '';
-        if (app && app.tmdb && !prefs.tmdbOff) {
+        if (app && ((!prefs.tmdbOff && app.tmdb) || tmdbStyle(shelfApp) !== 'none')) {
             revealTimer.index = shelfApp;
             revealTimer.restart();
         }
@@ -447,14 +859,18 @@ Item {
         if (revealedId !== id) { revealedId = id; render(true); }
     }
     function reveal(index) {
-        if (index !== shelfApp || !apps[index] || prefs.tmdbOff) return;
-        if (!tmdbAsked && tmdbKey) { tmdbAsked = true; if (!cacheFresh) refreshTmdb(); }
+        if (index !== shelfApp || !apps[index]) return;
+        if (!prefs.tmdbOff && !tmdbAsked && tmdbKey) { tmdbAsked = true; if (!cacheFresh || !tmdbItems['com.apple.appletv']) refreshTmdb(); }
         showReadyPicture(index);
     }
     onTmdbKeyChanged: if (tmdbKey && apps[shelfApp] && apps[shelfApp].tmdb && !revealTimer.running) reveal(shelfApp)
 
+    property bool iconPackRead: false
+    property bool inventoryReadOnce: false
     property var iconPackApps: ({})
     property url iconPackRoot: Qt.resolvedUrl('../../assets/icon-packs/')
+    property url customIconFolder: Cat.dataUrl('custom/icons')
+    CustomIcons { id: userIcons; folder: home.customIconFolder; onIconsChanged: if (home.apps.length) home.updateApps() }
     property int iconResourceRevision: 0
     property int shelfDirection: 0
     function readIconPack(done) {
@@ -462,6 +878,7 @@ Item {
         var request = new XMLHttpRequest();
         request.onreadystatechange = function () {
             if (request.readyState !== XMLHttpRequest.DONE || revision !== iconResourceRevision) return;
+            iconPackRead = true;
             try {
                 var pack = JSON.parse(request.responseText);
                 if (pack.schemaVersion !== 1 || !pack.apps) throw new Error('Invalid icon pack');
@@ -473,7 +890,7 @@ Item {
             if (done) done(true);
         };
         request.open('GET', iconPackRoot + 'index.json');
-        try { request.send(); } catch (e) { if (done) done(false); }
+        try { request.send(); } catch (e) { iconPackRead=true; if (done) done(false); }
     }
     function sceneFor(index, forDrag) {
         var slot = index < cols ? index : -1;
@@ -593,16 +1010,24 @@ Item {
             pagerIdle.arm();
             if (!filmDetails) { filmDetails = true; pill = 0; return; }
         }
-        pressTarget = mode === 'shelf' ? (style === 'row' ? 'card' : (pill === 0 ? 'play' : 'info')) : 'tile';
-        pressTimer.app = app;
+        var item = mode !== 'shelf' ? null : style === 'row' ? itemsOf(shelfApp)[card] : shownScene.item;
+        var buttons = TopShelf.focusButtons(item);
+        var role = style === 'row' ? (buttons.indexOf('display') >= 0 ? 'display' : 'play') : buttons[pill];
+        if (item && item.artworkKey && !item[role + 'Action']) return;
+        pressTarget = mode === 'shelf' ? (style === 'row' ? 'card' : role === 'play' ? 'play' : 'info') : 'tile';
         pressTimer.restart();
+        var action = item && item[role + 'Action'];
+        if (action) {
+            if (onTv && app.id === 'org.xbmc.kodi' && action.kodiToken)
+                kodiPlayback.begin(action.kodiToken, item.name || '');
+            else launchTarget(Ui.appName(app), {id:app.id, params:action});
+        } else launch(app);
     }
     property string pressTarget: ''
     Timer {
         id: pressTimer
         interval: 110
-        property var app: null
-        onTriggered: { home.pressTarget = ''; home.launch(app); }
+        onTriggered: home.pressTarget = ''
     }
 
     function gridKey(key) {
@@ -641,7 +1066,7 @@ Item {
                 filmDetails = false; pill = 0; pagerIdle.arm();
             } else if (filmDetails && (key === Qt.Key_Up || key === Qt.Key_Down)) {
                 if (filmTurning) return true;
-                pill = key === Qt.Key_Up ? 0 : 1; pagerIdle.arm();
+                pill = key === Qt.Key_Up ? 0 : Math.max(0, TopShelf.focusButtons(itemsOf(shelfApp)[page]).length - 1); pagerIdle.arm();
             } else if (key === Qt.Key_Down || back) {
                 setMode('home'); render();
             } else if (key === Qt.Key_Up) pagerIdle.arm();
@@ -649,10 +1074,11 @@ Item {
             return true;
         }
         if (key === Qt.Key_Down || back) { setMode('home'); pill = 0; render(); return true; }
-        if (key === Qt.Key_Left) {
-            if (card > 0) { card--; render(); }
-        } else if (key === Qt.Key_Right) {
-            if (card < n - 1) { card++; render(); }
+        if (key === Qt.Key_Left || key === Qt.Key_Right) {
+            if (n < 2) return true;
+            var next = card + (key === Qt.Key_Left ? -1 : 1);
+            if (itemsOf(shelfApp)[0].shape === 'inset') next = (next + n) % n;
+            if (next >= 0 && next < n) { card = next; render(); }
         } else if (key !== Qt.Key_Up) return false;
         return true;
     }
@@ -710,7 +1136,7 @@ Item {
         var r = Cat.arrange(installed, st, [appId, Cat.OWN_ID], { storeIcons: prefs.storeIcons !== false,
             iconRevision: iconResourceRevision,
             sources: sources, sourcePrefs: prefs.sources, folders: prefs.folders,
-            uiRoot: Qt.resolvedUrl("../../assets/ui/").toString(), artworkRoot: iconPackRoot.toString(), layers: prefs.layeredArtwork === false ? null : iconPackApps });
+            uiRoot: Qt.resolvedUrl("../../assets/ui/").toString(), artworkRoot: iconPackRoot.toString(), customIcons: userIcons.icons, layers: prefs.layeredArtwork === false ? null : iconPackApps });
         if (installed && (st.seen || hadSeen)) Store.set('seen', st.seen);
         apps = r.apps;
         candidates = r.candidates;
@@ -748,6 +1174,7 @@ Item {
         var xhr = new XMLHttpRequest();
         xhr.onreadystatechange = function () {
             if (xhr.readyState !== XMLHttpRequest.DONE || sequence !== inventoryRead) return;
+            inventoryReadOnce = true;
             var text = xhr.responseText;
             if (!text || text === appsText) return;
             var r;
@@ -760,7 +1187,7 @@ Item {
             if (settings.open) refreshSettings();
         };
         xhr.open('GET', 'file://' + Cat.DATA_DIR + '/apps.json');
-        try { xhr.send(); } catch (e) {}
+        try { xhr.send(); } catch (e) { inventoryReadOnce=true; }
     }
     Timer { interval: 10000; repeat: true; running: home.watchInventory; onTriggered: home.readApps() }
 
@@ -926,6 +1353,22 @@ Item {
             } else iconRefresh.finish(token, 'failed');
         }
     }
+    KodiPlayback {
+        id: kodiPlayback
+        statusFile: Cat.dataUrl('kodi-play.status')
+        onRequested: home.openTarget('org.xbmc.kodi', Ui.appName(home.appById['org.xbmc.kodi']) || 'Kodi', function (done) {
+            home.call('luna://com.webos.settingsservice/setSystemSettings',
+                      {app_id:Cat.OWN_ID, category:'tvos-suite', settings:{kodiPlay:token}}, function (r) {
+                if (kodiPlayback.requestId !== token) { done({returnValue:false}); return; }
+                if (!r || !r.returnValue) { kodiPlayback.requestId = ''; done(r); return; }
+                home.requestAppLaunch({id:'org.xbmc.kodi', launchPointId:'org.xbmc.kodi_default'}, function (reply) {
+                    if ((!reply || !reply.returnValue) && kodiPlayback.requestId === token) kodiPlayback.requestId = '';
+                    done(reply);
+                });
+            });
+        })
+        onFailed: confirmDialog.alert(Ui.text('Unable to Play “%1”', title), Ui.text('Playback couldn’t start in “Kodi”.'))
+    }
     IconRefresh {
         id: iconRefresh
         statusFile: Cat.dataUrl('refetch.status')
@@ -941,7 +1384,7 @@ Item {
                     return;
                 }
                 home.call('luna://com.webos.settingsservice/setSystemSettings',
-                          {app_id: Cat.OWN_ID, category: 'atlauncher', settings: {refetch: token}}, function (r) {
+                          {app_id: Cat.OWN_ID, category: 'tvos-suite', settings: {refetch: token}}, function (r) {
                     if (!r || r.returnValue !== true) finish(token, 'failed', r);
                 });
             });
@@ -977,6 +1420,7 @@ Item {
         id: settings
         property bool open: false
         property var stack: []
+        property bool saverDisabledNotice: false
     }
     function refreshSettings(direction) {
         var level = settings.stack[settings.stack.length - 1];
@@ -1000,24 +1444,73 @@ Item {
             level.returnPage = '';
         }
         level.index = pg.rows.length ? Math.max(0, Math.min(level.index, pg.rows.length - 1)) : -1;
+        if (level.index >= 0 && (pg.rows[level.index].plain || pg.rows[level.index].hidden)) {
+            var next = level.index;
+            while (next < pg.rows.length && (pg.rows[next].plain || pg.rows[next].hidden)) ++next;
+            if (next === pg.rows.length) {
+                next = level.index - 1;
+                while (next >= 0 && (pg.rows[next].plain || pg.rows[next].hidden)) --next;
+            }
+            level.index = next;
+        }
         if (direction > 0 && settings.stack.length > 1)
             settings.stack[settings.stack.length - 2].scrollOffset = settingsView.currentPanel.scrollDestination;
         settingsView.present(level.page, pg, level.index, direction || 0, level.scrollOffset);
     }
+    readonly property alias deviceStatus: device
+    readonly property bool networkPageOpen: settings.open && settings.stack.length>0 &&
+                                             settings.stack[settings.stack.length-1].page==='network'
+    DeviceStatus {
+        id: device
+        transport: home.luna
+        watchingNetwork: controlCenter.opened || home.networkPageOpen
+        previewAudio: !!home.previewReturn
+        watchingAudio: controlCenter.opened
+        audioPickerOpen: controlCenter.opened && controlCenter.item.page==='audio'
+        onAudioFailed: {
+            controlCenter.dismiss();
+            home.reportFailure(Ui.text('Unable to Change Audio Output'),result);
+        }
+        watchingTimer: controlCenter.opened
+        onNetworkChanged: Qt.callLater(function(){ if (home.networkPageOpen) home.refreshSettings(); })
+        onSaved: if (controlCenter.opened) controlCenter.item.timerSaved(duration)
+        onFailed: {
+            controlCenter.dismiss();
+            home.reportFailure(Ui.text('Unable to Change the Sleep Timer'),result);
+        }
+    }
+    function openNetworkSettings(external) {
+        if (external) { appMotion.cancel(); away=false; settings.open=false; }
+
+        if (networkPageOpen) return;
+        openPage('network',external);
+        var index=settingsPages.pageFor('top').rows.map(function(r){return r.page;}).indexOf('network');
+        settings.stack=[{page:'top',index:index},{page:'network',index:0}];
+        refreshSettings(0);
+    }
     function openSettings() { openPage('top'); }
-    function openPage(id) {
-        if (!settings.open) navigationFeedback.settingsStep(true);
+    function openPage(id,forceFree) {
+        if (!settings.open) navigationFeedback.applicationStep(true);
         settingsView.reset();
         settings.stack = [{ page: id, index: 0 }];
-        settingsFade.animated = true;
+        var tile = launchTile(Cat.SETTINGS_ID);
+        var bounds = forceFree ? null : launchBounds(tile);
+        var entry = appById[Cat.SETTINGS_ID] || {id:Cat.SETTINGS_ID,name:Ui.text('Settings')};
+        var animates = !settings.open && (!arrival.waiting || forceFree) && !controlCenter.blocking &&
+                       appMotion.open(entry, tile, bounds, settingsView, null, null);
+        settingsFade.animated = !animates;
         settings.open = true;
         carouselTimer.stop();
         refreshSettings();
     }
     function closeSettings(instant) {
         if (!settings.open) return;
-        if (!instant) navigationFeedback.settingsStep(false);
-        settingsFade.animated = !instant;
+        settings.saverDisabledNotice = false;
+        if (!instant) navigationFeedback.applicationStep(false);
+        if (instant && appMotion.destination === settingsView) appMotion.cancel();
+        var animates = !instant && appMotion.destination === settingsView &&
+                       appMotion.returnHome();
+        settingsFade.animated = !instant && !animates;
         settings.open = false;
         render();
     }
@@ -1031,21 +1524,30 @@ Item {
         var level = settings.stack[settings.stack.length - 1], n = settingsView.page.rows.length;
         if (back) {
             if (settings.stack.length > 1) {
+                var parentPage = settings.stack[settings.stack.length - 2].page;
+                var disableSaver = parentPage === 'saver' && (level.page === 'saver:selection' || level.parentPage === 'saver') &&
+                                   saver.minutes > 0 && !!saver.missingContent(saver.selection);
+                if (disableSaver) setPref('saverMinutes', 0);
                 settings.stack = settings.stack.slice(0, -1);
                 refreshSettings(-1);
-                navigationFeedback.settingsStep(false);
+                if (disableSaver) {
+                    settings.saverDisabledNotice = true;
+                    showSaverDisabledNotice();
+                }
             } else closeSettings();
         } else if (key === Qt.Key_Up || key === Qt.Key_Down) {
-            var to = level.index + (key === Qt.Key_Up ? -1 : 1);
+            var step = key === Qt.Key_Up ? -1 : 1;
+            var to = level.index + step;
+            while (to >= 0 && to < n && (settingsView.page.rows[to].plain || settingsView.page.rows[to].hidden)) to += step;
             if (to >= 0 && to < n) { level.index = to; settingsView.selectRow(to); }
+            else settingsView.currentPanel.scrollReadOnly(step);
         } else if (isOk(key)) {
             var info = settingsView.page.rows[level.index];
-            if (!info) return true;
+            if (!info || info.readOnly || info.hidden) return true;
             if (info.page) {
                 if (level.page === 'apps' || level.page === 'lg-apps') level.returnPage = info.page;
                 settings.stack = settings.stack.concat([{ page: info.page, index: 0 }]);
                 refreshSettings(1);
-                navigationFeedback.settingsStep(true);
                 if (info.page === 'apps' || info.page.indexOf('app:') === 0) refreshRunning();
             }
             else if (info.choices) {
@@ -1053,14 +1555,14 @@ Item {
                     parentPage: level.page, parentIndex: level.index, choiceOrder: info.choices.slice(),
                     index: Math.max(0, info.choices.indexOf(info.current)) }]);
                 refreshSettings(1);
-                navigationFeedback.settingsStep(true);
             }
             else if (info.pick) {
                 if (info.checked) return true;
                 info.pick();
                 refreshSettings();
             }
-            else if (info.input) nameDialog.edit(info.input.text, info.input.limit, info.input.save, info.input.title || info.label, info.note);
+            else if (info.input) nameDialog.edit(info.input.text, info.input.limit, info.input.save,
+                                                       info.input.title || info.label, info.note, info.input.numeric);
             else if (info.act) info.act();
         }
         return true;
@@ -1078,27 +1580,52 @@ Item {
         setMode(row(index) > 0 ? 'grid' : 'home');
         render();
     }
-    /* The Home key (and homekey.js's Settings / Input buttons) relaunch ATLauncher with new parameters.
-       Home coming back from another app returns to the app you were on; Home pressed while ATLauncher is already in
-       front goes to the first app (row 0, column 0). `away`: ATLauncher's window lost focus since the last relaunch
+    /* SAM and the shell service relaunch tvos-suite with new parameters.
+       Home coming back from another app returns to the app you were on; Home pressed while tvos-suite is already in
+       front goes to the first app (row 0, column 0). `away`: tvos-suite's window lost focus since the last relaunch
        (an app opened over it); set by the host. */
+    readonly property bool lightWall: settingsView.light
     property bool away: false
     function relaunch(p) {
         p = p || {};
+        if (wakeScreenSaver()) return;
+        backSaverDelay.stop();
+        aerialChooser.opened=false;
+        if (p.activateType === 'cameraRecents') { presentCameraRecents(p.origin || ''); return; }
+        if (p.activateType === 'recents') { openRecentTasks(p.origin || ''); return; }
+        if (p.activateType === 'home') {
+            if (collapseCenterCamera()) return;
+            if (pinControlsActive) dismissPinControls();
+        }
+        if (recentTasks.visible && p.activateType === 'home') { recentTasks.toHome(); return; }
+        if (p.activateType === 'controlCenter') { away=false; toggleControlCenter(); return; }
+        if (externalCenter) shellWindow.hide();
+        if (p.activateType === 'network') { openNetworkSettings(true); return; }
+        if (controlCenter.blocking) controlCenter.dismiss();
         renameAfterMenu = '';
         confirmDialog.dismiss(false);
         closeMenu();
-        folderGrid.shown = false;
+        // webOS can deliver focus and the Home relaunch in either order. Back
+        // from a third-party app may deliver focus alone.
+        var wasAway = away || returningFromHandoff || (activatedFromAppAt > 0 && Date.now()-activatedFromAppAt < 660 &&
+                               (!p.t || Number(p.t) <= activatedFromAppAt+120));
+        activatedFromAppAt = 0;
+        var returningToMember = wasAway && folderGrid.shown && !p.focus;
+        if (!returningToMember) folderGrid.shown = false;
         if (nameDialog.visible) nameDialog.finish(false);
         launchParams = p;
-        var wasAway = away;
+        if (wasAway) handoff.returnCard();
         away = false;
         if (editing) finishEditing();
         visualEdit = false;
         if (p.activateType === 'settings') { if (!settings.open) openSettings(); return; }
-        if (settings.open) closeSettings(true);
+        if (settings.open) {
+            if (!wasAway && !p.focus && appMotion.destination === settingsView) { closeSettings(); return; }
+            closeSettings(true);
+        }
+        if (appMotion.phase === 'closing' && appMotion.originTile) return;
         var f = launchFocus(p);
-        openAt(f >= 0 ? f : wasAway ? selected : 0);
+        if (!returningToMember) openAt(f >= 0 ? f : wasAway ? selected : 0);
     }
 
     // ---- Input ----
@@ -1160,8 +1687,388 @@ Item {
         }
     }
 
-    Keys.onPressed: event.accepted = nameDialog.visible || keyDown(event.key, event.isAutoRepeat)
-    Keys.onReleased: event.accepted = nameDialog.visible || keyUp(event.key, event.isAutoRepeat)
+    function externalCenterKey(key, repeat, released) {
+        if (pinControlsActive) { pinnedCamera.key(key,isBack(key),isOk(key),repeat,released); return; }
+        controlCenter.navigate(key, isBack(key), isOk(key), repeat, released);
+    }
+    property string companionAddress
+    property Item companionModalSurface
+    readonly property bool companionPairingActive: homePairing.visible
+    property string companionCameraId
+    readonly property var companionSettings: companion.settings || ({enabled:true, discovery:true, port:47990, paired:false})
+    readonly property bool companionSettingsReady: !!companion.settings
+    onCompanionSettingsChanged: if (!companionSettings.paired) cameraSnapshots = ({})
+    property bool companionSaving: false
+    readonly property var companionCameras: companionEntities(true)
+    readonly property var companionScenes: companionEntities(false)
+    readonly property bool companionHomeAvailable: companionCameras.length + companionScenes.length > 0
+    onCompanionHomeAvailableChanged: if (!companionHomeAvailable) cameraPinned = false
+    readonly property var companionCamera: companionCameras.filter(function(camera) {
+        return camera.id === home.companionCameraId;
+    })[0] || companionCameras[0] || null
+    readonly property bool hasHomeCamera: !!companionCamera
+    readonly property string cameraSnapshotId: companionCamera ? companionCamera.id : ""
+    property var cameraSnapshots: ({})
+    readonly property var cameraSnapshot: cameraSnapshots[cameraSnapshotId] || ({})
+    onCameraSnapshotIdChanged: if (controlCenter.item && controlCenter.item.cameraInUse) refreshCameraSnapshot()
+    function storeCameraSnapshot(id, result) {
+        if (!result || !result.timestamp ||
+            !companionCameras.some(function(camera) { return camera.id === id; })) return;
+        var old = cameraSnapshots[id];
+        if (old && old.timestamp >= result.timestamp) return;
+        var updated = Object.assign({}, cameraSnapshots);
+        updated[id] = result;
+        cameraSnapshots = updated;
+    }
+    function fetchCameraSnapshot(id, refresh) {
+        if (!id) return;
+        companion.cameraSnapshot(id, refresh ? {} : null, function(result) { home.storeCameraSnapshot(id, result); });
+    }
+    function refreshCameraSnapshot() {
+        var id = cameraSnapshotId;
+        if (!id) return;
+        companion.cameraSnapshot(id, null, function(result) {
+            home.storeCameraSnapshot(id, result);
+            if (result && !result.timestamp && id === home.cameraSnapshotId &&
+                controlCenter.item && controlCenter.item.cameraInUse &&
+                !(cameraFeedLoader.item && cameraFeedLoader.item.hasFrame)) home.fetchCameraSnapshot(id, true);
+        });
+    }
+    property var fallbackCameraStream: prefs.homeCameraStream || ""
+    property url fallbackCameraImage: prefs.homeCameraImage || ""
+    readonly property var cameraStream: companionCamera ? companionCamera.stream : companion.catalog ? "" : fallbackCameraStream
+
+    function companionEntities(camera) {
+        if (!companionSettings.enabled || !companionSettings.paired || !companion.catalog) return [];
+        var items = camera ? companion.catalog.cameras : companion.catalog.scenes;
+        var saved = prefs.homeEntityAppearance || ({});
+        return items.map(function(entity) { return HomeAppearance.style(entity, saved, camera); });
+    }
+    function updateCompanionEntity(id, key, value) {
+        var all = Object.assign({}, prefs.homeEntityAppearance || {});
+        var entry = Object.assign({}, all[id] || {});
+        if (value) entry[key] = value;
+        else delete entry[key];
+        if (Object.keys(entry).length) all[id] = entry;
+        else delete all[id];
+        setPref("homeEntityAppearance", all);
+        refreshCompanionSettings();
+    }
+    function refreshCompanionSettings() {
+        if (!settings.open || !settings.stack.length) return;
+        var current = settings.stack[settings.stack.length-1];
+        if (current.page === "system" || current.page.indexOf("companion-") === 0 ||
+            (current.parentPage || "").indexOf("companion-") === 0) refreshSettings();
+    }
+    function changeCompanionSetting(field, value) {
+        if (companionSaving || !companionSettingsReady) return;
+        companionSaving = true;
+        companion.configure(field, value, finishCompanionChange);
+    }
+    function finishCompanionChange(success, error) {
+        companionSaving = false;
+        refreshCompanionSettings();
+        if (error === "port_locked_while_paired") showPairedPortAlert();
+        else if (!success) confirmDialog.alert(Ui.text("Unable to Update Home Assistant"),
+            Ui.text(error === "port_unavailable" ? "This port is unavailable. Choose a different port." :
+                    "The setting could not be saved."));
+    }
+    function toggleCompanion() {
+        if (!companionSettingsReady || companionSaving) return;
+        if (companionSettings.enabled && companionSettings.paired) {
+            confirmDialog.prepare(Ui.text("Turn Off Home Assistant Integration?"),
+                Ui.text("This will clear the pairing and disable Home controls."),
+                Ui.text("Turn Off"), "destructive", function () { changeCompanionSetting("enabled", false); });
+            confirmDialog.present(false);
+        } else changeCompanionSetting("enabled", !companionSettings.enabled);
+    }
+    function askUnpairCompanion() {
+        if (!companionSettings.paired || companionSaving) return;
+        confirmDialog.prepare(Ui.text("Unpair?"),
+            Ui.text("Home controls will be unavailable until you pair this device again."),
+            Ui.text("Unpair"), "destructive", function () {
+                if (!companionSettings.paired || companionSaving) return;
+                companionSaving = true;
+                companion.unpair(finishCompanionChange);
+            });
+        confirmDialog.present(false);
+    }
+    function showPairedPortAlert() {
+        confirmDialog.alert(Ui.text("Port Cannot Be Changed"),
+            Ui.text("The port can only be changed when unpaired."));
+    }
+    function editCompanionPort() {
+        if (companionSettings.paired) {
+            showPairedPortAlert();
+            return;
+        }
+        nameDialog.edit(String(companionSettings.port), 5, changeCompanionPort, Ui.text("Port"), "", true);
+    }
+    function changeCompanionPort(text) {
+        var port = Number(text);
+        if (port === companionSettings.port) return;
+        if (!/^[0-9]{1,5}$/.test(text) || port < 1024 || port > 65535) {
+            confirmDialog.alert(Ui.text("Invalid Port"), Ui.text("Enter a number from 1024 to 65535."));
+            return;
+        }
+        if (companionSettings.paired) showPairedPortAlert();
+        else changeCompanionSetting("port", port);
+    }
+    function cycleCompanionCamera(direction) {
+        if (companionCameras.length < 2) return;
+        var index = companionCameras.indexOf(companionCamera);
+        companionCameraId = companionCameras[(index + direction + companionCameras.length) % companionCameras.length].id;
+    }
+
+    CompanionClient {
+        id: companion
+        address: home.companionAddress
+        onDoorbell: home.ringDoorbell(event, true)
+        onNotification: passive.presentCompanion(event)
+        onSettingsChanged: Qt.callLater(home.refreshCompanionSettings)
+        onCatalogChanged: Qt.callLater(home.refreshCompanionSettings)
+    }
+    CompanionPairing {
+        id: homePairing
+        parent: home.companionModalSurface || home
+        anchors.fill: parent
+        z: 150
+        scene: home.away ? null : underlying
+        returnFocus: parent === home ? home : home.externalCenter ? home.shellWindow.controls : null
+        challenge: companion.pairing
+        isBack: function(key) { return home.isBack(key); }
+        onCancelled: companion.cancel()
+    }
+    property url cameraPlayer: Qt.resolvedUrl("../controlcenter/CameraVideo.qml")
+    property string cameraName: companionCamera ? companionCamera.title : prefs.homeCameraName || Ui.text("Front Door")
+    readonly property url cameraImage: companionCamera ? cameraSnapshot.url || "" : companion.catalog ? "" : fallbackCameraImage
+    property bool cameraPinned: false
+    property bool pinControlsActive: false
+    property int pinCorner: 0
+    property rect pinReturnOrigin
+    property var pinnedStill: null
+    onCameraPinnedChanged: if (!cameraPinned) {
+        pinnedStill=null;
+        if (pinControlsActive) dismissPinControls();
+    }
+    readonly property bool cameraPiPEnabled: remoteButton("home").enabled
+    readonly property bool nativeCameraControls: onTv && !previewReturn && !!shellWindow
+    onCameraPiPEnabledChanged: if (!cameraPiPEnabled && cameraPinned) closeCameraPin()
+    property Item floatingHudHost: null
+    readonly property bool floatingHudVisible: passive.needsFloatingWindow
+    function updateVolume(value,muted) { passive.updateVolume(value, muted); }
+    readonly property bool centerCameraExpanded: !!controlCenter.item && controlCenter.item.cameraExpanded
+    readonly property string cameraRemoteMode: cameraPinned && !controlCenter.opened ? "pip" :
+        controlCenter.opened && centerCameraExpanded ? "camera" : ""
+    onCameraRemoteModeChanged: if (nativeCameraControls) Store.set("cameraRemoteMode",cameraRemoteMode)
+    property var cameraRecentsRequest: null
+    onCenterCameraExpandedChanged: if (!centerCameraExpanded && cameraRecentsRequest) {
+        var request=cameraRecentsRequest;
+        cameraRecentsRequest=null;
+        if (request.external && nativeCameraControls) {
+            controlCenter.dismiss();
+            call('luna://com.webos.applicationManager/launch',
+                 {id:appId,params:{activateType:'cameraRecents',origin:request.origin,t:Date.now()}});
+        } else presentCameraRecents(request.origin);
+    }
+    readonly property real centerShade: controlCenter.item ? controlCenter.item.cover : 0
+    property rect centerAvatarOrigin: Qt.rect(0,0,0,0)
+    function prepareExternalCenter() { controlCenter.active=true; }
+    function discardPreparedCenter() {
+        if (!controlCenter.blocking) controlCenter.active=false;
+        pinReturnOrigin=Qt.rect(0,0,0,0);
+    }
+    function showExternalCenter() { controlCenter.open(); }
+    function toggleControlCenter() {
+        if (controlCenter.opened) {
+            if (!collapseCenterCamera()) controlCenter.dismiss();
+            return;
+        }
+        if (pinControlsActive) dismissPinControls();
+        if (externalCenter && shellWindow.waitingForFrame) { shellWindow.hide(); return; }
+        if (nameDialog.visible) return;
+        holdTimer.stop(); dragHold.stop(); okGap.stop();
+        okDown=false; okSuppress=false; pressTarget='';
+        // Capture the current status position before the overlay conceals it.
+        centerAvatarOrigin = Qt.rect(0,0,0,0);
+        if (!away && statusShown && !noticeOwnsSlot && status.visible && statusReveal.visible) {
+            var origin = passiveAvatar.mapToItem(home,0,0);
+            var edge = passiveAvatar.mapToItem(home,passiveAvatar.width,passiveAvatar.height);
+            centerAvatarOrigin = Qt.rect(origin.x,origin.y,edge.x-origin.x,edge.y-origin.y);
+        }
+        if (previewReturn && shellWindow && shellWindow.useSampler) { shellWindow.present(); return; }
+        controlCenter.open();
+        home.forceActiveFocus();
+    }
+    property alias previewTasks: handoff.previewTasks
+    AppHandoff { id: handoff; home: homeRootRef; transition: appMotion; switcher: recentTasks }
+    property var remoteButtons: Store.get('remoteButtons',{}) || ({})
+    readonly property var remoteActions: ['none','home','recents','center','quick','settings']
+    function remoteButton(button) {
+        var defaults=button==='home' ? {enabled:true,single:'home',long:'center',double:'recents'} :
+                                       {enabled:true,single:'quick',long:'settings',double:'none'};
+        return Object.assign(defaults, remoteButtons[button] || {});
+    }
+    function configureButton(button,field,value) {
+        var next=Object.assign({},remoteButtons), item=remoteButton(button);
+        item[field]=value; next[button]=item;
+        Store.set('remoteButtons',next); remoteButtons=next; refreshSettings();
+    }
+    function remoteActionLabel(action) {
+        return Ui.text(({none:'No Action',home:'Go to Home Screen',recents:'Open App Switcher',center:'Open Control Center',quick:'Open Quick Settings',settings:'Open System Settings'})[action]);
+    }
+    function previewGesture(button,gesture) {
+        if (button==='home' && gesture==='single' && activatePinControls()) return;
+        var config=remoteButton(button);
+        var action=config.enabled ? config[gesture] : button==='home' && gesture==='single' ? 'home' : 'none';
+        if (action==='home') singleHome();
+        else if (action==='recents') openRecentTasks(away && appMotion.app ? appMotion.app.id : '');
+        else if (action==='center') toggleControlCenter();
+        else if (action==='settings') openTvSettings();
+        else if (action==='quick') launchTarget(Ui.text('Quick Settings'),{id:'com.webos.app.quicksettings'});
+    }
+    property bool homePressed: false
+    property bool homeLong: false
+    property bool homeSecond: false
+    Timer { id: centerHold; interval: 550; onTriggered: { home.homeLong=true; home.previewGesture(home.gestureButton,'long'); } }
+    Timer { id: homeTap; interval: 260; onTriggered: home.previewGesture(home.gestureButton,'single') }
+    property string gestureButton: "home"
+    function homeDown(button) {
+        button=button || "home";
+        if (button!==gestureButton) { cancelHomeGesture(); gestureButton=button; }
+        if (homePressed) return;
+        homePressed=true; homeLong=false; homeSecond=homeTap.running;
+        homeTap.stop(); centerHold.restart();
+    }
+    function homeUp() {
+        if (!homePressed) return;
+        homePressed=false; centerHold.stop();
+        if (!homeLong) {
+            if (homeSecond) previewGesture(gestureButton,'double');
+            else homeTap.restart();
+        }
+        homeSecond=false; homeLong=false;
+    }
+    function cancelHomeGesture() {
+        homeTap.stop(); centerHold.stop(); homePressed=false; homeSecond=false; homeLong=false;
+    }
+    function singleHome() {
+        if (collapseCenterCamera()) return;
+        if (controlCenter.opened) { controlCenter.dismiss(); return; }
+        if (recentTasks.visible) { recentTasks.toHome(); return; }
+        relaunch({activateType:'home',t:Date.now()});
+    }
+    function dismissCenterForTasks() {
+        if (controlCenter.opened) controlCenter.dismiss();
+        if (externalCenter && !controlCenter.blocking) shellWindow.hide();
+        if (pinControlsActive) dismissPinControls();
+    }
+    function collapseCenterCamera() {
+        if (!controlCenter.opened || !centerCameraExpanded) return false;
+        controlCenter.item.closeCamera();
+        return true;
+    }
+    function dispatchCameraRemote(kind,origin) {
+        if (kind==='pin') { activatePinControls(); return; }
+        if (kind==='home' && collapseCenterCamera()) return;
+        if (kind==='recents' && controlCenter.opened && centerCameraExpanded) {
+            openRecentTasks(origin);
+            return;
+        }
+        if (kind==='center') toggleControlCenter();
+        else call('luna://com.webos.applicationManager/launch',
+                  {id:appId,params:{activateType:kind,origin:origin,t:Date.now()}});
+    }
+    function openRecentTasks(origin) {
+        if (controlCenter.opened && centerCameraExpanded) {
+            if (!cameraRecentsRequest) cameraRecentsRequest={origin:origin,external:externalCenter};
+            collapseCenterCamera();
+        } else handoff.openRecentTasks(origin);
+    }
+    function presentCameraRecents(origin) {
+        if (recentTasks.visible) dismissCenterForTasks();
+        else handoff.openRecentTasks(origin);
+    }
+    function recentCoverReleased() { handoff.recentCoverReleased(); }
+    RecentTasks {
+        id: recentTasks; anchors.fill: parent; z: 95; homeId: home.appId
+        scale: saver.origin === 'surface' ? saver.backdropZoom : 1
+        onResumeRequested: handoff.resumeTask(entry)
+        onExpansionFinished: handoff.finishTaskExpansion(entry)
+        homeScene: underlying
+        ground: backdrop.appearanceGround
+        lightAppearance: settingsView.light
+    }
+    readonly property var homeRootRef: home
+    function centerPress(key, repeat) {
+        if (saverWakeKey === key && repeat) return true;
+        if (saver.playing) {
+            if (!repeat) { saverWakeKey = key; wakeScreenSaver(); }
+            return true;
+        }
+        if (!isBack(key)) backSaverDelay.stop();
+        if (key===Qt.Key_Home || (previewReturn && key===Qt.Key_F1)) {
+            if (!repeat) homeDown(key===Qt.Key_F1 ? 'settings' : 'home');
+            return true;
+        }
+        if (pinControlsActive) { externalCenterKey(key,repeat,false); return true; }
+        if (previewReturn && shellWindow && (away || externalCenter)) {
+            if (key===Qt.Key_F2) { if (!repeat) toggleControlCenter(); return true; }
+            if (externalCenter) {
+                if (shellWindow.waitingForFrame) {
+                    if (isBack(key) && !repeat) shellWindow.hide();
+                } else {
+                    shellWindow.prioritizeInput();
+                    externalCenterKey(key,repeat);
+                }
+                return true;
+            }
+        }
+        if (controlCenter.blocking && (appMotion.drawsCard || recentTasks.visible)) {
+            controlCenter.navigate(key,isBack(key),isOk(key),repeat); return true;
+        }
+        if (recentTasks.visible && !controlCenter.blocking) {
+            recentTasks.key(key, isBack(key), isOk(key), repeat); return true;
+        }
+        if (handoff.handleTransitionKey(isBack(key), isOk(key), key === Qt.Key_Home, repeat)) return true;
+        saver.activity();
+        if (aerialChooser.blocking && !controlCenter.blocking && !confirmDialog.active && key!==Qt.Key_F2 && key!==Qt.Key_Home) {
+            aerialChooser.key(key,isBack(key),isOk(key),repeat);
+            saverWakeKey=key;
+            return true;
+        }
+        if (key === Qt.Key_F2) { if (!repeat) toggleControlCenter(); return true; }
+        if (!controlCenter.blocking) return false;
+        controlCenter.navigate(key, isBack(key), isOk(key), repeat);
+        return true;
+    }
+    function centerRelease(key, repeat) {
+        if (saverWakeKey===key) {
+            if (!repeat) {
+                saverWakeKey=0;
+                if (isOk(key) && aerialChooser.opened && !controlCenter.blocking && !confirmDialog.active) aerialChooser.release();
+            }
+            return true;
+        }
+        if (saver.playing) return true;
+        if (key===Qt.Key_Home || (previewReturn && key===Qt.Key_F1)) { if (!repeat) homeUp(); return true; }
+        if (pinControlsActive) { externalCenterKey(key,repeat,true); return true; }
+        if (controlCenter.blocking) {
+            if (isOk(key) && !repeat) {
+                if (externalCenter) shellWindow.prioritizeInput();
+                controlCenter.navigate(key, false, true, false, true);
+            }
+            return true;
+        }
+        if (recentTasks.visible) return true;
+        if (appMotion.drawsCard) {
+            if (isOk(key) && !repeat) { holdTimer.stop(); okGap.stop(); okDown = false; okSuppress = false; }
+            return true;
+        }
+        return key === Qt.Key_F2 || controlCenter.blocking;
+    }
+    Keys.onPressed: event.accepted = centerPress(event.key,event.isAutoRepeat) || nameDialog.visible || keyDown(event.key,event.isAutoRepeat)
+    Keys.onReleased: event.accepted = centerRelease(event.key,event.isAutoRepeat) || nameDialog.visible || keyUp(event.key,event.isAutoRepeat)
 
     function keyDown(key, repeat) {
         touchEditTimer();
@@ -1260,11 +2167,13 @@ Item {
         if (editing) handled = editKey(key, back);
         else if (mode === 'shelf') handled = shelfKey(key, back);
         else if (back) {
-            // tvOS: Back from the grid returns to the Dock; Back from the Dock returns to what was playing.
-            if (row(selected) > 0) focusTile(selected % cols); else returnToPriorViewing();
+            if (!repeat && firstHomeApp >= 0) {
+                if (selected !== firstHomeApp || mode !== 'home') focusTile(firstHomeApp, 0, row(selected) > 0 ? -1 : 0);
+                else if (canArmBackSaver && !backSaverDelay.running) backSaverDelay.start();
+            }
         } else handled = gridKey(key);
         if (handled) lastMove = Date.now();
-        else console.log('ATLauncher: unhandled key', key);
+        else console.log('tvos-suite: unhandled key', key);
         return handled;
     }
     function keyUp(key, repeat) {
@@ -1298,8 +2207,9 @@ Item {
             rows.push({ id: 'edit', label: Ui.text('Edit Home Screen'), glyph: 'edit' });
             if (app.folder) {
                 rows.push({ id: 'rename', label: Ui.text('Rename Folder'), glyph: 'pencil' });
+            } else {
+                rows.push({ id: 'move', label: Ui.text('Move to…') });
             }
-            else if (!app.input) rows.push({ id: 'move', label: Ui.text('Move to…') });
             if (onTv && app.id === Cat.SETTINGS_ID) rows.push({ id: 'launcher', label: Ui.text('Launcher Settings'), glyph: 'system' });
             if (deletable(app)) rows.push({ id: 'delete', label: Ui.text('Delete App'), glyph: 'delete', red: true });
             showMenu(rows);
@@ -1316,7 +2226,9 @@ Item {
         var tileTop = p.y - 75 * 1.188;
         var bottomInset = !folderGrid.shown && row(selected) === 0 ? 82 : 24;
         var top = Math.max(24, Math.min(height - bottomInset - appMenu.height, tileTop));
-        appMenu.place(left, top, onRight ? left : left + appMenu.width, tileTop + 12);
+        // Projection of the leading menu row back toward the upper tile edge at 1080p.
+        var pivotX = p.x + (onRight ? 1 : -1) * (edge - 36);
+        appMenu.place(left, top, pivotX, tileTop + 36);
     }
     function closeMenu(restoreFocus) {
         menuFocusDelay.stop();
@@ -1456,6 +2368,17 @@ Item {
     // ---- Timers ----
     Timer { id: revealTimer; interval: 0; property int index: -1; onTriggered: home.reveal(index) }
     Timer {
+        interval: home.carouselMs; repeat: true
+        running: home.mode === 'home' && !home.editing && !settings.open && !home.returningToDock &&
+                 home.selected === home.shelfApp && home.style === 'row' &&
+                 !!home.shownScene && home.shownScene.item && home.shownScene.item.shape === 'inset' &&
+                 home.itemsOf(home.shelfApp).length > 1
+        onTriggered: {
+            home.card = (home.card + 1) % home.itemsOf(home.shelfApp).length;
+            home.render();
+        }
+    }
+    Timer {
         id: carouselTimer
         property string heldPage: ''
         property double deadline: 0
@@ -1491,15 +2414,24 @@ Item {
     // ==================================================================================================================
     // Scene
 
+    // Control Center samples these siblings together. Give reparented overlays an
+    // explicit paint order so the surface they sample also stays behind them for hit testing.
+    Item {
+        id: underlying; anchors.fill: parent; enabled: !controlCenter.blocking && !appMotion.drawsCard
+        scale: appMotion.homeZoom * (saver.origin === 'settings' ||
+                             (saver.origin === 'surface' && !recentTasks.visible) ? saver.backdropZoom : 1)
+    }
     Item {
         id: menuScene
+        parent: underlying
         anchors.fill: parent
-        visible: !settings.open
+        visible: !settings.open || appMotion.localCard
         Item {
             id: launcherScene; anchors.fill: parent
             Item { id: homeScene; anchors.fill: parent; enabled: !folderGrid.blocking && !home.renameAfterMenu }
             Item { id: folderLayer; anchors.fill: parent; z: 1 }
         }
+        Item { id: appLaunchFrost; anchors.fill: parent; z: 0.5 }
         MouseArea {
             anchors.fill: parent; z: 1
             visible: appMenu.shown || (home.restoringMenuFocus && appMenu.visible)
@@ -1512,6 +2444,7 @@ Item {
     Item {
         id: shelfBackground
         parent: homeScene; z: -2; anchors.fill: parent
+        opacity: arrival.wallpaperLight * saver.wallInk
     }
     Loader {
         id: folderGlass
@@ -1522,6 +2455,11 @@ Item {
     Backdrop {
         parent: shelfBackground; z: -1
         id: backdrop
+        arrivalZoom: arrival.zoom * saver.wallZoom
+        settlingArrival: arrival.waiting || arrival.elapsed < 80
+        lightAppearance: settingsView.light
+        showShelfScrim: !home.carouselFull
+        detailShade: home.filmDetailOpacity
         artSize: home.art4k ? Qt.size(3840, 2160) : Qt.size(1920, 1080)
         gridFrost: home.gridFrost
         gridShade: home.gridShade
@@ -1543,105 +2481,104 @@ Item {
         id: homeLayer
         parent: homeScene
         anchors.fill: parent
-
-        // A dark Settings shelf already has contrast. Blend the scrims with the two scenes.
-        readonly property real scrimAmount: (backdrop.back.scene && backdrop.back.scene.darkSettingsShelf ? 0 : 1) * (1 - backdrop.mix)
-                                         + (backdrop.front.scene && backdrop.front.scene.darkSettingsShelf ? 0 : 1) * backdrop.mix
-        ShelfScrim { parent: shelfBackground; visible: !backdrop.wallDissolve && !home.carouselFull; opacity: homeLayer.scrimAmount }
-        Rectangle {
-            parent: shelfBackground
-            anchors.bottom: parent.bottom
-            width: parent.width; height: 590
-            opacity: home.filmDetailOpacity
-            visible: opacity > 0
-            gradient: Gradient {
-                GradientStop { position: 0; color: 'transparent' }
-                GradientStop { position: 0.06; color: '#09000000' }
-                GradientStop { position: 0.61; color: '#7e000000' }
-                GradientStop { position: 0.81; color: '#a4000000' }
-                GradientStop { position: 1; color: '#c0000000' }
-            }
-        }
+        transform: Translate { y: home.height * (arrival.drawerOffset + saver.drawerOffset) }
+        opacity: arrival.drawerLight * saver.drawerInk
 
         // ---- Clock + avatar pill ----
         Item {
+            id: statusReveal; parent: menuScene; anchors.fill: parent; z: 1
+            opacity: appMotion.statusInk * saver.statusInk
+            visible: arrival.focusReady && opacity > 0
+        }
+        Item {
             id: status
-            parent: homeScene
+            parent: statusReveal
             z: 1 // Above the entire moving shelf and drawer, including during the pill's exit.
             x: 1920 - 50 - width
             y: 50
+            property real mediaReveal: home.mediaActive ? 1 : 0
+            Behavior on mediaReveal { NumberAnimation { duration: 240; easing.type: Easing.InOutCubic } }
+            property real quietReveal: home.prefs.doNotDisturb ? 1 : 0
+            Behavior on quietReveal { NumberAnimation { duration:195; easing.type:Easing.OutCubic } }
+            // The passive status indicators occupy 60-point slots on the 1080p Home layout.
+            readonly property real indicatorSlot: 60
             width: Math.ceil(statusRow.implicitWidth) + 26
             height: 60
             transformOrigin: Item.Right
-            scale: 1
+            property real modeScale: 1
+            scale: modeScale * appMotion.statusScale * saver.statusScale
             opacity: 1
             visible: opacity > 0
-            state: home.statusShown ? "" : "concealed"
-            states: State {
-                name: "concealed"
-                PropertyChanges { target: status; scale: 0.80; opacity: 0 }
-            }
+            state: !arrival.focusReady ? "awaitingArrival" :
+                   home.statusShown && !home.noticeOwnsSlot ? "" : "concealed"
+            states: [
+                State { name: "concealed"; PropertyChanges { target: status; modeScale: 0.80; opacity: 0 } },
+                State { name: "awaitingArrival"; extend: "concealed" }
+            ]
             transitions: [
                 Transition {
                     to: "concealed"
-                    NumberAnimation { property: "scale"; duration: 260; easing.type: Easing.Bezier; easing.bezierCurve: [0.26,0.24,0.14,1,1,1] }
+                    NumberAnimation { property: "modeScale"; duration: 260; easing.type: Easing.Bezier; easing.bezierCurve: [0.26,0.24,0.14,1,1,1] }
                     NumberAnimation { property: "opacity"; duration: 260; easing.type: Easing.Bezier; easing.bezierCurve: [0.31,0.27,0.17,0.91,1,1] }
                 },
                 Transition {
-                    from: "concealed"
-                    NumberAnimation { property: "scale"; duration: 240; easing.type: Easing.Bezier; easing.bezierCurve: [0.19,0.02,0.22,1,1,1] }
+                    to: ""
+                    NumberAnimation { property: "modeScale"; duration: 240; easing.type: Easing.Bezier; easing.bezierCurve: [0.19,0.02,0.22,1,1,1] }
                     NumberAnimation { property: "opacity"; duration: 240; easing.type: Easing.Bezier; easing.bezierCurve: [0.20,0.13,0.11,1,1,1] }
                 }
             ]
-            Glass {
-                id: statusGlass
+            StatusGlass {
                 anchors.fill: parent
+                scene: status.visible && statusReveal.visible ? shelfBackground : null
                 sampleScale: status.scale
-                screenX: status.x + status.width * (1 - sampleScale)
-                screenY: status.y + status.height * (1 - sampleScale) / 2
-                lightA: backdrop.back.brightness; sharpA: backdrop.back.sharp; frostA: backdrop.back.frost
-                lightB: backdrop.front.brightness; sharpB: backdrop.front.sharp; frostB: backdrop.front.frost
-                shiftA: backdrop.back.pictureShift; shiftB: backdrop.front.pictureShift
-                pageDirection: backdrop.pageDirection; pageEdge: backdrop.pageEdge
-                fade: backdrop.mix
-                radius: height / 2; edge: 18
-                band: 0.26 * radius; bend: 0.72 * radius
-                rimSource: pillSample
-                capsuleHighlights: true
-                frosted: Math.max(backdrop.frostLevel, home.gridFrost)
-                dark: 0.18
-                bodyTint: Qt.rgba(0.46, 0.46, 0.48, 0.21)
+                origin: Qt.point(status.x + status.width * (1 - sampleScale),
+                                 status.y + status.height * (1 - sampleScale) / 2)
             }
-            ShaderEffectSource {
-                id: pillSample
-                visible: false; smooth: true
-                sourceItem: status.visible ? shelfBackground : null
-                sourceRect: Qt.rect(statusGlass.screenX, statusGlass.screenY,
-                                    status.width * status.scale, status.height * status.scale)
-                textureSize: Qt.size(Math.ceil(status.width), Math.ceil(status.height))
-            }
+            MouseArea { anchors.fill: parent; onClicked: home.toggleControlCenter() }
             Row {
                 id: statusRow
                 x: parent.width - width - 6
                 height: parent.height
                 spacing: 10
-                Text {
-                    id: clock
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.family: Style.face(text); font.weight: Font.DemiBold; font.pixelSize: 26
-                    color: Qt.rgba(1, 1, 1, 0.60)
-                    function update() {
-                        var now = new Date();
-                        text = home.formatClock(now);
-                        settingsView.localHour = now.getHours();
+                Item {
+                    width: clock.implicitWidth + status.indicatorSlot * (status.mediaReveal + status.quietReveal)
+                    height: parent.height
+                    UiText {
+                        id: clock
+                        anchors.verticalCenter: parent.verticalCenter
+                        font.weight: Font.DemiBold; font.pixelSize: 26
+                        color: Qt.rgba(1, 1, 1, 0.60)
+                        function update() {
+                            var now = new Date();
+                            text = home.formatClock(now);
+                            settingsView.localHour = now.getHours();
+                        }
+                        Component.onCompleted: update()
+                        Timer { interval: 15000; repeat: true; running: true; onTriggered: clock.update() }
                     }
-                    Component.onCompleted: update()
-                    Timer { interval: 15000; repeat: true; running: true; onTriggered: clock.update() }
+                    PlaybackGlyph {
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: clock.width + 21
+                        width: 27; height: 27
+                        opacity: status.mediaReveal
+                        visible: opacity > 0
+                        scale: 0.78 + 0.22 * opacity
+                        playing: !!home.media.playing && home.statusShown && !home.away
+                    }
+                    Image {
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: clock.width + 22 + status.indicatorSlot * status.mediaReveal
+                        width: 25; height: 25
+                        opacity:status.quietReveal; visible:opacity>0; scale:.8+.2*opacity
+                        source:'../../assets/ui/control-center/moon-fill.png'; fillMode:Image.PreserveAspectFit; mipmap:true
+                    }
                 }
                 Rectangle {
+                    id: passiveAvatar
                     width: 48; height: 48; radius: 24
                     anchors.verticalCenter: parent.verticalCenter
                     antialiasing: true
+                    opacity: controlCenter.item && controlCenter.item.usesStatusAvatar ? 0 : 1
                     gradient: Gradient { GradientStop { position: 0; color: '#8e8e93' } GradientStop { position: 1; color: '#48484a' } }
                     Image {
                         id: avatarImage
@@ -1663,12 +2600,12 @@ Item {
                                 gl_FragColor = texture2D(source, qt_TexCoord0) * (clamp(edge + 0.5, 0.0, 1.0) * qt_Opacity);
                             }"
                     }
-                    Text {
+                    UiText {
                         anchors.centerIn: parent
                         visible: !!home.initial
                         text: home.initial
                         color: 'white'
-                        font.family: Style.face(text); font.weight: Font.DemiBold; font.pixelSize: 20
+                        font.weight: Font.DemiBold; font.pixelSize: 20
                     }
                 }
             }
@@ -1692,7 +2629,11 @@ Item {
                 visible: false; asynchronous: true; cache: true
                 fillMode: Image.PreserveAspectCrop; sourceSize: backdrop.artSize
                 source: appIndex >= 0 ? home.firstPicture(appIndex) : ''
-                onStatusChanged: if (status === Image.Ready) home.showReadyPicture(appIndex)
+                onStatusChanged: {
+                    if (status === Image.Ready) home.showReadyPicture(appIndex);
+                    else if (status === Image.Error && home.tmdbStyle(appIndex) === 'row')
+                        home.shelfImageFailed(home.itemsOf(appIndex)[0], source);
+                }
             }
         }
         // At most three cards fit across the screen. The first uses the backdrop's existing texture.
@@ -1702,9 +2643,10 @@ Item {
             Image {
                 readonly property int groupIndex: Math.floor(index / 2)
                 readonly property int appIndex: groupIndex < home.cols ? groupIndex : home.shelfApp >= home.cols ? home.shelfApp : -1
-                readonly property var recommendation: home.apps[appIndex] && home.apps[appIndex].style === 'row' &&
-                    !home.prefs.tmdbOff ? home.itemsOf(appIndex)[1 + index % 2] : null
+                readonly property var recommendation: home.tmdbStyle(appIndex) === 'row' ?
+                    home.itemsOf(appIndex)[1 + index % 2] : null
                 source: recommendation && recommendation.card || ''
+                onStatusChanged: if (status === Image.Error) home.shelfImageFailed(recommendation, source)
                 sourceSize: Qt.size(1280, 720); fillMode: Image.PreserveAspectCrop
                 visible: false; asynchronous: true
             }
@@ -1736,7 +2678,7 @@ Item {
             readonly property bool settled: home.gridProgress === 0 && ((!home.returningToDock && home.shelfDirection !== 0) ||
                 (home.apps[home.selected] && home.shownScene && home.apps[home.selected].id === home.shownScene.appId))
             readonly property bool on: carouselVisible && (home.editing || settled) && !settings.open && !folderGrid.blocking && !confirmDialog.blocking
-            opacity: hintFade.progress
+            opacity: hintFade.progress * saver.wallInk
             visible: opacity > 0
             TimedBlend { id: hintFade; active: shelfHint.on; inMs: 480; outMs: home.grid ? 145 : 480 }
             ShelfHintArrow {
@@ -1745,10 +2687,10 @@ Item {
                 screenX: shelfHint.x + x
                 screenY: shelfHint.y + y
             }
-            Text {
+            UiText {
                 visible: shelfHint.full
                 text: Ui.text('Swipe up for full screen')
-                font.family: Style.face(text); font.pixelSize: 22; font.weight: Font.DemiBold
+                font.pixelSize: 22; font.weight: Font.DemiBold
                 color: Qt.rgba(1, 1, 1, 0.72)
             }
         }
@@ -1756,6 +2698,7 @@ Item {
         Item {
             id: shelfFaces
             parent: shelfBackground; anchors.fill: parent
+            scale: arrival.zoom * saver.wallZoom
             property int current: -1
             function display(scene, layer) {
                 var old = current >= 0 ? faces.itemAt(current) : null;
@@ -1776,6 +2719,7 @@ Item {
                 ShelfFace {
                     parent: backdrop.wallDissolve && pictureLayer ? pictureLayer : shelfFaces
                     groupWithPicture: backdrop.wallDissolve
+                    immediateAppearance: backdrop.settlingArrival
                     homeView: home
                 }
             }
@@ -1846,6 +2790,9 @@ Item {
         }
         Glass {
             id: dockGlass
+            sampleScale: 1 / (arrival.zoom * saver.wallZoom)
+            screenX: (x - home.width/2) * sampleScale + home.width/2
+            screenY: (y + home.height * (arrival.drawerOffset + saver.drawerOffset) - home.height/2) * sampleScale + home.height/2
             property Item firstTile
             property Item lastTile
             function syncEnds() {
@@ -1865,7 +2812,6 @@ Item {
             fade: backdrop.mix
             radius: 71 - 9 * leftLift
             rightRadius: 71 - 9 * rightLift
-            edge: 36
             // Sample the same frost as the backdrop throughout drawer travel.
             frosted: Math.max(backdrop.frostLevel, home.gridFrost)
         }
@@ -1888,6 +2834,7 @@ Item {
             onCountChanged: Qt.callLater(dockGlass.syncEnds)
             delegate: Tile {
                 id: tileItem
+                presented: appMotion.hiddenTile === tileItem
                 readonly property int r: Math.floor(index / home.cols)
                 app: (home.rev, home.appById[aid] || ({}))
                 visible: !app.gap
@@ -1916,7 +2863,7 @@ Item {
                     id: pointer
                     pressAndHoldInterval: home.longPressMs
                     hoverEnabled: home.pointerEnabled
-                    onPressed: home.selectStarted = Date.now()
+                    onPressed: { backSaverDelay.stop(); saver.activity(); home.selectStarted = Date.now(); }
                     onReleased: dragHold.stop()
                     onCanceled: dragHold.stop()
                     onPressAndHold: {
@@ -1937,6 +2884,8 @@ Item {
                         var moved = last.x >= 0 && (g.x !== last.x || g.y !== last.y);
                         last = g;
                         if (!moved) return;
+                        backSaverDelay.stop();
+                        saver.activity();
                         home.touchEditTimer();
                         home.pointerLive = true;
                         if (!home.editing && !home.menuApp && !home.restoringMenuFocus && Date.now() > home.pointerLockUntil && !home.settingsOpenNow()) home.focusTile(index);
@@ -1964,6 +2913,7 @@ Item {
         acceptedButtons: Qt.NoButton
         property double at: 0
         onWheel: {
+            backSaverDelay.stop();
             home.touchEditTimer();
             if (Date.now() - at < 280 || !wheel.angleDelta.y || home.editing || home.restoringMenuFocus) return;
             at = Date.now();
@@ -1980,6 +2930,7 @@ Item {
         id: folderComponent
         FolderGrid {
             overlay: folderLayer
+            hiddenTile: appMotion.hiddenTile
             thumbnailBackdrop: folderGlass.item ? folderGlass.item.texture : null
             backdropSize: Qt.size(shelfBackground.width, shelfBackground.height)
             homeTile: parent ? parent.hostTile : null
@@ -1990,7 +2941,7 @@ Item {
             arrivingId: home.arrivingMove && home.arrivingMove.target === folderId ? home.arrivingMove.id : ''
             folder: homeTile ? homeTile.app : null
             backgroundItem: homeScene
-            onLaunchMember: { shown = false; home.launch(member); }
+            onLaunchMember: home.launch(member)
             onRenameRequested: home.renameFolder(folder)
             menuMember: shown && appMenu.shown && home.menuApp ? home.menuApp.id : ''
             inputBlocked: !!home.menuApp || home.restoringMenuFocus || confirmDialog.active || nameDialog.visible
@@ -2023,6 +2974,7 @@ Item {
 
     AppMenu {
         id: folderMenu
+        parent: underlying; z: 1
         sceneSource: menuScene
         onHovered: index = row
         onActivated: { index = row; home.menuActivate(); }
@@ -2039,11 +2991,15 @@ Item {
     }
     SettingsView {
         id: settingsView
+        parent: underlying; z: appMotion.localCard ? -1 : 2
         appearance: home.prefs.appearance || 'Automatic'
         opened: settings.open
-        suspendFocus: confirmDialog.active
-        reveal: settingsFade.progress
+        chooserShift: aerialChooser.travel
+        chooserObscure: aerialChooser.departure
+        suspendFocus: confirmDialog.active || controlCenter.opened || aerialChooser.blocking
+        reveal: appMotion.localCard ? 1 : settingsFade.progress
         pointerEnabled: home.pointerEnabled
+        onTransitioningChanged: home.showSaverDisabledNotice()
         onDeferredKeyReady: if (settings.open && !confirmDialog.active && !nameDialog.visible)
                                 home.settingsKey(key, home.isBack(key))
         onHovered: if (settings.open) { var level = settings.stack[settings.stack.length - 1]; level.index = row; settingsView.selectRow(row); }
@@ -2053,23 +3009,159 @@ Item {
 
     ConfirmDialog {
         id: confirmDialog
+        parent: underlying
+        z: 3
         lightAppearance: settingsView.light
         onActiveChanged: if (!active && !notices.length && !settings.open) {
             home.restoringMenuFocus = true;
             menuFocusDelay.restart();
         }
-        sceneSource: settings.open ? settingsView : menuScene
+        sceneSource: aerialChooser.opened ? aerialChooser : settings.open ? settingsView : menuScene
         anchors.fill: parent
     }
 
     RenameDialog {
         id: nameDialog
+        parent: underlying; z: 4
         lightAppearance: settings.open && settingsView.light
         anchors.fill: parent
         backKeys: home.backKeys
         backgroundItem: settings.open ? settingsView : folderGrid.blocking ? folderLayer : homeScene
         onClosed: home.forceActiveFocus()
     }
+
+    ControlCenterHost {
+        id: controlCenter
+        localSurface: home
+        externalWindow: home.shellWindow
+        onOpenedChanged: if (opened && home.pinReturnOrigin.width > 0) Qt.callLater(home.finishPinReturn)
+        onNetworkSelected: {
+            if (fromExternal && !home.previewReturn)
+                home.call('luna://com.webos.applicationManager/launch',{id:home.appId,params:{activateType:'network',t:Date.now()}});
+            else home.openNetworkSettings(fromExternal || home.away);
+        }
+        sourceComponent: ControlCenter {
+            id: centerView
+            device: home.deviceStatus
+            media: home.media
+            avatarOrigin: home.away ? Qt.rect(0,0,0,0) : home.centerAvatarOrigin
+            cameraImage:home.cameraImage; cameraFeed:cameraFeedLoader; cameraName:home.cameraName
+            snapshotTime: Number(home.cameraSnapshot.timestamp || 0)
+            onCameraInUseChanged: if (cameraInUse) {
+                home.refreshCameraSnapshot();
+                home.companionCameras.forEach(function(camera) {
+                    if (camera.id !== home.cameraSnapshotId) home.fetchCameraSnapshot(camera.id, false);
+                });
+            }
+            Timer {
+                interval: 30000; repeat: true
+                running: centerView.opened && centerView.page === "home" && centerView.hasHomeCamera &&
+                         !(cameraFeedLoader.item && cameraFeedLoader.item.hasFrame)
+                onTriggered: home.fetchCameraSnapshot(home.cameraSnapshotId, true)
+            }
+            hasHomeCamera: home.hasHomeCamera
+            cameraChoices: home.companionCameras.length
+            cameraIndex: Math.max(0, home.companionCameras.indexOf(home.companionCamera))
+            companionScenes: home.companionScenes
+            showHomeTab: home.companionHomeAvailable
+            cameraSymbol: home.companionCamera ? home.companionCamera.symbol : ""
+            canPinCamera: home.cameraPiPEnabled
+            pinCorner: home.pinCorner
+            cameraAccessories: home.companionCamera ? home.companionCamera.accessories : []
+            onAccessoryRequested: function(accessoryId) {
+                if (home.companionCamera) companion.toggleAccessory(home.companionCamera.id, accessoryId);
+            }
+            onCameraStep: home.cycleCompanionCamera(direction)
+            runScene: function(id, done) { companion.runScene(id, done); }
+            onCameraOpened:home.cameraPinned=false
+            onPinRequested: {
+                if (home.cameraPiPEnabled) { home.pinnedStill=still; home.cameraPinned=true; }
+                controlCenter.dismiss();
+            }
+            onMediaToggleRequested: home.toggleMediaPlayback()
+            onMediaAppRequested: {
+                controlCenter.dismiss();
+                home.launch(home.appById[id] || { id:id, name:home.media.name || id });
+            }
+            endTimeText: device.deadline ? home.formatClock(new Date(device.deadline)) : ''
+            onNetworkRequested: controlCenter.selectNetwork()
+            scene: home.externalCenter ? home.shellWindow.liveScene : localOverlay.item
+            sampledBackground: true
+            doNotDisturb: !!home.prefs.doNotDisturb
+            onQuietRequested: home.setPref('doNotDisturb',!home.prefs.doNotDisturb)
+            clockText: clock.text; initial: home.initial
+            pointerEnabled: home.pointerEnabled
+        }
+    }
+
+    // Both camera views consume the same decoder, including the handoff to PiP.
+    CameraStream {
+        id: cameraFeedLoader
+        parent: home.cameraPinned || home.externalCenter ? passive.hudSurface : home
+        readonly property bool cameraFocused: !!controlCenter.item && controlCenter.item.page==="home" && controlCenter.item.row===0
+        width: home.centerCameraExpanded || cameraFocused ? 1920 : 568; height: width*9/16
+        endpoint: home.cameraStream
+        requested: home.cameraPinned || !!controlCenter.item && controlCenter.item.cameraInUse
+        nativePlayer: home.cameraPlayer
+        snapshotId: home.cameraSnapshotId
+        onSnapshotReady: function(cameraId, snapshot) {
+            companion.cameraSnapshot(cameraId, snapshot, function(result) { home.storeCameraSnapshot(cameraId, result); });
+        }
+    }
+    Rectangle {
+        parent: passive.hudSurface
+        anchors.fill: parent; z: 100; color: "#50000000"
+        opacity: home.pinControlsActive ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration:140 } }
+    }
+    CameraPictureInPicture {
+        id: pinnedCamera
+        parent: passive.hudSurface
+        corner:home.pinCorner; controlsVisible:home.pinControlsActive; pointerEnabled:home.pointerEnabled
+        cameraName:home.cameraName; videoFeed:cameraFeedLoader
+        cameraSymbol: home.companionCamera ? home.companionCamera.symbol : ""
+        visible: home.cameraPinned && (!controlCenter.opened || home.pinReturnOrigin.width > 0); z: 101
+        imageSource: visible ? (home.pinnedStill ? home.pinnedStill.url : home.cameraImage) : ""
+        onControlsRequested: home.activatePinControls()
+        onDismissControlsRequested: home.dismissPinControls()
+        onCloseRequested: home.closeCameraPin()
+        onExpandRequested: home.openPinnedCamera()
+        onCornerRequested: home.pinCorner=nextCorner
+    }
+    function activatePinControls() {
+        if (!cameraPinned || !cameraPiPEnabled || controlCenter.opened) return false;
+        if (pinControlsActive) return true;
+        pinControlsActive=true;
+        if (away && nativeCameraControls) shellWindow.mountPinControls();
+        else forceActiveFocus();
+        return true;
+    }
+    function dismissPinControls() {
+        pinControlsActive=false;
+        if (nativeCameraControls) shellWindow.unmountPinControls();
+    }
+    function closeCameraPin() {
+        dismissPinControls();
+        pinReturnOrigin=Qt.rect(0,0,0,0);
+        cameraPinned=false;
+    }
+    function openPinnedCamera() {
+        if (!cameraPinned || !cameraPiPEnabled || pinReturnOrigin.width>0) return;
+        pinReturnOrigin=pinnedCamera.currentRect;
+        pinControlsActive=false;
+        if (away && nativeCameraControls) shellWindow.present();
+        else toggleControlCenter();
+        if (controlCenter.opened) Qt.callLater(finishPinReturn);
+    }
+    function finishPinReturn() {
+        if (!controlCenter.opened || !cameraPinned || pinReturnOrigin.width<=0) return;
+        var origin=Qt.rect(pinReturnOrigin.x,pinReturnOrigin.y,pinReturnOrigin.width,pinReturnOrigin.height);
+        pinReturnOrigin=Qt.rect(0,0,0,0);
+        controlCenter.item.openCamera(origin);
+    }
+
+    function displayVolume(value,delta,receiver,muted,pending) { passive.displayVolume(value,delta,receiver,muted,pending); }
 
     /* One-time import of an arrangement, e.g. from another launcher: DATA_DIR/import.json with
        { "id": "<any new value>", "order": [app ids], "hidden": [app ids], "prefs": {...} }. Applied once per "id". */
@@ -2093,8 +3185,7 @@ Item {
         try { xhr.send(); } catch (e) {}
     }
 
-    /* The letter in the circle next to the clock: profile.json's "initial", chosen during setup (atlauncher.sh enable,
-       or atlauncher.sh initial X). Without one, a person icon. */
+    /* Load the optional local profile initial. */
     property string profileDefault: ''
     readonly property string initial: typeof prefs.profileInitial === 'string' ? prefs.profileInitial : profileDefault
     function loadProfile() {
@@ -2111,10 +3202,18 @@ Item {
 
     // Start-up.
     Component.onCompleted: {
+        if (nativeCameraControls) Store.set("cameraRemoteMode",cameraRemoteMode);
+        handoff.lastReturnVisit = handoff.frameRecord('foreground').visit || 0;
         readIconPack();
         loadProfile();
         loadTmdbKey();
-        prefs = Store.get('prefs', {}) || {};
+        var storedPrefs = Store.get('prefs', {}) || {};
+        if (storedPrefs.saverSelection === 'Disabled') {
+            storedPrefs.saverSelection = 'Aerials';
+            storedPrefs.saverMinutes = 0;
+            Store.set('prefs', storedPrefs);
+        }
+        prefs = storedPrefs;
         tmdbContext = Locale.context(localeOptions());
         cacheFresh = loadCache();
         readTvLocale();
@@ -2125,6 +3224,9 @@ Item {
         importArrangement();
         var p = launchParams || {};
         if (launchFocus(p) >= 0) openAt(launchFocus(p)); else openAt(0);
-        if (p.activateType === 'settings') openSettings();
+        if (p.activateType === 'recents') Qt.callLater(function(){openRecentTasks(p.origin || '');});
+        else if (p.activateType === 'settings') openSettings();
+        else if (p.activateType === 'controlCenter') toggleControlCenter();
+        else if (p.activateType === 'network') openNetworkSettings(true);
     }
 }

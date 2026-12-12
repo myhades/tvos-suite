@@ -14,7 +14,7 @@ TIMEOUT_MS = 15000
 def serve(window):
     server = QLocalServer(window)
     server.setSocketOptions(QLocalServer.UserAccessOption)
-    name = "atlauncher-preview-" + uuid.uuid4().hex
+    name = "tvos-suite-preview-" + uuid.uuid4().hex
     if not server.listen(name):
         raise RuntimeError(server.errorString())
     address_tmp = ADDRESS.with_name(name)

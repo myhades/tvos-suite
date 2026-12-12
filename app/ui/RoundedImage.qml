@@ -1,5 +1,5 @@
 import QtQuick 2.9
-import "TileLighting.js" as Lighting
+import "../design/materials/TileLighting.js" as Lighting
 
 // Apply the shared tile lighting to image artwork in one pass.
 ShaderEffect {

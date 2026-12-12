@@ -1,5 +1,6 @@
 import QtQuick 2.9
 import "../ui"
+import "../design/motion/Curves.js" as Curves
 Item {
     id: dialog
     visible: false
@@ -8,15 +9,17 @@ Item {
     property bool lightAppearance: false
     property string heading: ''
     property string subtitle: ''
+    property bool numeric: false
     property var commit
     property bool departing: false
     signal closed()
 
-    function edit(value, limit, callback, title, note) {
+    function edit(value, limit, callback, title, note, digitsOnly) {
         fade.stop();
         keyboardClosed.stop();
         heading = title || '';
         subtitle = note || '';
+        numeric = !!digitsOnly;
         commit = callback;
         departing = false;
         editor.opacity = 0;
@@ -36,8 +39,8 @@ Item {
         if (save && callback) callback(value);
         fade.travel(editor.opacity, 0, closeFade, 0, 0);
     }
-    readonly property var openFade: [[0,0],[30,.10],[94,.5],[257,.90],[335,1]]
-    readonly property var closeFade: [[0,0],[45,.10],[145,.5],[367,.90],[460,1]]
+    readonly property var openFade: Curves.fromPoints([[0,0],[30,.10],[94,.5],[257,.90],[335,1]])
+    readonly property var closeFade: Curves.fromPoints([[0,0],[45,.10],[145,.5],[367,.90],[460,1]])
     FolderTransition {
         id: fade
         onValueChanged: editor.opacity = value
@@ -70,6 +73,7 @@ Item {
             heading: dialog.heading
             subtitle: dialog.subtitle
             backKeys: dialog.backKeys
+            numeric: dialog.numeric
             onAccepted: dialog.finish(true)
         }
     }

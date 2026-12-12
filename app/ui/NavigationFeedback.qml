@@ -13,7 +13,10 @@ Loader {
     property double lastFocus: 0
     property bool foreground: true
     property bool clicksEnabled: true
-    readonly property bool silent: !foreground || !clicksEnabled
+    property bool effectsEnabled: true
+    property bool screenSaverAudio: false
+    readonly property bool silent: !foreground || !clicksEnabled || screenSaverAudio
+    readonly property bool standby: !foreground || screenSaverAudio || (!clicksEnabled && !effectsEnabled)
     property var previous: null
     readonly property var player: typeof previewNavigationSounds !== 'undefined' ? previewNavigationSounds : item
     active: typeof previewNavigationSounds === 'undefined'
@@ -22,18 +25,22 @@ Loader {
     // foreground app (which might be switching the TV to a movie audio format).
     Timer {
         interval: 1200
-        running: feedback.silent
+        running: feedback.standby && !feedback.screenSaverAudio
         onTriggered: if (feedback.player) feedback.player.setAudible(false)
     }
-    onSilentChanged: if (!silent && player) player.setAudible(true)
+    onStandbyChanged: if (!standby && player) player.setAudible(true)
+    onScreenSaverAudioChanged: if (screenSaverAudio && player) player.setAudible(false)
     onLoaded: item.directory = Qt.binding(function () { return feedback.directory; })
     onRouteChanged: Qt.callLater(settle)
     onMenuDepthChanged: Qt.callLater(settle)
     onSelectionChanged: Qt.callLater(settle)
     Component.onCompleted: Qt.callLater(settle)
 
-    function settingsStep(forward) {
-        if (!silent && player) player.play(forward ? 'navigation_push' : 'navigation_pop', 1, 1);
+    function applicationStep(forward) {
+        if (foreground && effectsEnabled && !screenSaverAudio && player) {
+            player.setAudible(true);
+            player.play(forward ? 'navigation_push' : 'navigation_pop', 1, 1);
+        }
     }
 
     function focusSound(cue, x) {

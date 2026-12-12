@@ -78,11 +78,11 @@ def fix_package_modes(source, output):
 
 def deploy(args):
     if not args.tv:
-        saved = subprocess.run(["git", "config", "--get", "atlauncher.tv"], cwd=ROOT,
+        saved = subprocess.run(["git", "config", "--get", "tvos-suite.tv"], cwd=ROOT,
                                text=True, capture_output=True)
         args.tv = saved.stdout.strip()
     if not args.tv:
-        raise SystemExit("Set the deployment host with --tv or git config --local atlauncher.tv.")
+        raise SystemExit("Set the deployment host with --tv or git config --local tvos-suite.tv.")
     payload = {}
     for name in args.files:
         path = Path(name)
@@ -94,6 +94,10 @@ def deploy(args):
         for file in ("qmldir", "libnavigationaudio.so"):
             plugin = "app/platform/webos/audio/" + file
             payload[plugin] = base64.b64encode(source_bytes(ROOT / plugin)).decode()
+    if "app/platform/webos/ShellControls.qml" in payload:
+        for file in ("qmldir", "libcenterfeed.so", "libcenterpixels.so"):
+            plugin = "app/platform/webos/center/" + file
+            payload[plugin] = base64.b64encode((ROOT / plugin).read_bytes()).decode()
     script = Path(__file__).with_name("apply-qml.py").read_bytes()
     command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
     if args.identity:
@@ -110,7 +114,7 @@ if __name__ == "__main__":
     commands.add_parser("build")
     live = commands.add_parser("deploy")
     live.add_argument("files", nargs="+")
-    live.add_argument("--tv", help="SSH destination (default: local git config atlauncher.tv)")
+    live.add_argument("--tv", help="SSH destination (default: local git config tvos-suite.tv)")
     live.add_argument("--identity", default="~/.ssh/id_ed25519")
     args = parser.parse_args()
     if args.action == "build":

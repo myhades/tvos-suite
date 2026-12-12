@@ -1,5 +1,8 @@
 import QtQuick 2.9
+import "../design/materials"
+import "../design/focus"
 import "../ui"
+import "../controlcenter"
 import QtQuick.Window 2.2
 Item {
     id: panel
@@ -26,7 +29,15 @@ Item {
     readonly property int listOrigin: 173
     readonly property real navigationHeight: panel.height - listOrigin - 37
     readonly property int topInset: 16
-    readonly property real contentHeight: rowOffsets.length ? rowOffsets[rowOffsets.length - 1] + rowHeight : 0
+    property var reflowFrom: []
+    property real reflow: 1
+    readonly property var proportions: page.rows.map(function(row,index) {
+        var target = row.hidden ? 0 : 1;
+        var start = reflowFrom[index] === undefined ? target : reflowFrom[index];
+        return start + (target - start) * reflow;
+    })
+    readonly property real contentHeight: Math.max(0, rowLayout.end - rowGap)
+    readonly property var rowOffsets: rowLayout.offsets
     readonly property real maxScroll: Math.max(0, topInset + contentHeight + 18 - navigationHeight)
     property real scrollOffset: 0
     readonly property real scrollDestination: scroll.running ? scroll.to : scrollOffset
@@ -43,6 +54,11 @@ Item {
         var lowerStop = navigationHeight - rowHeight - buffer;
         var visibleOffset = Math.max(top - lowerStop, Math.min(offset, top - buffer));
         return Math.max(0, Math.min(maxScroll, visibleOffset));
+    }
+    function scrollReadOnly(step) {
+        var target = Math.max(0, Math.min(maxScroll, scrollDestination + step * (rowHeight + rowGap)));
+        if (target === scrollDestination) return;
+        scroll.stop(); scroll.to = target; scroll.start();
     }
     function selectRow(index) {
         if (index === rowIndex) return;
@@ -64,10 +80,23 @@ Item {
     function populate(id, model, selected, savedOffset) {
         var samePage = pageId === id;
         var offset = samePage ? scrollDestination : (savedOffset || 0);
+        var visibilityChanged = samePage && page.rows.length === model.rows.length &&
+            page.rows.some(function(row,i) { return !!row.hidden !== !!model.rows[i].hidden; });
+        if (visibilityChanged) {
+            var proportionsOnScreen = proportions.slice();
+            reflowMotion.stop();
+            reflowFrom = proportionsOnScreen;
+            reflow = 0;
+        } else if (!samePage || page.rows.length !== model.rows.length) {
+            reflowMotion.stop();
+            reflow = 1;
+            reflowFrom = [];
+        }
         page = model;
+        if (visibilityChanged) reflowMotion.start();
         rowIndex = selected;
         pageId = id;
-        var target = scrollFor(selected, offset);
+        var target = selected < 0 ? Math.min(maxScroll, offset) : scrollFor(selected, offset);
         if (!samePage || target !== scrollDestination) {
             scroll.stop();
             scrollOffset = target;
@@ -77,18 +106,31 @@ Item {
         departingFromPress = false;
         populate('', {title: '', rows: []}, -1);
     }
-    readonly property var rowOffsets: {
+    SequentialAnimation {
+        id: reflowMotion
+        NumberAnimation { target: panel; property: "reflow"; to: 1; duration: 250; easing.type: Easing.OutCubic }
+        ScriptAction { script: {
+            var target = panel.rowIndex < 0 ? Math.min(panel.maxScroll,panel.scrollOffset) :
+                panel.scrollFor(panel.rowIndex,panel.scrollOffset);
+            if (target !== panel.scrollDestination) {
+                scroll.stop();
+                scroll.to = target;
+                scroll.start();
+            }
+        } }
+    }
+    readonly property var rowLayout: {
         var offsets = [], y = 0;
         for (var i = 0; i < page.rows.length; ++i) {
-            // A section between rows occupies one 80 px row pitch. The first heading starts at the top of the list.
-            if (page.rows[i].group) y += i === 0 ? 45 : 80;
+            var shown = proportions[i];
+            if (page.rows[i].group) y += (i === 0 ? 45 : 80) * shown;
             offsets.push(y);
-            y += rowHeight + rowGap;
+            y += (rowHeight + rowGap) * shown;
         }
-        return offsets;
+        return {offsets: offsets, end: y};
     }
 
-    Text {
+    UiText {
         readonly property bool chinese: /[\u3400-\u9fff]/.test(text)
         // Optically center a single Chinese sentence with its closing punctuation.
         readonly property real punctuationOffset: lineCount === 1 && /[。！？]$/.test(text) ? font.pixelSize / 4 : 0
@@ -96,14 +138,14 @@ Item {
         y: panel.host.illustration.y + panel.host.illustration.height + (chinese ? 58 : 57)
         width: 840
         opacity: panel.listOpacity
-        horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
+        horizontalAlignment: Text.AlignHCenter; wrapMode: panel.selection.pathNote ? Text.Wrap : Text.WordWrap
         text: panel.page.hideNotes ? '' : panel.selection.note || ''
-        font.family: Style.face(text); font.weight: Font.Medium; font.pixelSize: chinese ? 29 : 30
+        font.weight: Font.Medium; font.pixelSize: chinese ? 29 : 30
         maximumLineCount: 8; elide: Text.ElideRight
         lineHeight: 36; lineHeightMode: Text.FixedHeight
         color: panel.host.noteColor
     }
-    Text {
+    UiText {
         readonly property bool chineseTitle: /[\u3400-\u9fff]/.test(text)
         anchors.horizontalCenter: panel.horizontalCenter
         horizontalAlignment: Text.AlignHCenter
@@ -111,7 +153,7 @@ Item {
         opacity: panel.current ? panel.host.titleMix : 1 - panel.host.titleMix
         elide: Text.ElideRight
         text: panel.page.title
-        font.family: Style.face(text); font.weight: Font.Bold; font.pixelSize: chineseTitle ? 54 : 58
+        font.weight: Font.Bold; font.pixelSize: chineseTitle ? 54 : 58
         color: panel.host.titleColor
     }
     Item {
@@ -153,9 +195,13 @@ Item {
                         property int modelIndex: index
                         x: listWindow.sideBleed; y: panel.rowOffsets[index] || 0
                         width: panel.listWidth; height: panel.rowHeight
-                        z: item && item.highlighted ? 2 : item && item.focusFill > 0 ? 1 : 0
+                        opacity: {
+                            var progress = Math.max(0, ((panel.proportions[index] || 0) - 0.35) / 0.65);
+                            return progress * progress * (3 - 2 * progress);
+                        }
+                        z: item && item.highlighted ? 2 : item && item.focusFill > 0 ? 1 : (opacity < 1 ? -1 : 0)
                         // Keep one extra row on each side for the focus and scroll animations.
-                        active: y + track.y < listWindow.height + height + 58 && y + track.y > -2 * height - 58
+                        active: opacity > 0 && y + track.y < listWindow.height + height + 58 && y + track.y > -2 * height - 58
                         sourceComponent: settingsRow
                     }
                 }
@@ -165,73 +211,96 @@ Item {
                         id: row
                         readonly property int itemIndex: parent ? parent.modelIndex : -1
                         readonly property var info: panel.page.rows[itemIndex] || ({})
-                        readonly property bool highlighted: itemIndex === panel.rowIndex && panel.focusVisible
+                        readonly property bool highlighted: !info.plain && !info.hidden && itemIndex === panel.rowIndex && panel.focusVisible
                         readonly property color accessoryInk: highlighted ? panel.host.focusedSecondary : panel.host.secondaryColor
+                        // tvOS dims disabled action text by appearance and focus. Plain rows report progress at normal contrast.
+                        readonly property real labelOpacity: !info.busy || info.plain ? 1 :
+                            panel.host.light ? 0.2 : highlighted ? 0.4 : 0.3
                         readonly property bool pressed: highlighted && !info.readOnly && (panel.current ?
                             pointer.pressed || panel.host.heldIndex === itemIndex : panel.departingFromPress)
-                        property real focusFill: highlighted ? 1 : 0
-                        Behavior on focusFill { NumberAnimation { duration: row.highlighted ? 82 : 65; easing.type: Easing.OutQuad } }
-                        property real outset: highlighted ? (pressed ? 1 : 4) : 0
-                        Behavior on outset {
-                            NumberAnimation {
-                                duration: row.pressed ? 82 : row.highlighted ? 105 : 125
-                                easing.type: Easing.Bezier
-                                easing.bezierCurve: [0.20, 0.0, 0.24, 1.0, 1.0, 1.0]
-                            }
-                        }
-                        Text {
+                        readonly property real focusFill: rowMotion.fill
+                        readonly property real outset: rowMotion.outset
+                        SettingsRowMotion { id: rowMotion; highlighted: row.highlighted; pressed: row.pressed }
+                        UiText {
                             visible: !!row.info.group
                             x: 32; y: -48; text: row.info.group || ''
-                            font.family: Style.face(text); font.weight: Font.Bold; font.pixelSize: 28
+                            font.weight: Font.Bold; font.pixelSize: 28
                             font.capitalization: Ui.language === 'en' || Ui.language === 'de' ? Font.AllUppercase : Font.MixedCase
                             color: panel.host.groupColor
                         }
                         Shadow {
-                            opacity: row.focusFill; visible: opacity > 0
+                            opacity: row.focusFill; visible: !row.info.aerialStorage && opacity > 0
                             shapeW: row.width + 2 * row.outset; shapeH: row.height + 2 * row.outset
                             radius: shapeH / 2; blur: 62; dy: 22.5; strength: 0.31
                             x: -row.outset - blur; y: -row.outset - blur + dy
                         }
                         Rectangle {
+                            visible: !row.info.aerialStorage
                             x: -row.outset; y: -row.outset
                             width: row.width + 2 * row.outset; height: row.height + 2 * row.outset
                             radius: Math.min(33 + row.outset, height / 2); antialiasing: true
                             property real whiteLevel: row.pressed ? 252 / 255 : 1
                             Behavior on whiteLevel { NumberAnimation { duration: 82; easing.type: Easing.OutQuad } }
-                            color: Qt.tint(panel.host.rowColor, Qt.rgba(whiteLevel, whiteLevel, whiteLevel, row.focusFill))
+                            color: Qt.tint(row.info.plain ? "transparent" : panel.host.rowColor, Qt.rgba(whiteLevel, whiteLevel, whiteLevel, row.focusFill))
                         }
                         Row {
+                            visible: !row.info.aerialStorage
                             x: 31 - row.outset * 0.75; width: row.width - 2 * x; height: row.height
-                            Column {
-                                width: parent.width - valueText.width - arrow.width - check.width - spinner.width
+                            Loader {
+                                id: leading
                                 anchors.verticalCenter: parent.verticalCenter
-                                Text {
-                                    width: parent.width; text: row.info.label || ''; elide: Text.ElideRight
-                                    font.family: Style.face(text); font.weight: panel.page.twoLineRows ? Font.DemiBold : Font.Medium; font.pixelSize: 38
-                                    color: row.highlighted ? 'black' : panel.host.labelColor
-                                    opacity: row.info.busy ? 0.2 : 1
+                                active: !!row.info.symbol || !!row.info.colorChip
+                                width: active ? 55 : 0; height: 44
+                                sourceComponent: Item {
+                                    HomeSymbol {
+                                        visible: !!row.info.symbol
+                                        symbol: row.info.symbol || ""
+                                        ink: row.highlighted ? "#202020" : panel.host.labelColor
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 32; height: 32
+                                    }
+                                    Rectangle {
+                                        visible: !!row.info.colorChip && !row.info.symbol
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 26; height: 26; radius: 13
+                                        color: row.info.colorChip || "transparent"
+                                        border.width: row.info.colorChip === "#f4f3f5" ? 1 : 0
+                                        border.color: row.highlighted ? "#35000000" : "#35ffffff"
+                                    }
                                 }
-                                Text {
+                            }
+                            Column {
+                                width: parent.width - leading.width - valueText.width - arrow.width - check.width - spinner.width
+                                anchors.verticalCenter: parent.verticalCenter
+                                UiText {
+                                    width: parent.width; text: Ui.spaced(row.info.label); elide: Text.ElideRight
+                                    font.weight: panel.page.twoLineRows ? Font.DemiBold : Font.Medium; font.pixelSize: 38
+                                    color: row.info.destructive ? (row.highlighted || panel.host.light ? '#c42629' : '#ff4f53') : row.highlighted ? 'black' : panel.host.labelColor
+                                    opacity: row.labelOpacity
+                                }
+                                UiText {
                                     width: parent.width; text: row.info.detail || ''; visible: !!text; elide: Text.ElideRight
-                                    font.family: Style.face(text); font.pixelSize: 30; font.weight: Font.Medium
+                                    font.pixelSize: 30; font.weight: Font.Medium
                                     color: row.accessoryInk
                                 }
                             }
-                            Text {
+                            UiText {
                                 id: valueText
-                                anchors.verticalCenter: parent.verticalCenter; leftPadding: 24; rightPadding: arrow.visible ? 30 : 0
-                                text: typeof row.info.value === 'function' ? row.info.value() : row.info.value || ''
+                                anchors.verticalCenter: parent.verticalCenter
+                                leftPadding: 24
+                                rightPadding: arrow.visible ? 30 : spinner.active ? 16 : 0
+                                text: Ui.spaced(typeof row.info.value === 'function' ? row.info.value() : row.info.value)
                                 visible: !!text
                                 width: text ? Math.min(Math.ceil(valueMetrics.advanceWidth) + leftPadding + rightPadding, parent.width * 0.54) : 0
                                 horizontalAlignment: Text.AlignRight; elide: Text.ElideRight
-                                font.family: Style.face(text); font.weight: Font.Normal; font.pixelSize: 38; font.letterSpacing: 0.5
+                                font.weight: Font.Normal; font.pixelSize: 38; font.letterSpacing: 0.5
                                 color: row.accessoryInk
                                 TextMetrics { id: valueMetrics; font: valueText.font; text: valueText.text }
                             }
                             Canvas {
                                 id: arrow
                                 anchors.verticalCenter: parent.verticalCenter
-                                visible: !!(row.info.page || row.info.choices || row.info.input); width: visible ? 24 : 0; height: 34
+                                visible: !!(row.info.page || row.info.choices || row.info.input || row.info.disclosure); width: visible ? 24 : 0; height: 34
                                 property color ink: row.accessoryInk
                                 onInkChanged: requestPaint()
                                 onPaint: {
@@ -240,13 +309,13 @@ Item {
                                     ctx.beginPath(); ctx.moveTo(3, 2.5); ctx.lineTo(17, 17); ctx.lineTo(3, 31.5); ctx.stroke();
                                 }
                             }
-                            Text {
+                            UiText {
                                 id: check
                                 anchors.verticalCenter: parent.verticalCenter
                                 visible: row.info.checked === true; width: visible ? 39 : 0
                                 horizontalAlignment: Text.AlignRight
                                 text: Style.symbol('checkmark')
-                                font.family: Style.font; font.pixelSize: 35; font.weight: Font.DemiBold
+                                font.pixelSize: 35; font.weight: Font.DemiBold
                                 color: row.accessoryInk
                             }
                             Loader {
@@ -254,29 +323,20 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 active: !!row.info.busy; visible: active
                                 width: active ? 36 : 0; height: 36
-                                sourceComponent: Item {
-                                    id: wheel
-                                    property int phase: 0
-                                    Timer { interval: 100; running: wheel.visible; repeat: true; onTriggered: wheel.phase = (wheel.phase + 1) % 8 }
-                                    Repeater {
-                                        model: 8
-                                        Item {
-                                            anchors.fill: parent
-                                            rotation: index * 45
-                                            Rectangle {
-                                                anchors.horizontalCenter: parent.horizontalCenter
-                                                width: 5; height: 12; radius: 2.5; antialiasing: true
-                                                color: row.highlighted || panel.host.light ? 'black' : 'white'
-                                                opacity: Math.max(.19, .60 - .10 * ((wheel.phase - index + 8) % 8))
-                                            }
-                                        }
-                                    }
-                                }
+                                sourceComponent: ActivitySpinner { ink: row.highlighted || panel.host.light ? 'black' : 'white' }
+                            }
+                        }
+                        Loader {
+                            anchors.fill: parent
+                            active: !!row.info.aerialStorage
+                            sourceComponent: StorageRow {
+                                theme: panel.host; info: row.info
+                                outset: row.outset; focusFill: row.focusFill
                             }
                         }
                         MouseArea {
                             id: pointer
-                            anchors.fill: parent; enabled: panel.interactive
+                            anchors.fill: parent; enabled: panel.interactive && !row.info.plain && !row.info.hidden
                             hoverEnabled: panel.host.pointerEnabled
                             onPositionChanged: {
                                 var p = mapToItem(null, mouse.x, mouse.y);

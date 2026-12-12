@@ -1,7 +1,12 @@
 import QtQuick 2.9
+import "../design/materials/MaterialStyles.js" as Styles
+import "../design/materials"
 import "../ui"
-import "../ui/MenuBlur.js" as MenuBlur
-import "../ui/GlassLighting.js" as Lighting
+import "../design/motion"
+import "HomeMotion.js" as Motion
+import "../design/materials/MenuBlur.js" as MenuBlur
+import "../design/materials/Dither.js" as Dither
+import "../design/materials/GlassLighting.js" as Lighting
 
 /* The app menu (hold OK on an app), as on tvOS 26: a frosted glass panel beside the icon, one row per action with
    its SF Symbol; the focused row is a white pill. Delete is system red. Home places it (x, y) and handles the keys; this only draws. */
@@ -14,9 +19,9 @@ Item {
     property Item sceneSource
     property point pivot
     property bool primary: false
-    property real blurScale: 1
-    property real refraction: 8
-    property real zoom: 0.52
+    property real blurScale: Styles.menu.blur
+    property real refraction: Styles.menu.bend
+    property real zoom: 0.12
     property real reveal: 0
     // The submenu takes focus from its parent without restarting the parent's entrance.
     readonly property real depthScale: 1 - 0.01 * recess.progress
@@ -26,33 +31,42 @@ Item {
     readonly property real surfaceHeight: height * exposed
     onShownChanged: {
         panelMotion.stop();
-        var openingPrimary = primary && shown;
-        if (openingPrimary && reveal < 0.001) {
-            zoom = 0.15;
-            exposed = 0.54;
+        if (shown && reveal < 0.001) {
+            zoom = 0.12;
+            exposed = 0.38;
         }
-        // Set each leg before starting: a Behavior bound to shown can use the previous leg's timing.
-        zoomMotion.duration = openingPrimary ? 315 : 245;
-        zoomMotion.easing.type = openingPrimary ? Easing.Bezier : Easing.InOutSine;
-        zoomMotion.to = shown ? 1 : 0.52;
-        fadeMotion.duration = openingPrimary ? 145 : 245;
-        fadeMotion.to = shown ? 1 : 0;
-        heightMotion.duration = openingPrimary ? 210 : 245;
-        heightMotion.easing.type = openingPrimary ? Easing.OutQuad : Easing.InOutSine;
-        heightMotion.to = shown || !primary ? 1 : 0.54;
-        panelMotion.start();
+        panelMotion.fromZoom = zoom;
+        panelMotion.fromReveal = reveal;
+        panelMotion.fromHeight = exposed;
+        panelMotion.play(shown ? (primary ? Motion.menuIn.duration : 270) : Motion.menuOut.duration);
     }
-    ParallelAnimation {
+    MotionClock {
         id: panelMotion
-        NumberAnimation {
-            id: zoomMotion; target: menu; property: "zoom"
-            easing.bezierCurve: [0.36, 0.76, 0.34, 1.10, 1, 1]
+        property real fromZoom: 0.12
+        property real fromReveal: 0
+        property real fromHeight: 0.38
+        onElapsedChanged: {
+            if (duration <= 0) return;
+            var opening = menu.shown;
+            var curve = opening ? Motion.menuIn : Motion.menuOut;
+            var travel = Motion.sample(curve, elapsed * curve.duration / duration);
+            menu.zoom = fromZoom + ((opening ? 1 : 0.12) - fromZoom) * travel;
+            var fadeMs = opening ? (menu.primary ? 165 : 130) : (menu.primary ? 146 : 136);
+            var fade = Motion.blend(0, fadeMs, elapsed);
+            menu.reveal = fromReveal + ((opening ? 1 : 0) - fromReveal) * fade;
+            var extent = Math.min(1, elapsed / (opening ? (menu.primary ? 172 : 150) : 165));
+            var heightProgress = opening ? extent * (2 - extent) : Motion.blend(0, 1, extent);
+            menu.exposed = fromHeight + ((opening || !menu.primary ? 1 : 0.38) - fromHeight) * heightProgress;
         }
-        NumberAnimation { id: fadeMotion; target: menu; property: "reveal"; easing.type: Easing.InOutSine }
-        NumberAnimation { id: heightMotion; target: menu; property: "exposed" }
     }
+    property real restingY: 0
+    // When the child is bottom-clamped, its first row starts beside Move to
+    // and rises into place as the rest of the glass unfolds.
+    readonly property real rise: primary ? 0 : Math.max(0, pivot.y - verticalPad - rowH/2)
+                                              * (zoom - Math.pow(Math.min(1, zoom), 2.5))
+    y: restingY + rise
     function place(left, top, startX, startY) {
-        x = left; y = top; pivot = Qt.point(startX - left, startY - top);
+        x = left; restingY = top; pivot = Qt.point(startX - left, startY - top);
         shown = true;
     }
 
@@ -73,12 +87,16 @@ Item {
     enabled: shown
     visible: opacity > 0
 
-    Shadow { shapeW: menu.width; shapeH: menu.surfaceHeight; radius: menu.radius; blur: 50; dy: 24; strength: 0.4 }
+    Shadow { shapeW: menu.width; shapeH: menu.surfaceHeight; radius: menu.radius; blur: 50; dy: 15; strength: 0.14 }
     // Capture only the covered area. The submenu's source includes the parent menu.
     GlassSample {
         id: underlay
         blurScale: menu.blurScale
-        readonly property int bleed: Math.ceil(14 * blurScale + Math.abs(menu.refraction) + 14)
+        kernel: MenuBlur.contextHorizontal
+        // The horizontal pass integrates the full source width before decimation.
+        // At half height each intermediate row bilinearly averages two source rows.
+        textureSize: Qt.size(Math.ceil(captureRect.width / 2), Math.ceil(captureRect.height / 2))
+        readonly property int bleed: Math.ceil(MenuBlur.contextRadius * blurScale + Math.abs(menu.refraction) + 14)
         readonly property real cropX: Math.min(0, menu.pivot.x) - bleed
         readonly property real cropY: Math.min(0, menu.pivot.y) - bleed
         sceneSource: menu.visible ? menu.sceneSource : null
@@ -90,7 +108,9 @@ Item {
         width: menu.width; height: menu.surfaceHeight
         property variant source: underlay
         property variant sharp: underlay.sharp
-        property real blurScale: underlay.blurScale
+        property real verticalStep: underlay.blurScale / underlay.textureSize.height
+        readonly property real rimBand: Styles.menu.band
+        readonly property vector3d tone: Styles.menu.tone
         property real bend: menu.refraction
         property size panel: Qt.size(width, height)
         property real corner: Math.min(menu.radius, height / 2)
@@ -102,8 +122,10 @@ Item {
             varying highp vec2 qt_TexCoord0;
             uniform sampler2D source;
             uniform sampler2D sharp;
-            uniform highp float blurScale;
+            uniform highp float verticalStep;
             uniform highp float bend;
+            uniform highp float rimBand;
+            uniform mediump vec3 tone;
             uniform lowp float qt_Opacity;
             uniform highp vec2 panel;
             uniform highp vec2 pivot;
@@ -111,27 +133,32 @@ Item {
             uniform highp float zoom;
             uniform highp vec2 captureOffset;
             uniform highp vec2 captureSize;
-            " + MenuBlur.shader + Lighting.shader + "
+            " + MenuBlur.contextVertical + Lighting.shader + Lighting.panelTone + Lighting.menuRim + Dither.shader + "
             void main() {
                 highp vec2 p = qt_TexCoord0 * panel;
                 highp vec2 q = abs(p - panel * 0.5) - (panel * 0.5 - corner);
-                highp float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner;
+                highp float d = roundDistance(q, corner);
                 highp float alpha = clamp(0.5 - d, 0.0, 1.0) * qt_Opacity;
                 if (alpha <= 0.0) { gl_FragColor = vec4(0.0); return; }
                 highp vec2 pos = pivot + zoom * (p - pivot);
                 highp float depth = max(-d, 0.0);
                 highp vec2 normal = glassNormal(q, sign(p - panel * 0.5));
-                highp vec2 uv = (pos - captureOffset - zoom * glassBend(depth, 15.0, bend) * normal) / captureSize;
-                lowp vec3 color = blurMenu(uv, vec2(0.0, blurScale / captureSize.y));
-                color = panelGlass(color, sharp, uv, normal, depth);
-                color = mix(color, vec3(0.10,0.11,0.13), 0.46);
-                gl_FragColor = vec4(color * alpha, alpha);
+                highp vec2 uv = (pos - captureOffset - zoom * glassBend(depth, rimBand, bend) * normal) / captureSize;
+                mediump vec3 ground = blurMenu(uv, vec2(0.0, verticalStep));
+                mediump vec3 color = menuReflection(transmitPanel(ground, tone), ground, normal, depth);
+                highp float outer = rimCoverage(depth, 1.0);
+                if (outer > 0.0) {
+                    mediump vec3 surface = texture2D(sharp, (pos - captureOffset) / captureSize).rgb;
+                    color = mix(color, transmitPanel(surface, vec3(0.50, 0.55, 0.18)), outer);
+                }
+                color = clamp(color, 0.0, 1.0);
+                gl_FragColor = ditherSdr(vec4(color * alpha, alpha));
             }"
     }
 
     Item {
         width: menu.width; height: menu.surfaceHeight
-        clip: menu.primary && menu.exposed < 1
+        clip: menu.exposed < 1
         Column {
             x: menu.pad
             y: menu.verticalPad
@@ -143,7 +170,7 @@ Item {
                     readonly property int absoluteIndex: index + Math.max(0, menu.index - 9)
                     readonly property var info: menu.rows[absoluteIndex] || ({})
                     readonly property bool selected: absoluteIndex === menu.index
-                    readonly property bool focused: selected && !menu.inactive
+                    readonly property bool focused: selected && !menu.inactive && (menu.primary || menu.shown)
                     width: parent.width
                     height: menu.rowH
                     property real lift: focused ? 1 : 0
@@ -159,7 +186,7 @@ Item {
                             radius: height / 2
                             antialiasing: true
                             color: rowItem.info.red ? '#ff2039' : 'white'
-                            opacity: rowItem.focused ? 1 : rowItem.selected ? 0.12 : 0
+                            opacity: rowItem.focused ? 1 : rowItem.selected && menu.shown ? 0.12 : 0
                         }
                         Row {
                             x: 14
@@ -199,11 +226,11 @@ Item {
                                     visible: rowItem.info.glyph === 'edit'; color: parent.ink
                                 }
                             }
-                            Text {
+                            UiText {
                                 width: rowItem.width - 116; elide: Text.ElideRight
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: rowItem.info.label || ''
-                                font.family: Style.face(text); font.weight: Font.Medium; font.pixelSize: 25
+                                font.weight: Font.Medium; font.pixelSize: 25
                                 color: rowItem.info.red ? (rowItem.focused ? 'white' : '#ff2039') : rowItem.focused ? '#1c1c1e' : 'white'
                             }
                         }

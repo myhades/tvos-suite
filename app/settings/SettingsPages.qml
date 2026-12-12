@@ -5,6 +5,7 @@ import "../data/AppNameOrder.js" as AppNameOrder
 import "../data/Locale.js" as Locale
 import "../data/Regions.js" as Regions
 import "../data/Messages.js" as Messages
+import "../data/HomeAppearance.js" as HomeAppearance
 
 QtObject {
     property var host
@@ -38,7 +39,147 @@ QtObject {
         });
     }
 
+    function networkPage() {
+        var n=host.deviceStatus.network, unknown=Ui.text('Unavailable'), off=Ui.text('Not Connected');
+        var rows=[
+            { group:Ui.text('Connection'), label:Ui.text('Wi-Fi'), value:n.known ? (n.wifi ? n.ssid || Ui.text('Connected') : off) : unknown, readOnly:true },
+            { label:Ui.text('Ethernet'), value:n.known ? (n.wired ? Ui.text('Connected') : off) : unknown, readOnly:true }
+        ];
+        var details=n.active ? [['IP Address',n.ip],['Subnet Mask',n.mask],['Router',n.gateway],['DNS',n.dns],
+                    [n.active==='wired' ? 'Ethernet Address' : 'Wi-Fi Address',n.mac]] : [];
+        details=details.filter(function(d){return !!d[1];});
+        if (!details.length) details=[['Network', n.known && !n.wired && !n.wifi ? off : unknown]];
+        details.forEach(function(d,i){rows.push({group:i===0 ? Ui.text('Status') : '', label:Ui.text(d[0]),
+                                                  value:d[1],readOnly:true,plain:true});});
+        return {title:Ui.text('Network'),rows:rows};
+    }
+    function saverPage(id) {
+        var saver=host.screenSaver, selection=saver.selection;
+        function diskSize(mb){return mb>=1000 ? (mb/1000).toFixed(1)+' GB' : mb.toFixed(1)+' MB';}
+        function time(n){return n ? Ui.text('%1 Minutes',n) : Ui.text('Never');}
+        if (id==='saver') return {title:Ui.text('Screen Saver'),illustration:'saver:landscape',rows:[
+            {label:Ui.text('Current Selection'),value:Ui.text(selection),page:'saver:selection',
+             note:Ui.text('Choose the screen saver you want to use.')},
+            {label:Ui.text('Start After'),value:time(saver.minutes),choices:[2,5,10,15,30,0],
+             current:saver.minutes,format:time,choose:host.setSaverMinutes},
+            {label:Ui.text('Show During Music and Podcasts'),value:host.onOff(host.prefs.saverDuringAudio!==false),
+             act:function(){host.setPref('saverDuringAudio',host.prefs.saverDuringAudio===false);host.refreshSettings();}},
+            {group:Ui.text('Screen Saver Preferences'),label:Ui.text('Aerials'),page:'saver:aerials',
+             note:Ui.text('Choose the aerials you want to see.')},
+            {label:Ui.text('Memories & Slideshows'),page:'saver:photos'},
+            {label:Ui.text('Snoopy'),illustration:'saver:snoopy',page:'saver:snoopy'}
+        ]};
+        if (id==='saver:selection') {
+            var art = {'Shuffle':'shuffle','Aerials':'aerials','Memories & Slideshows':'photos','Snoopy':'snoopy'};
+            return {title:Ui.text('Current Selection'),rows:Object.keys(art).map(function(name){
+                return {label:Ui.text(name),illustration:'saver:'+art[name], checked:selection===name,
+                        pick:function(){host.setPref('saverSelection',name);}};
+            })};
+        }
+        var packs = saver.snoopyPackages;
+        var source = saver.snoopy;
+        function info(key) {
+            return source ? source.packageInfo(key) : {ready:false,busy:false,deleting:false,usedMB:0,sizeMB:0};
+        }
+        if (id==='saver:snoopy') {
+            var sound=saver.snoopySound;
+            return {title:Ui.text('Snoopy'),illustration:'saver:snoopy',rows:[
+                {label:Ui.text('Preview'),act:function(){host.tryScreenSaver('Snoopy');}},
+                {label:Ui.text('Sound'),value:Ui.text(sound),current:sound,choices:['On','Reduced','Off'],
+                 choose:function(v){host.setPref('snoopySound',v);}}
+            ].concat(Object.keys(packs).map(function(key){
+                var state=info(key);
+                return {group:key==='theater' ? Ui.text('Optional Data') : '',label:Ui.text(packs[key]),page:'saver:snoopy:'+key,value:state.busy ? function(){
+                    var mb=info(key).usedMB;
+                    return mb>0 ? diskSize(mb) : '';
+                } : state.usedMB>0 ? diskSize(state.usedMB) : ''};
+            }))};
+        }
+        if (id.indexOf('saver:snoopy:')===0) {
+            var key=id.slice('saver:snoopy:'.length), state=info(key), title=Ui.text(packs[key]);
+            var dataName=key==='extra' ? Ui.text('Additional Data') : title;
+            return {title:title,illustration:'saver:snoopy',rows:[
+                {label:state.busy ? Ui.text('Cancel Download') : Ui.text(state.ready ? 'Delete %1' : 'Download %1',dataName),
+                 busy:state.deleting,readOnly:state.deleting,destructive:state.ready && !state.busy,
+                 act:function(){
+                    if (!source || source.available === false) {host.saverMessage('Screen saver downloads are unavailable on this device.');return;}
+                    if (state.busy) source.cancelPackage(key);
+                    else if (state.ready) host.askDeleteSnoopyPackage(key);
+                    else if (key!=='base' && !source.installed) host.saverMessage('Download the base scenes for “Snoopy” first.');
+                    else source.startPackage(key);
+                 }},
+                {group:Ui.text('Information'),label:Ui.text('Status'),plain:true,readOnly:true,busy:state.busy,
+                 value:state.busy ? function(){return Ui.text('%1% complete',source.percentages[key] || 0);}
+                                  : Ui.text(state.ready ? 'Downloaded' : 'Not Downloaded')},
+                {label:Ui.text('Size'),plain:true,readOnly:true,
+                 value:source ? diskSize(state.ready ? state.usedMB : state.sizeMB) : Ui.text('Unavailable')}
+            ]};
+        }
+        if (id==='saver:photos') return {title:Ui.text('Memories & Slideshows'),illustration:'saver:photos',rows:[
+            {label:Ui.text('Preview'),act:function(){host.tryScreenSaver('Memories & Slideshows');}},
+            {label:Ui.text('Photo Folder'),note:saver.photoFolder,pathNote:true,readOnly:true}
+        ]};
+        var aerials = saver.aerials;
+        if (id==='saver:aerial-data') {
+            aerials.loadCatalog();
+            var files = Object.keys(aerials.installed).map(function(key) {
+                var entry = aerials.entry(key);
+                aerials.thumbnails(entry.group);
+                return {key:key, label:aerials.title(entry), bytes:aerials.installed[key].bytes,
+                        automatic:aerials.installed[key].automatic};
+            });
+            files.sort(function(a,b) { return b.bytes-a.bytes || a.label.localeCompare(b.label); });
+            return {title:Ui.text('Aerial Data'),rows:[
+                {label:Ui.text('Delete All Aerials'),destructive:true,readOnly:!files.length || aerials.deleting,
+                 busy:aerials.deleting,act:function(){host.askDeleteAerial('');}}
+            ].concat(files.map(function(file, index) {
+                return {group:index === 0 ? Ui.text('Downloaded') : '', label:file.label,
+                        value:diskSize(file.bytes / 1e6),aerialStorage:true,
+                        artworkId:file.key,
+                        note:file.automatic ? Ui.text('This aerial was downloaded automatically and can be replaced.') : '',
+                        thumbnail:function(){return aerials.thumbnail(file.key);},
+                        readOnly:aerials.deleting,act:function(){host.askDeleteAerial(file.key);}};
+            }))};
+        }
+        return {title:Ui.text('Aerials'),illustration:'saver:aerials',rows:[
+            {label:Ui.text('Preview'),act:function(){host.tryScreenSaver('Aerials');}},
+            {label:Ui.text('Choose Aerials'),disclosure:true,act:host.chooseAerials,
+             note:Ui.text('Choose the aerials you want to see.')},
+            {label:Ui.text('Aerial Data'),value:diskSize(aerials.bytes / 1e6),page:'saver:aerial-data'},
+            {label:Ui.text('Download Frequency'),value:Ui.text(aerials.frequency),current:aerials.frequency,
+             choices:aerials.frequencies,illustration:'saver:aerials',
+             note:Ui.text('Choose how often new aerials are downloaded automatically.'),
+             choiceNote:function(){return Ui.text('Choose how often new aerials are downloaded automatically.');},
+             choose:function(value){host.setPref('saverAerialFrequency',value);}}
+        ]};
+    }
     function pageFor(id) {
+        if (id==='saver' || id.indexOf('saver:')===0) return saverPage(id);
+        if (id==='remote') {
+            var hints=['Siri Remote','LG Magic Remote'];
+            var remoteHint=host.prefs.buttonHint || hints[0];
+            var mappings=[{group:Ui.text('Appearance'),label:Ui.text('Button Hint'),value:remoteHint,
+                choices:hints,current:remoteHint,format:function(v){return v;},choose:function(v){host.setPref('buttonHint',v);}}];
+            ['home','settings'].forEach(function(button) {
+                var cfg=host.remoteButton(button);
+                mappings.push({group:Ui.text(button==='home' ? 'Home Button' : 'Settings Button'),
+                    label:Ui.text('Override Button'),value:host.onOff(cfg.enabled),
+                    act:function(){host.configureButton(button,'enabled',!cfg.enabled);}});
+                ['single','long','double'].forEach(function(key){
+                    mappings.push({label:Ui.text(({single:'Single Press',long:'Long Press',double:'Double Press'})[key]),
+                        hidden: !cfg.enabled,
+                        current:cfg[key],value:host.remoteActionLabel(cfg[key]),choices:host.remoteActions,
+                        format:host.remoteActionLabel,choose:function(v){host.configureButton(button,key,v);}});
+                });
+            });
+            return {title:Ui.text('Remote'),rows:mappings};
+        }
+        if (id==='network') return networkPage();
+        if (id==='system') return systemPage();
+        if (id==='companion-settings') return companionSettingsPage();
+        if (id==='companion-entities') return companionEntityList();
+        if (id.indexOf('companion-entity:') === 0) return companionEntityPage(id.slice(17));
+        if (id.indexOf('companion-accessory:') === 0) return companionAccessoryPage(id.slice(20).split(':'));
         if (id.indexOf('folder:') === 0) return folderPage(id);
         if (id.indexOf('ungroup:') === 0) {
             var folder = host.appById[id.slice(8)];
@@ -51,11 +192,14 @@ QtObject {
             var sections = [
                 { label: Ui.text('General'), page: 'preferences' },
                 { label: Ui.text('Profiles and Accounts'), page: 'accounts' },
-                { label: Ui.text('Video and Audio'), page: 'av' }
+                { label: Ui.text('Video and Audio'), page: 'av' },
+                { label: Ui.text('Screen Saver'), page: 'saver' }
             ];
             if (host.onTv) sections.push({ label: Ui.text('Input Sources'), glyph: 'tv', page: 'sources' });
+            sections.push({ label: Ui.text('Remote'), page:'remote' });
             sections.push({ label: Ui.text('Apps'), page: 'apps', glyph: 'apps' });
-            if (host.onTv) sections.push({ label: Ui.text('System'), page: 'system', glyph: 'system' });
+            if (host.onTv) sections.push({ label: Ui.text('Network'), page:'network' });
+            if (host.onTv || host.companionAddress) sections.push({ label: Ui.text('System'), page: 'system', glyph: 'system' });
             return { title: Ui.text('Settings'), rows: sections };
         }
         if (id === 'accounts') return { title: Ui.text('Profiles and Accounts'), rows: [
@@ -99,10 +243,10 @@ QtObject {
               choose: function (v) { host.setPref('settingsDestination', v); } }
         ] };
         if (id === 'about') return { title: Ui.text('About'), rows: [
-            { label: 'ATLauncher', value: host.version || '', note: (host.onTv ?
+            { label: 'tvos-suite', value: host.version || '', note: (host.onTv ?
                 Ui.text('A Home Screen for this TV, inspired by Apple TV. Not affiliated with LG, Apple or the apps shown.') :
-                Ui.text('A Home Screen for this Mac.')) + ' ' + host.tmdbNotice },
-            { label: 'GitHub', value: 'ratelimits/atlauncher', note: 'github.com/ratelimits/atlauncher' }
+                Ui.text('Desktop preview of the TV Home Screen.')) + ' ' + host.tmdbNotice },
+            { label: 'GitHub', value: 'myhades/tvos-suite', note: 'github.com/myhades/tvos-suite' }
         ] };
         if (id === 'sources') return { title: Ui.text('Input Sources'), rows: host.sources.map(function (d) {
             var pref = host.sourcePref(d.id), name = pref.name || d.label;
@@ -134,15 +278,11 @@ QtObject {
                   act: function () { host.setPref('storeIcons', host.prefs.storeIcons === false); host.updateApps(); host.refreshSettings(); } },
                 { label: Ui.text('Built-in'), value: host.onOff(host.prefs.layeredArtwork !== false), glyph: 'look',
                   note: Ui.text('Use the project’s built-in icons.'),
-                  act: function () { host.setPref('layeredArtwork', host.prefs.layeredArtwork === false); host.updateApps(); host.refreshSettings(); } },
-                { group: Ui.text('Top Shelf'), label: Ui.text('Movies and Shows'), value: host.tmdbKey ? host.onOff(!host.prefs.tmdbOff) : Ui.text('No API key'), glyph: 'shelf',
+                  act: function () { host.setPref('layeredArtwork', host.prefs.layeredArtwork === false); host.updateApps(); host.refreshSettings(); } }
+            );
+            rows.push(
+                { group: Ui.text('Top Shelf'), label: Ui.text('External Media Information'), value: host.onOff(!host.prefs.tmdbOff), glyph: 'shelf',
                   act: function () { host.setPref('tmdbOff', !host.prefs.tmdbOff); host.armReveal(); host.render(true); host.refreshSettings(); } },
-                { label: Ui.text('Poster Number'), value: String(host.localeOptions().posterNumber), glyph: 'shelf',
-                  choices: [1,2,3,4,5,6,7,8,9,10], current: host.localeOptions().posterNumber,
-                  choose: function (v) {
-                      host.setPref('posterNumber', v);
-                      host.page = 0; host.card = 0; host.applyLocale();
-                  } },
                 { label: Ui.text('Swipe Up Hint'), value: Ui.text(hint.full ? 'Full' : 'Arrow'), glyph: 'shelf',
                   choices: ['arrow','full'], current: hint.full ? 'full' : 'arrow',
                   format: function (v) { return Ui.text(v === 'full' ? 'Full' : 'Arrow'); },
@@ -156,11 +296,106 @@ QtObject {
             return { title: Ui.text('Apps'), rows: rows };
         }
         if (id.indexOf('app:') === 0) return appPage(id.slice(4));
+        return { title: Ui.text('System'), rows: [] };
+    }
+
+    function systemPage() {
+        var config = host.companionSettings;
         return { title: Ui.text('System'), rows: [
-            { label: Ui.text('Open System Settings'), act: host.openTvSettings },
-            { label: Ui.text('Open System Home'), act: host.restartIntoLgHome,
-              note: host.asHome ? Ui.text('The TV will restart into the system Home Screen. The next restart returns to ATLauncher.') : '' }
+            { group: Ui.text('Home'), label: Ui.text('Home Assistant Integration'), value: host.onOff(config.enabled),
+              note: Ui.text('Use the companion Home Assistant integration to access cameras and scenes and send notifications to this device.'),
+              readOnly: !host.companionSettingsReady || host.companionSaving, act: host.toggleCompanion },
+            { label: Ui.text('Integration Settings'), page: 'companion-settings',
+              value: Ui.text(config.paired ? 'Paired' : 'Not Paired'), hidden: !config.enabled },
+            { group: Ui.text('Device'), label: Ui.text('Open System Settings'), act: host.openTvSettings },
+            { label: Ui.text('Open System Home'), act: host.openSystemHome }
         ] };
+    }
+
+    function companionSettingsPage() {
+        var config = host.companionSettings;
+        var locked = !host.companionSettingsReady || host.companionSaving;
+        return { title: Ui.text('Integration Settings'), rows: [
+            { label: Ui.text('Port'), value: String(config.port), readOnly: locked,
+              act: host.editCompanionPort },
+            { label: Ui.text('Automatic Discovery'), value: host.onOff(config.discovery),
+              note: Ui.text('Let Home Assistant find this device on your local network.'),
+              readOnly: locked,
+              act: function(){host.changeCompanionSetting('discovery', !config.discovery);} },
+            { label: Ui.text('Cameras and Scenes'), page: 'companion-entities',
+              value: String(host.companionCameras.length + host.companionScenes.length) },
+            { label: Ui.text('Unpair'), destructive: true, hidden: !config.paired, readOnly: locked,
+              act: host.askUnpairCompanion }
+        ] };
+    }
+
+    function companionEntityList() {
+        function group(items, heading, emptyLabel) {
+            if (!items.length) return [{group: Ui.text(heading), label: Ui.text(emptyLabel), plain: true, readOnly: true}];
+            return items.map(function(item,index) {
+                return {group: index === 0 ? Ui.text(heading) : '', label: item.title,
+                        detail: item.title === item.id ? '' : item.id, symbol: item.symbol,
+                        page: 'companion-entity:' + item.id};
+            });
+        }
+        return {title: Ui.text('Cameras and Scenes'), twoLineRows: true, rows:
+            group(host.companionCameras, 'Cameras', 'No Cameras').concat(group(host.companionScenes, 'Scenes', 'No Scenes'))};
+    }
+
+    function companionEntityPage(id) {
+        var camera = id.indexOf('camera.') === 0;
+        var entity = (camera ? host.companionCameras : host.companionScenes).filter(function(item){return item.id === id;})[0];
+        if (!entity) return {title: Ui.text('Cameras and Scenes'), rows: []};
+        var icons = camera ? HomeAppearance.cameraIcons : HomeAppearance.sceneIcons;
+        function colorName(value) { return Ui.text(HomeAppearance.label(HomeAppearance.colors, value)); }
+        var rows = [
+            companionRenameRow(entity),
+            companionIconRow(entity, icons)
+        ];
+        if (camera) {
+            var nearby = Ui.text('Nearby Accessories');
+            if (!entity.accessories.length) rows.push({group: nearby, label: Ui.text('None'), plain: true, readOnly: true});
+            entity.accessories.forEach(function(accessory, index) {
+                rows.push({group: index === 0 ? nearby : '', label: accessory.title, symbol: accessory.symbol,
+                    page: 'companion-accessory:' + id + ':' + accessory.id});
+            });
+        } else rows.push({label: Ui.text('Color'), value: colorName(entity.tint),
+            choices: HomeAppearance.colors.map(function(entry){return entry[0];}), current: entity.tint,
+            format: colorName, choiceColor: function(value){return value;},
+            choose: function(value){host.updateCompanionEntity(id, 'color', value);}});
+        return {title: entity.title, rows: rows};
+    }
+
+    function companionRenameRow(entity) {
+        return {label: Ui.text('Rename'), value: entity.title,
+            note: Ui.text('Leave blank to use the Home Assistant name.'),
+            input: {title: Ui.text('Rename'), text: entity.title, limit: 64,
+                save: function(value) {
+                    host.updateCompanionEntity(entity.id, 'name', value === entity.originalTitle ? '' : value);
+                }}};
+    }
+
+    function companionIconRow(entity, icons) {
+        function iconName(value) { return Ui.text(HomeAppearance.label(icons, value)); }
+        return {label: Ui.text('Icon'), value: iconName(entity.symbol),
+            choices: icons.map(function(entry){return entry[0];}), current: entity.symbol,
+            format: iconName, choiceSymbol: function(value){return value;},
+            choose: function(value){host.updateCompanionEntity(entity.id, 'icon', value);}};
+    }
+
+    function companionAccessoryPage(ids) {
+        var camera = host.companionCameras.filter(function(item){return item.id === ids[0];})[0];
+        var entity = camera && camera.accessories.filter(function(item){return item.id === ids[1];})[0];
+        if (!entity) return {title: Ui.text('Nearby Accessories'), rows: []};
+        var types = HomeAppearance.accessoryTypes;
+        function typeName(value) { return Ui.text(types[value].label); }
+        return {title: entity.title, rows: [
+            companionRenameRow(entity),
+            {label: Ui.text('Accessory Type'), value: typeName(entity.type), current: entity.type,
+             choices: Object.keys(types), format: typeName, choiceSymbol: function(value) { return types[value].icons[0][0]; },
+             choose: function(value) { host.updateCompanionEntity(entity.id, 'type', value); }},
+            companionIconRow(entity, types[entity.type].icons)
+        ]};
     }
 
     function appPage(id) {
@@ -169,14 +404,15 @@ QtObject {
         var hidden = host.isHidden(app.id);
         var rows = [
             { label: Ui.text('Visibility'), value: host.visibilityLabel(!hidden),
-              act: function () { host.setHidden(app.id, !hidden); host.updateApps(); host.refreshSettings(); } },
-            { label: Ui.text('Icon Source'), readOnly: true, value: function () { return Ui.text(view.iconSourceFor(id)); } }
+              act: function () { host.setHidden(app.id, !hidden); host.updateApps(); host.refreshSettings(); } }
         ];
         if (host.runningIds.indexOf(app.id) >= 0 && !app.builtin) rows.push({ label: Ui.text('Quit App'), note: Ui.text('%1 is running. Press OK to quit it.', Ui.appName(app)),
             act: function () { host.askQuit(app, false); } });
         if (host.deletable(app)) rows.push({ label: Ui.text('Delete App'),
             note: Ui.text('Delete “%1” and its data from this TV.', Ui.appName(app)),
             act: function () { host.askDelete(app, false); } });
+        rows.push({ group: Ui.text('Resources'), label: Ui.text('Icon Source'), readOnly: true, plain: true, value: function () { return Ui.text(view.iconSourceFor(id)); } });
+        rows.push({ label: Ui.text('Top Shelf'), readOnly: true, plain: true, value: function () { return Ui.text(host.shelfSourceFor(app)); } });
         return { title: Ui.appName(app), appArtwork: app, hideNotes: !!app.systemEntry, rows: rows };
     }
 
@@ -185,6 +421,8 @@ QtObject {
             return { label: owner.format ? owner.format(v) : Ui.text(String(v)),
                      note: owner.choiceNote ? owner.choiceNote(v) : '',
                      detail: owner.formatDetail ? owner.formatDetail(v) : '', checked: v === owner.current,
+                     symbol: owner.choiceSymbol ? owner.choiceSymbol(v) : '',
+                     colorChip: owner.choiceColor ? owner.choiceColor(v) : '',
                      pick: function () { owner.choose(v); } };
         }) };
     }

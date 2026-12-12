@@ -9,9 +9,9 @@ let now = 1000;
 const ctx = vm.createContext({
     previous: null, lastFocus: 0, route: '', menuDepth: 0, selection: 'tile0', focusX: 0.5,
     focusCue: 'focus_change_app_icon', silent: false, Date: {now: () => now},
-    player: {play: (...args) => events.push(args)}
+    foreground:true, effectsEnabled:true, player: {setAudible() {}, play: (...args) => events.push(args)}
 });
-for (const name of ['focusSound', 'settingsStep', 'settle']) {
+for (const name of ['focusSound', 'applicationStep', 'settle']) {
     const start = source.indexOf('    function ' + name + '(');
     assert.notEqual(start, -1);
     vm.runInContext(source.slice(start, source.indexOf('\n    }', start) + 6), ctx);
@@ -65,8 +65,8 @@ const beforeSilent = events.length;
 ctx.silent = true; ctx.selection = 'tile5'; ctx.settle();
 ctx.silent = false; ctx.settle();
 assert.equal(events.length, beforeSilent);
-ctx.settingsStep(true); ctx.settingsStep(false);
+ctx.applicationStep(true); ctx.applicationStep(false);
 assert.deepEqual(events.slice(beforeSilent), [['navigation_push', 1, 1], ['navigation_pop', 1, 1]]);
-ctx.silent = true; ctx.settingsStep(true);
+ctx.effectsEnabled = false; ctx.applicationStep(true);
 assert.equal(events.length, beforeSilent + 2);
 console.log('PASS: focus spacing, gain and stereo balance, silent context menus, page navigation and focus restoration');

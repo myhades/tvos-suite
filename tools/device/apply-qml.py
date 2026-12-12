@@ -10,9 +10,9 @@ import sys
 import tempfile
 import time
 
-APP_ID = "com.ratelimits.atlauncher"
+APP_ID = "com.myhades.tvossuite"
 APP = Path("/media/developer/apps/usr/palm/applications") / APP_ID
-BACKUPS = Path("/var/lib/atlauncher/backups")
+BACKUPS = Path("/var/lib/tvos-suite/backups")
 
 
 def sam(method, args):
@@ -69,7 +69,8 @@ def main():
         changes = []
         for name, encoded in request["files"].items():
             path = Path(name)
-            plugin = name in {"app/platform/webos/audio/qmldir", "app/platform/webos/audio/libnavigationaudio.so"}
+            plugin = name in {"app/platform/webos/audio/qmldir", "app/platform/webos/audio/libnavigationaudio.so",
+                               "app/platform/webos/center/libcenterfeed.so", "app/platform/webos/center/libcenterpixels.so"}
             if (path.parts[:1] != ("app",) or ".." in path.parts or
                     (not plugin and path.suffix not in {".qml", ".js"} and path.name != "qmldir")):
                 raise ValueError("Invalid runtime path")

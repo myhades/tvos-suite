@@ -1,0 +1,134 @@
+Subject: [EXPERIMENT] Export native-size NV12 from Qilian HEVC decode
+
+Base: LG Qilian 3712 source release. Compile and test in a recoverable
+firmware environment before enabling this on a TV.
+
+Keep the original 2880x1620 dimensions through the decoder's existing
+GPS DMA conversion. Export the two kernel-allocated NV12 planes through
+VIDIOC_EXPBUF and use EGL for resizing. This avoids asking the GPS
+firmware to write a reduced-size destination for a large decoded frame.
+
+--- a/kdriver/core/vdec/arm/v4l2/v4l2_vdec.c
++++ b/kdriver/core/vdec/arm/v4l2/v4l2_vdec.c
+@@ -75,6 +75,9 @@
+ 
+ #define MAX_CAPTURE_TOTAL_2K (20 * 1024 * 1024) // 20Mb, (FHD * 6)
+ 
++#define FULL_NV12_WIDTH  2880U
++#define FULL_NV12_HEIGHT 1620U
++
+ #define CPB_SIZE_MIN 0x100000
+ #define MIN_BUFFERS_FOR_CAPTURE 1
+ #define MIN_BUFFERS_FOR_OUTPUT 2
+@@ -166,6 +169,7 @@
+ 		struct v4l2_pix_format_mplane pix_fmt;
+ 		struct v4l2_crop crop;
+ 
++		bool full_nv12;
+ 		bool source_change_enabled;
+ 		bool source_change;
+ 	} dst;
+@@ -530,6 +534,19 @@
+ 	return 0;
+ }
+ 
++static bool is_full_nv12_format(const struct v4l2_vdec_ctx *ctx,
++				const struct v4l2_pix_format_mplane *fmt)
++{
++#ifndef USE_V4L2_GPS
++	return false;
++#else
++	return !ctx->config.svp &&
++		ctx->src.pix_fmt.pixelformat == V4L2_PIX_FMT_HEVC &&
++		fmt->pixelformat == V4L2_PIX_FMT_NV12M &&
++		fmt->width == FULL_NV12_WIDTH && fmt->height == FULL_NV12_HEIGHT;
++#endif
++}
++
+ static int fbc_to_yuv(struct v4l2_vdec_ctx *ctx, struct vdec_api_picture *pic,
+ 					  struct vb2_v4l2_buffer *buf)
+ {
+@@ -541,7 +558,25 @@
+ 	const struct v4l2_pix_format_mplane *pix_fmt = &ctx->dst.pix_fmt;
+ 	int i;
+ 
+-	set_gps_source_info(ctx, &pic->buf, &source);
++	ret = set_gps_source_info(ctx, &pic->buf, &source);
++	if (ctx->dst.full_nv12) {
++		/* Use only the decoder's own input and kernel-allocated output buffers. */
++		if (ret || !is_full_nv12_format(ctx, pix_fmt) ||
++			vb2_buf->memory != VB2_MEMORY_MMAP || pix_fmt->num_planes != 2 ||
++			vb2_buf->num_planes != 2 ||
++			source.scan_type != LX_DE_PROGRESSIVE || source.bpp ||
++			source.width != FULL_NV12_WIDTH ||
++			source.height < FULL_NV12_HEIGHT ||
++			source.height > ALIGN(FULL_NV12_HEIGHT, 16) ||
++			(source.height & 1) ||
++			pix_fmt->plane_fmt[0].bytesperline != FULL_NV12_WIDTH ||
++			pix_fmt->plane_fmt[1].bytesperline != FULL_NV12_WIDTH ||
++			vb2_plane_size(vb2_buf, 0) < pix_fmt->plane_fmt[0].sizeimage ||
++			vb2_plane_size(vb2_buf, 1) < pix_fmt->plane_fmt[1].sizeimage ||
++			vb2_plane_size(vb2_buf, 0) < source.width * source.height ||
++			vb2_plane_size(vb2_buf, 1) < source.width * (source.height / 2))
++			return -EINVAL;
++	}
+ 
+ 	if (pix_fmt->num_planes > 1) {
+ 		addr_y = vb2_hma_plane_pyhs_addr(vb2_buf, 0);
+@@ -561,6 +596,9 @@
+ 					  pix_fmt->height, pix_fmt->plane_fmt[0].bytesperline,
+ 					  pix_fmt->plane_fmt[0].sizeimage);
+ 	}
++
++	if (ctx->dst.full_nv12 && (!source.addr_y || !source.addr_c || !addr_y || !addr_c))
++		return -EINVAL;
+ 
+ 	target.addr_y = addr_y;
+ 	target.addr_c = addr_c;
+@@ -1605,12 +1643,13 @@
+ 	if (vb2_is_busy(vq))
+ 		return -EBUSY;
+ 
+-	if (!check_valid_fmt(ctx, pix_mp)) {
++	/* Requesting this exact format opts just this decoder session into full-size NV12. */
++	if (!is_full_nv12_format(ctx, pix_mp) && !check_valid_fmt(ctx, pix_mp)) {
+ 		return -EINVAL;
+ 	}
+ 
+ 	vid_fmt = try_fmt_vid_cap_mplane(ctx, pix_mp);
+-
++	ctx->dst.full_nv12 = is_full_nv12_format(ctx, pix_mp);
+ 	ctx->dst.vid_fmt = vid_fmt;
+ 	ctx->dst.pix_fmt = *pix_mp;
+ 
+@@ -1734,6 +1773,9 @@
+ 
+ 	switch (ctrl->id) {
+ 	case V4L2_CID_EXT_MEDIA_SVP:
++		if (ctx->dst.full_nv12 && ctrl->val)
++			return -EBUSY;
++
+ 		if (ctx->config.svp && !ctrl->val) {
+ 			log_ctx_error(ctx, "svp status change is not supported\n");
+ 			return -EINVAL;
+@@ -2137,6 +2179,11 @@
+ 		pix_fmt = &ctx->src.pix_fmt;
+ 	}
+ 
++	if (q->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE &&
++		ctx->dst.full_nv12 &&
++		(q->memory != VB2_MEMORY_MMAP || !is_full_nv12_format(ctx, pix_fmt)))
++		return -EINVAL;
++
+ 	if (*num_planes) {
+ 		if (*num_planes != pix_fmt->num_planes) {
+ 			log_ctx_error(ctx, "diff num_planes. %d, %d\n", *num_planes,
+@@ -2180,7 +2227,7 @@
+ 			const struct framesize *frmsize;
+ 
+ 			frmsize = get_frmsize(pix_fmt->pixelformat);
+-			if (frmsize) {
++			if (frmsize && !ctx->dst.full_nv12) {
+ 				if (pix_fmt->width > frmsize->stepwise.max_width ||
+ 					pix_fmt->height > frmsize->stepwise.max_height) {
+ 					log_ctx_error(ctx, "over max frame size. max(%d, %d)\n",

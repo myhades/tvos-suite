@@ -1,7 +1,10 @@
 import QtQuick 2.9
+import "../design/focus"
 import "../home"
 import "../ui"
 import "ShelfMotion.js" as Motion
+import "../data/TopShelf.js" as TopShelf
+import "../design/materials/Dither.js" as Dither
 
 PosterViewport {
     id: face
@@ -13,19 +16,20 @@ PosterViewport {
     y: wall ? homeView.dockShift : 0
     height: wall ? 760 : 1080
     property bool groupWithPicture: false
+    property bool immediateAppearance: false
     z: groupWithPicture ? 2 : active ? 1 : 0
     readonly property bool hasContent: wall || heading || !!(scene && scene.mark)
     property real faceOpacity: active && hasContent ? 1 : 0
     opacity: (paging || groupWithPicture) && hasContent ? 1 : faceOpacity
     visible: opacity > 0 && !!pictureLayer && pictureLayer.visible
     enabled: active
-    Behavior on faceOpacity { NumberAnimation { duration: Motion.fadeMs; easing.type: Easing.Bezier; easing.bezierCurve: Motion.fadeCurve } }
+    Behavior on faceOpacity { enabled: !face.immediateAppearance; NumberAnimation { duration: Motion.fadeMs; easing.type: Easing.Bezier; easing.bezierCurve: Motion.fadeCurve } }
     function cardAt(area, x, y) {
         for (var i = 0; i < cards.count; ++i) {
             var card = cards.itemAt(i);
             if (!card) continue;
             var point = card.mapFromItem(area, x, y);
-            if (card.contains(point)) return i;
+            if (card.contains(point)) return card.itemIndex;
         }
         return -1;
     }
@@ -34,33 +38,38 @@ PosterViewport {
         homeView.apps[homeView.shelfApp] && homeView.apps[homeView.shelfApp].id === scene.appId ?
         Math.min(homeView.card, scene.items.length - 1) : -1
 
-    property int firstVisibleCard: 0
+    property real scrollOffset: 0
+    readonly property int firstVisibleCard: TopShelf.firstFullCard(scrollOffset, offsets, wall ? scene.items : [])
+    readonly property real wallViewport: homeView.width - 2 * homeView.marginX
     readonly property int wallCount: wall ? scene.items.length : 0
-    // Two whole posters fit. Keep their positions until focus crosses either edge.
-    function windowStart(first, index, count) {
-        var lastStart = Math.max(0, count - 2);
-        return Math.min(lastStart, index, Math.max(first, index - 1));
-    }
-    function stripPosition(first) { return -first * (homeView.cardW + homeView.cardGap); }
+    readonly property var offsets: TopShelf.wallLayout(wall ? scene.items : [], homeView.cardGap)
+    readonly property bool inset: wall && wallCount > 0 && scene.items[0].shape === 'inset'
+    readonly property bool loopBanners: inset && wallCount > 1
+    readonly property var sections: wall && !inset ? TopShelf.wallGroups(scene.items) : []
     function followCard() {
         if (followedCard < 0 || !wallCount) { scroll.stop(); return; }
-        firstVisibleCard = windowStart(firstVisibleCard, followedCard, wallCount);
-        var target = stripPosition(firstVisibleCard);
+        var before = firstVisibleCard;
+        scrollOffset = TopShelf.wallScroll(scrollOffset, followedCard, offsets, scene.items, wallViewport);
+        var target = -scrollOffset;
         if (scroll.running && scroll.to === target) return;
         scroll.stop();
+        if (loopBanners && Math.abs(before - firstVisibleCard) > 1 &&
+                Math.abs(before - firstVisibleCard) === wallCount - 1) {
+            strip.x += before > firstVisibleCard ? offsets[wallCount] : -offsets[wallCount];
+        }
         if (strip.x !== target) {
             scroll.to = target;
             scroll.start();
         }
     }
     onFollowedCardChanged: followCard()
-    onWallCountChanged: followCard()
+    onOffsetsChanged: followCard()
+    onWallViewportChanged: followCard()
     function enter(next, layer) {
         scroll.stop();
-        firstVisibleCard = next.style === 'row' && next.items.length ?
-            windowStart(0, homeView.card, next.items.length) : 0;
-        strip.x = stripPosition(firstVisibleCard);
         scene = next;
+        scrollOffset = next.style === 'row' ? TopShelf.wallScroll(0, homeView.card, offsets, next.items, wallViewport) : 0;
+        strip.x = -scrollOffset;
         pictureLayer = layer;
         active = true;
     }
@@ -135,41 +144,92 @@ PosterViewport {
         property real shade: !face.wall && face.hasContent ? homeView.gridShade : 0
         fragmentShader: "
             varying highp vec2 qt_TexCoord0;
-            uniform sampler2D source;
-            uniform lowp float shade;
+            uniform mediump sampler2D source;
+            uniform highp float shade;
             uniform lowp float qt_Opacity;
+            " + Dither.shader + "
             void main() {
-                lowp vec4 col = texture2D(source, qt_TexCoord0);
-                col.rgb *= 1.0 - 0.48 * shade;
-                gl_FragColor = col * qt_Opacity;
+                highp vec4 col = texture2D(source, qt_TexCoord0) * qt_Opacity;
+                if (shade > 0.0 && col.a > 0.0) {
+                    col.rgb *= 1.0 - 0.48 * shade;
+                    col = ditherSdr(col);
+                }
+                gl_FragColor = col;
             }"
     }
-    // Track the left slot so a page turn on the same side can keep the heading at rest.
-    PosterFocusMotion {
-        id: headingMotion
-        readonly property Item leftPoster: face.wall && face.firstVisibleCard < cards.count ? cards.itemAt(face.firstVisibleCard) : null
-        posterHeight: leftPoster ? leftPoster.height : 0
-        focused: face.followedCard >= 0 && homeView.mode === 'shelf' && face.followedCard <= face.firstVisibleCard
-        pressed: focused && homeView.pressTarget === 'card'
-    }
-    Text {
-        objectName: "wallHeading"
-        visible: face.wall
-        x: homeView.marginX; y: 107 + headingMotion.topOffset; text: Ui.text('Top Shows')
-        font.family: Style.face(text); font.weight: Font.DemiBold; font.pixelSize: 44
-        color: Qt.rgba(1, 1, 1, 0.35)
+    Repeater {
+        model: face.sections.length
+        UiText {
+            id: headingLabel
+            objectName: "wallHeading"
+            readonly property var group: face.sections[index]
+            readonly property bool placed: !!group && face.wall && group.end < face.scene.items.length &&
+                                           group.end + 1 < face.offsets.length
+            visible: placed
+            readonly property bool portrait: placed && group.item.shape === 'poster'
+            readonly property real start: placed ? face.offsets[group.start] : 0
+            readonly property real end: placed ? face.offsets[group.end] + TopShelf.cardWidth(face.scene.items[group.end].shape) : 0
+            readonly property int baseSize: portrait ? 50 : 44
+            TextMetrics {
+                id: naturalTitle
+                font.family: headingLabel.font.family; font.weight: headingLabel.font.weight
+                font.pixelSize: headingLabel.baseSize
+                text: headingLabel.text
+            }
+            TextMetrics { id: fittedTitle; font: headingLabel.font; text: headingLabel.text }
+            width: Math.min(end - start, Math.ceil(fittedTitle.advanceWidth))
+            x: homeView.marginX + TopShelf.headingOrigin(-strip.x, start, end, width) + strip.x
+            // Align every group to the same baseline, including groups with fitted or mixed-script titles.
+            // The 1080p references place wide title ink 17–22 px above the poster and portrait descenders 13 px above it.
+            y: (portrait ? 169 : 155) - baselineOffset + headingMotion.topOffset
+            elide: Text.ElideRight
+            maximumLineCount: 1
+            text: !group ? '' : group.item.sectionTitleKey ? Ui.text(group.item.sectionTitleKey) :
+                  group.item.sectionTitle === undefined ? Ui.text('Top Shows') : Ui.spaced(group.item.sectionTitle)
+            font.weight: Font.DemiBold
+            font.pixelSize: Math.max(Math.round(baseSize * 0.8),
+                                     Math.floor(baseSize * Math.min(1, (end - start) / Math.max(1, naturalTitle.advanceWidth))))
+            color: homeView.lightWall ? '#8c000000' : '#5cffffff'
+            PosterFocusMotion {
+                id: headingMotion
+                portrait: headingLabel.portrait
+                posterHeight: portrait ? 450 : 472
+                readonly property real labelStart: TopShelf.headingOrigin(face.scrollOffset, headingLabel.start, headingLabel.end, headingLabel.width)
+                readonly property int cardIndex: face.followedCard
+                focused: headingLabel.placed && homeView.mode === 'shelf' && cardIndex >= group.start && cardIndex <= group.end &&
+                         face.offsets[cardIndex] < labelStart + headingLabel.width &&
+                         face.offsets[cardIndex] + TopShelf.cardWidth(face.scene.items[cardIndex].shape) > labelStart
+                pressed: focused && homeView.pressTarget === 'card'
+            }
+        }
     }
     Item {
         id: strip
-        NumberAnimation { id: scroll; target: strip; property: "x"; duration: 400; easing.type: Easing.OutCubic }
+        NumberAnimation {
+            id: scroll
+            readonly property bool portrait: face.wall && face.followedCard >= 0 && face.followedCard < face.scene.items.length &&
+                                             face.scene.items[face.followedCard].shape === 'poster'
+            target: strip; property: "x"
+            duration: portrait ? Motion.portraitWall.duration : 400
+            easing.type: Easing.Bezier
+            easing.bezierCurve: portrait ? Motion.portraitWall.curve : [1/3, 1, 2/3, 1, 1, 1]
+        }
         Repeater {
             id: cards
-            model: face.wall ? face.scene.items.length : 0
+            model: face.wallCount + (face.loopBanners ? 2 : 0)
             Card {
-                x: homeView.marginX + index * (homeView.cardW + homeView.cardGap); y: 176
-                item: face.scene.items[index]
-                readyTexture: face.homeView.wallTexture(face.scene.slot, index, item.card)
-                focused: homeView.mode === 'shelf' && index === face.followedCard
+                readonly property int slot: face.loopBanners ? index - 1 : index
+                readonly property int itemIndex: face.loopBanners ? (slot + face.wallCount) % face.wallCount : slot
+                x: homeView.marginX + (slot < 0 ? -face.offsets[1] : face.offsets[slot]); y: face.inset ? 105 : item.shape === 'poster' ? 192 : 176
+                width: TopShelf.cardWidth(item.shape)
+                height: face.inset ? 560 : item.shape === 'poster' ? 450 : 472
+                item: face.scene.items[itemIndex]
+                lightGround: !!homeView.lightWall
+                onArtworkFailed: face.homeView.shelfImageFailed(item, address)
+                loadArtwork: (face.active || face.opacity > 0) && (face.loopBanners && (itemIndex === 0 || itemIndex === face.wallCount - 1) ||
+                             slot >= face.firstVisibleCard - 2 && slot <= face.firstVisibleCard + 6)
+                readyTexture: !item.shape || item.shape === 'hdtv' ? face.homeView.wallTexture(face.scene.slot, itemIndex, item.card) : null
+                focused: homeView.mode === 'shelf' && itemIndex === face.followedCard
                 pressed: focused && homeView.pressTarget === 'card'
             }
         }

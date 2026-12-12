@@ -1,6 +1,8 @@
 import QtQuick 2.9
+import "../design/materials"
 import "../ui"
-import "../ui/FocusMotion.js" as FocusMotion
+import "../design/focus"
+import "../design/focus/FocusMotion.js" as FocusMotion
 // Focus lifts and enlarges the tile. A grabbed tile also wiggles while editing.
 Item {
     id: tile
@@ -20,13 +22,17 @@ Item {
     property bool appearOnInsert: false
     property real departure: departing ? 1 : 0
     property real arrival: 1
-    opacity: arrival * (1 - departure)
+    property bool presented: false
+    opacity: presented ? 0 : arrival * (1 - departure)
     Behavior on departure { NumberAnimation { duration: FocusMotion.tileExitMs; easing.type: Easing.OutQuad } }
     NumberAnimation { id: appear; target: tile; property: "arrival"; from: 0; to: 1; duration: 210; easing.type: Easing.OutQuad }
+    readonly property alias transitionArtwork: art
     property Component folderContent
+    readonly property bool artReady: !!app.id && (app.folder ? !!folderView && folderView.previewReady : artwork.ready)
     readonly property Item folderView: folderLoader.item
 
     readonly property real lift: inGrid ? -4 : 0
+    readonly property real focusLift: liftTransform.y
     // A built-in tile drawn with an SF Symbol (Settings' gear) when SF Pro is installed, instead of its picture.
     z: focused ? 2 : 0
 
@@ -37,7 +43,7 @@ Item {
             x: tile.wiggling ? -0.81 * Math.cos(tile.phase) + 0.40 * Math.cos(2 * tile.phase) : 0
             y: tile.wiggling ? -0.39 * Math.sin(tile.phase) - 0.43 * Math.cos(tile.phase) - 0.80 * Math.cos(2 * tile.phase) : 0
         },
-        Translate { y: tile.focused ? tile.lift : 0; Behavior on y { NumberAnimation { duration: 250 } } }
+        Translate { id: liftTransform; y: tile.focused ? tile.lift : 0; Behavior on y { NumberAnimation { duration: 250 } } }
     ]
     // One owner for scale. Retarget from the value currently on screen, including mid-flight reversals.
     readonly property bool compressing: holding && (!app.folder || (folderView && folderView.heldOnHome))
@@ -147,7 +153,7 @@ Item {
         shapeH: tile.height
         radius: 28
         // Resting footprint sampled on a white backdrop. Lift the same shadow with the tile.
-        blur: 21 + (40 - 21) * tile.focusLight
+        blur: 21 + (58 - 21) * tile.focusLight
         dy: 7 + (22 - 7) * tile.focusLight
         strength: 0.16 + (0.32 - 0.16) * tile.focusLight
     }
@@ -155,43 +161,21 @@ Item {
     Item {
         id: art
         anchors.fill: parent
-        IconPlanes {
-            id: planes
+        AppArtwork {
+            id: artwork
             anchors.fill: parent
-            sources: tile.app.planes || []
-        }
-        ShaderEffectSource {
-            id: planeTexture
-            sourceItem: planes; hideSource: true; visible: false
-            textureSize: Qt.size(500, 300)
-        }
-        // Curated tile art.
-        RoundedImage {
-            id: curated
-            alternateTexture: planes.ready ? planeTexture : null
-            anchors.fill: parent
-            visible: !!tile.app.tile
-            source: tile.app.tile || ''
+            app: tile.app
+            light: tile.focusLight
             radius: 28
-            lit: tile.focusLight
-        }
-        // Native webOS artwork for apps without a banner.
-        IconTile {
-            anchors.fill: parent
-            visible: !tile.app.tile && !tile.app.gap && !!tile.app.icon
-            source: tile.app.icon || ''
-            color: tile.app.color || '#3a3c46'
-            radius: 28
-            lit: tile.focusLight
         }
         // No icon (some LG system apps, or the desktop preview): its name on its colour.
         Rectangle {
             anchors.fill: parent
-            visible: !tile.app.folder && !tile.app.tile && !tile.app.gap && !tile.app.icon
+            visible: !tile.app.folder && !tile.app.gap && !artwork.hasBanner && !artwork.hasIcon
             radius: 28
             antialiasing: true
             color: tile.app.color || '#3a3c46'
-            Text {
+            UiText {
                 anchors.centerIn: parent
                 width: parent.width - 32
                 horizontalAlignment: Text.AlignHCenter
@@ -199,7 +183,7 @@ Item {
                 maximumLineCount: 2
                 elide: Text.ElideRight
                 text: Ui.appName(tile.app)
-                font.family: Style.face(text); font.weight: Font.DemiBold; font.pixelSize: 30
+                font.weight: Font.DemiBold; font.pixelSize: 30
                 color: 'white'
             }
             TileLight {
@@ -218,7 +202,7 @@ Item {
     }
 
     // Name: only under the focused icon, only in rows below the Dock (as on tvOS). Scaled with the tile.
-    Text {
+    FocusCaption {
         id: caption
         x: (tile.width - width) / 2
         width: tile.labelWidth
@@ -226,16 +210,10 @@ Item {
         scale: 1 / tile.scale
         property real thumbnailScale: tile.scale
         y: tile.height / 2 + (tile.height * thumbnailScale / 2 + 19) / tile.scale
-        horizontalAlignment: Text.AlignHCenter
         text: Ui.appName(tile.app)
-        font.family: Style.face(text)
-        font.weight: Font.Medium
-        font.pixelSize: 29
-        color: 'white'
-        elide: Text.ElideRight
         property real menuFade: tile.menuSelected || tile.suppressLabel ? 0 : 1
         Behavior on menuFade { NumberAnimation { duration: 185 } }
-        readonly property real focusAmount: tile.holding || tile.menuSelected ? 1 : Math.max(0, Math.min(1, (tile.scale - 1) / (tile.focusScale - 1)))
+        focusAmount: tile.holding || tile.menuSelected ? 1 : Math.max(0, Math.min(1, (tile.scale - 1) / (tile.focusScale - 1)))
         opacity: tile.inGrid ? menuFade * focusAmount : 0
         visible: opacity > 0
 

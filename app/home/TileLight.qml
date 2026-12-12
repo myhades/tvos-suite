@@ -1,5 +1,5 @@
 import QtQuick 2.9
-import "../ui/TileLighting.js" as Lighting
+import "../design/materials/TileLighting.js" as Lighting
 
 // Premultiplied white lighting for tiles made of text, symbols or folder thumbnails.
 ShaderEffect {

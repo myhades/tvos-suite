@@ -14,7 +14,6 @@ function language(value) {
     return parts[0] + (parts[1] ? '-' + parts[1].toUpperCase() : '');
 }
 function options(prefs, tvRegion, tvLanguage) {
-    var count = prefs.posterNumber;
     var market = effectiveRegion(prefs, tvRegion);
     var ui = Messages.resolve(prefs.uiLanguage, tvLanguage);
     var tvTag = language(tvLanguage);
@@ -27,10 +26,10 @@ function options(prefs, tvRegion, tvLanguage) {
     } else {
         lang = tvTag.indexOf(ui + '-') === 0 ? tvTag : (ui === 'de' ? 'de-DE' : 'en-US');
     }
-    return { posterNumber: count >= 1 && count <= 10 && Math.floor(count) === count ? count : 4,
+    return { posterNumber: 10,
              region: market, language: lang };
 }
-function context(options) { return options.region + '|' + options.language + '|' + (options.posterNumber || 4); }
+function context(options) { return options.region + '|' + options.language + '|' + (options.posterNumber || 10); }
 function use12Hour(prefs, tvTimeFormat) {
     if (prefs.clockMode === '12' || prefs.clockMode === '24') return prefs.clockMode === '12';
     return tvTimeFormat === 'HH12';

@@ -9,15 +9,19 @@ time with the user's own API key and are not bundled.
 
 The four static Top Shelf backgrounds in `assets/icon-packs/` identify Hulu, Max, Peacock and Xbox. Their names and logos are trademarks of their owners. The TV downloads additional App Store icons at run time.
 
-Qt and QtQuick are provided by the TV's firmware and are not distributed with ATLauncher.
+Qt and QtQuick are provided by the TV's firmware and are not distributed with tvos-suite.
 
 ## Project assets
 
 | Asset | Repository and package |
 | ----- | ---------------------- |
-| Home Screen Settings tile | The supplied 1280 × 768 gear is bundled in `assets/ui/atlauncher.settings.png`. |
+| Home Screen Settings tile | The supplied 1280 × 768 gear is bundled in `assets/ui/settings.png`. |
+| Control Center artwork | The 4× control symbols use the bundled SF glyph outlines and shapes matched to the tvOS 27.2 simulator. The signed-out account artwork comes from the simulator. The TV speakers symbol follows [Apple’s audio controls guide](https://support.apple.com/en-ca/guide/tv/atvb50fb1c50/27/tvos/27). |
+| Home and camera controls | The Home, accessories, camera grid and picture-in-picture marks follow [Apple’s tvOS 27 guide](https://support.apple.com/en-nz/guide/tv/atvb90537bb0/27/tvos/27). The camera identity symbol follows the stand-mounted camera in the [tvOS 27.2 hardware recording](https://youtu.be/GdrhL2fHya0?t=406). The scene and volume glyphs come from SF Symbols. |
 | Navigation sounds | The five supplied focus and navigation recordings are bundled in `assets/sounds/`. |
-| Typefaces | SF Pro Display and Shelf UI SC/TC are in `assets/fonts/`. The desktop preview also loads `assets/fonts/PingFang.ttc`. |
+| Siri Remote (3rd generation) button prompts | `assets/ui/remote/siri-3/` contains vector keycaps traced from the printed symbols in Apple’s [button overview](https://support.apple.com/guide/tv/button-overview-atvb39128c4f/tvos) and [remote support article](https://support.apple.com/en-gb/102569). The five clickpad prompts indicate the pressed region using the proportions in Apple’s [third-generation dimensional drawing](https://developer.apple.com/download/files/accessories/dimensional-drawings/siri-remote-3rd-generation.pdf). |
+| LG AI Magic Remote button prompts | `assets/ui/remote/lg-magic/` uses the OLED77C5PCA’s Remote Control Guide artwork for Home, Back, AI voice, volume, mute, Settings, Home Hub, Guide, More Actions and channel selection. Power comes from its TV User Guide. Accessibility follows the printed TV/question-mark symbol on page 17 of [LG’s Chinese remote guide](https://gscs-b2c.lge.com/open/downloadFile?fileId=mHpCgFWPOSjT5Lh32NybA#page=17). Keycap outlines are drawn for the launcher. [MR25GA button map](https://www.lg.com/uk/care-accessories/tvs/remote-control/ebx30147101/) |
+| Typefaces | `assets/fonts/` contains SF Pro Display and the Shelf UI SC/TC families. Shelf UI uses PingFang UI Text outlines from the tvOS 27.2 simulator in four weights and retains additional symbols from the previous PingFang collection. |
 | Default profile avatar | `assets/ui/profile-avatar.png` is a user-supplied image. This repository has no recorded redistribution license for this PNG. |
 | Application artwork | [The icon pack index](assets/icon-packs/index.json) describes the application tiles, layers, brand marks and static backgrounds. Each app's files live under `assets/icon-packs/<app-id>/`. Application logos identify their respective services. |
 | Film metadata badges | The eight supplied badge images are in `assets/ui/media-badges/`. |

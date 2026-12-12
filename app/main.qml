@@ -1,23 +1,27 @@
 import QtQuick 2.9
 import "home"
+import "ui"
 import "platform/webos"
+import "screensaver"
 import Eos.Window 0.1
 import WebOS.Global 1.0
 
-/* ATLauncher on the TV: run by LG's qml-runner, which sets `appId` and `params` (the launch parameters) for this
+/* tvos-suite on the TV: run by LG's qml-runner, which sets `appId` and `params` (the launch parameters) for this
    file. The window is a normal app card; luna calls go through LG's QML Service. */
 WebOSWindow {
     id: win
     width: 1920
     height: 1080
-    visible: true
+    readonly property string overlayRequest: parsed(launchParams).activateType || ''
+    readonly property bool overlayOnly: overlayRequest === 'shellCenter' || overlayRequest === 'shellSaver'
+    visible: !overlayOnly
     color: 'black'
-    appId: runner.id || 'com.ratelimits.atlauncher'
+    appId: runner.id || 'com.myhades.tvossuite'
     windowType: '_WEBOS_WINDOW_TYPE_CARD'
 
-    // qml-runner updates `params` on a relaunch (the Home key, homekey.js's Settings / Input buttons).
+    // qml-runner updates params on each SAM relaunch.
     Runner { id: runner }
-    // ATLauncher handles Back itself (Settings pages, the grid, the shelf). Without this LG treats Back as "leave the
+    // tvos-suite handles Back itself (Settings pages, the grid, the shelf). Without this LG treats Back as "leave the
     // app" and offers to exit it, as for any app that doesn't take the key (StarfishAccessControlPolicy).
     // Set at runtime (declaring windowProperties in place stopped the window loading), and never fatal.
     property string backPolicy: ''
@@ -29,12 +33,47 @@ WebOSWindow {
             backPolicy = 'set';
         } catch (e) { backPolicy = 'failed: ' + e; }
     }
-    // Another app came over ATLauncher: the next Home press returns to the app that was focused (Home.relaunch).
-    onActiveChanged: if (!active) home.away = true
+    // Another app came over tvos-suite: the next Home press returns to the app that was focused (Home.relaunch).
+    property int activationGeneration: 0
+    function confirmHomeActive(callback) {
+        // Dismissing a floating sibling can give this Qt window focus while
+        // another application's CARD is still on screen.
+        var ticket = ++activationGeneration;
+        lunaClient.call('luna://com.webos.surfacemanager/getForegroundAppInfo', {}, function(reply) {
+            if (ticket !== activationGeneration || !win.active || handoffWindow.engaged || !reply || !reply.returnValue) return;
+            if ((reply.foregroundAppInfo || []).some(function(w) {
+                return !w.displayId && w.primary && w.appId === win.appId && w.windowType === '_WEBOS_WINDOW_TYPE_CARD';
+            })) callback();
+        });
+    }
+    onActiveChanged: if (ready && !handoffWindow.engaged) {
+        if (active) confirmHomeActive(function() { home.becameActive(); });
+        else { activationGeneration++; home.away = true; }
+    }
     property var launchParams: runner.launchParams || ({})
-    onLaunchParamsChanged: if (ready) { home.relaunch(parsed(launchParams)); maybeBench(parsed(launchParams)); }
+    onLaunchParamsChanged: if (ready) {
+        if (overlayOnly) {
+            Qt.callLater(win.openRequestedOverlay);
+            return;
+        }
+        if (handoffWindow.engaged) {
+            // SAM can also reactivate our card with empty last-input parameters.
+            // Only an explicit navigation request interrupts a handoff in progress.
+            if (!parsed(launchParams).activateType) return;
+            home.interruptLaunchCover();
+        }
+        var request = parsed(launchParams);
+        if (!request.activateType && (home.away || home.returningFromHandoff))
+            confirmHomeActive(function() { home.relaunch(request); });
+        else { activationGeneration++; home.relaunch(request); }
+        maybeBench(request);
+    }
     property bool ready: false
 
+    function openRequestedOverlay() {
+        if (overlayRequest === 'shellSaver') shellControls.openSaverRequested();
+        else if (overlayRequest === 'shellCenter') shellControls.openRequested();
+    }
     function parsed(p) {
         try { if (typeof p === 'string') p = JSON.parse(p || '{}'); } catch (e) { p = {}; }
         return p || {};
@@ -42,12 +81,59 @@ WebOSWindow {
 
 
     LunaClient { id: lunaClient; applicationId: win.appId }
+    SnoopyLibrary { id: snoopyLibrary }
+    readonly property alias launcherView: home
+    ShellControls { id: shellControls; appId: win.appId; home: win.launcherView }
+    WebOSWindow {
+        id: passiveHud
+        appId: win.appId; width:1920; height:1080; color:"transparent"
+        windowType: "_WEBOS_WINDOW_TYPE_FLOATING"
+        flags: Qt.Window | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+        visible: win.ready && home.floatingHudVisible && !shellControls.pinMounted && !handoffWindow.engaged
+        Item { id: passiveControls; anchors.fill: parent }
+        Loader {
+            id: passiveSampler; anchors.fill: parent
+            active: passiveHud.visible && home.passiveGlassActive
+            sourceComponent: SampledOverlay {
+                role: "hud"
+                hostWindow: passiveHud; controls: passiveControls
+            }
+        }
+    }
+    WebOSWindow {
+        id: companionWindow
+        appId: win.appId; width:1920; height:1080; color:"transparent"
+        windowType: "_WEBOS_WINDOW_TYPE_OVERLAY"
+        visible: win.ready && home.away && home.companionPairingActive && !shellControls.centerVisible && !handoffWindow.engaged
+        onVisibleChanged: if (visible) {
+            var props = windowProperties || {};
+            props['_WEBOS_ACCESS_POLICY_KEYS_BACK'] = 'true';
+            windowProperties = props;
+        }
+        Item { id: companionModal; anchors.fill: parent }
+    }
+    VolumeMonitor {
+        applicationId: win.appId
+        onChanged: home.displayVolume(value,direction,receiver,muted,pending)
+        onUpdateLevel: home.updateVolume(value,muted)
+    }
+    LaunchCover {
+        id: handoffWindow
+        appId: win.appId
+        client: lunaClient
+        onReleased: {
+            home.recentCoverReleased();
+            if (mapped) home.away = true;
+            if (win.active) { home.forceActiveFocus(); if (!mapped) home.checkUnmappedLaunch(); }
+        }
+    }
 
     // Test mode ({"bench": 1}): walk the Dock (150 ms a move) for 12 s, then show the frame rate.
     property var gaps: []
     property double last: 0
     property bool counting: false
     onFrameSwapped: {
+        if (ready && home.waitingForReturnFrame && !handoffWindow.engaged) home.returnFramePresented();
         if (!counting) return;
         var now = Date.now();
         if (last > 0) gaps.push(now - last);
@@ -84,8 +170,22 @@ WebOSWindow {
         bench.start();
     }
 
+    // Keep an app frame on the ordinary card while the floating window draws
+    // the live stage. The compositor may reuse the card's last buffer on Home.
+    Rectangle {
+        anchors.fill: parent
+        visible: handoffWindow.engaged
+        color: 'black'
+        Image {
+            anchors.fill: parent
+            source: handoffWindow.engaged ? home.handoffFrame : ''
+            cache: false
+            fillMode: Image.PreserveAspectCrop
+        }
+    }
     Item {
         id: stage
+        parent: handoffWindow.engaged ? handoffWindow.contentItem : win.contentItem
         width: 1920
         height: 1080
         property bool render4k: false
@@ -95,16 +195,27 @@ WebOSWindow {
 
     Home {
         id: home
+        snoopySource: snoopyLibrary
+        companionAddress: "http://127.0.0.1:47991"
+        companionModalSurface: away && !shellWindow.centerVisible ? companionModal : shellWindow.centerVisible ? shellWindow.controls : null
+        shellWindow: shellControls
+        floatingHudHost: shellControls.pinMounted ? shellControls.controls : passiveControls
+        floatingHudPending: !passiveSampler.item || passiveSampler.item.pending
+        floatingHudScene: passiveSampler.item ? passiveSampler.item.scene : null
+        launchCover: handoffWindow
         luna: lunaClient
         appId: win.appId
         launchParams: win.parsed(win.launchParams)
         version: '1.0.5'
         backKeys: [WebOS.Key_webOS_Back]
         focus: true
-        Component.onCompleted: { forceActiveFocus(); win.ready = true; win.maybeBench(win.parsed(win.launchParams)); }
+        Component.onCompleted: {
+            forceActiveFocus(); win.ready = true; win.maybeBench(win.parsed(win.launchParams));
+            if (win.overlayOnly) Qt.callLater(win.openRequestedOverlay);
+        }
     }
     }
-    Text {
+    UiText {
         id: benchText
         x: 60; y: 40
         visible: text !== ''

@@ -1,14 +1,24 @@
 import QtQuick 2.9
+import "../design/motion/Curves.js" as Curves
 import "ShelfMotion.js" as Motion
 
 Item {
     id: root
     width: 1920; height: 1080
     property real frostLevel: 0
+    property real arrivalZoom: 1
+    property bool settlingArrival: false
     property real gridFrost: 0
     property real gridShade: 0
+    property bool lightAppearance: false
+    readonly property var appearanceGround: lightAppearance ? ['#f5f4f2','#dedee1'] : ['#232325','#18181a']
+    property bool showShelfScrim: true
+    property real detailShade: 0
+    readonly property real shelfScrim: showShelfScrim ?
+        (back.needsScrim ? 1 - mix : 0) + (front.needsScrim ? mix : 0) : 0
     property int dissolveMs: 550
     property size artSize: Qt.size(1920, 1080)
+    property bool fitPhotos: false
 
     property int frontIndex: 0
     readonly property var front: frontIndex === 0 ? l0 : l1
@@ -21,7 +31,7 @@ Item {
     property real incomingStart: 0
     property real outgoingStart: 0
     property bool rewindBridge: false
-    readonly property real pageEdge: pageDirection > 0 ? 1 - pageProgress : pageProgress
+    readonly property real pageEdge: Motion.pageEdge(pageDirection, pageProgress)
     function layerAt(index) { return index === 0 ? l0 : l1; }
     function pageOffset(entering) {
         var remaining = (1 - pageProgress) / Math.max(0.000001, 1 - pathStart);
@@ -42,6 +52,7 @@ Item {
     }
 
     signal shown(var scene)
+    signal loadFailed(var scene)
     signal bridgeFinished(string provider)
 
     function discardPending() {
@@ -101,14 +112,20 @@ Item {
         target.z = 0;
         target.iconColor = scene.iconColor || '#3a3c46';
         target.shelfIcon = scene.shelfIcon || '';
-        target.gradient = scene.gradient || null;
+        target.wallGround = scene.style === 'row';
+        target.sceneGradient = scene.gradient || null;
         target.src = scene.src || '';
         pending = scene;
         checkReady(target);
     }
     function checkReady(target) {
         if (!pending || target !== back) return;
-        if (target.failed) { discardPending(); return; }
+        if (target.failed) {
+            var failedScene = pending;
+            discardPending();
+            loadFailed(failedScene);
+            return;
+        }
         if (!target.ready) return;
         var scene = pending, previous = shownScene;
         pending = null;
@@ -141,13 +158,17 @@ Item {
             var timing = turn.bridge ? Motion.bridgePage : turn.landing ? Motion.landingPage :
                          turn.wrap ? Motion.wrapPage : turn.automatic ? Motion.automaticPage : Motion.manualPage;
             animatePage(timing, 0, timing.duration);
-        } else if (previous) {
+        } else if (previous && !settlingArrival) {
             fade.target = target;
             fade.duration = dir ? Motion.fadeMs : dissolveMs;
             fade.easing.type = dir ? Easing.Bezier : Easing.InOutSine;
             if (dir) fade.easing.bezierCurve = Motion.fadeCurve;
             fade.start();
-        } else target.progress = 1;
+        } else {
+            target.progress = 1;
+            back.visible = false;
+            wallDissolve = false;
+        }
         shown(scene);
     }
     function animatePage(timing, from, duration) {
@@ -177,7 +198,7 @@ Item {
         onTriggered: {
             var elapsed = Date.now() - startedAt;
             var fraction = elapsed < 0 ? 1 : elapsed / duration;
-            root.pageProgress = from + (1 - from) * Motion.progressAt(timing, fraction);
+            root.pageProgress = from + (1 - from) * Curves.progressAt(timing, fraction);
             if (fraction >= 1) { stop(); root.finishTransition(); }
         }
     }

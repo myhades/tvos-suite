@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repair the developer installer's legacy role for ATLauncher's QML service.
+"""Repair the developer installer's legacy role for tvos-suite's QML service.
 Run as root on the TV. Keeps the installer manifest and existing permissions;
 adds an app-id role matching the ApplicationClient used by WebOSServices.Service.
 """
@@ -10,7 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
-APP_ID = 'com.ratelimits.atlauncher'
+APP_ID = 'com.myhades.tvossuite'
 BASE = Path('/var/luna-service2-dev')
 
 
@@ -51,7 +51,7 @@ def main():
     manifest = json.loads(manifest_path.read_text())
     permissions = json.loads(client_path.read_text())
     role, updated, clients = configuration(manifest, permissions)
-    backup = Path('/var/lib/atlauncher/backups') / ('qml-permissions-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
+    backup = Path('/var/lib/tvos-suite/backups') / ('qml-permissions-' + datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))
     backup.mkdir(parents=True)
     paths = [role_path, manifest_path, client_path]
     existed = {path: path.exists() for path in paths}

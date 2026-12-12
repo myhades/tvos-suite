@@ -39,36 +39,66 @@ class NavigationSounds(QObject):
             self.audible.clear()
         self.play("", 0, 0)
 
+    @staticmethod
+    def _open_mixer(mixer, paths):
+        mixer.init(frequency=48000, size=-16, channels=2, buffer=512)
+        mixer.set_num_channels(10)
+        samples = {cue: mixer.Sound(str(path)) for cue, path in paths.items()}
+        for sample in samples.values():
+            peak = max(map(abs, array("h", sample.get_raw())), default=0)
+            if peak > 2949:
+                sample.set_volume(2949 / peak)
+        return samples, [mixer.Channel(i) for i in range(10)]
+
     def _run(self, directory):
         os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
         from pygame import mixer, error
-        try:
-            paths = {path.stem: path for path in directory.glob("*.wav")}
-            samples = {}
-            while not self.closing.is_set():
-                if self.audible.is_set() and not mixer.get_init():
-                    mixer.init(frequency=48000, size=-16, channels=2, buffer=512)
-                    mixer.set_num_channels(10)
-                    samples = {cue: mixer.Sound(str(path)) for cue, path in paths.items()}
-                    for sample in samples.values():
-                        peak = max(map(abs, array("h", sample.get_raw())), default=0)
-                        if peak > 2949:
-                            sample.set_volume(2949 / peak)
-                    channels = [mixer.Channel(i) for i in range(10)]
-                elif not self.audible.is_set() and mixer.get_init():
-                    samples.clear()
-                    mixer.quit()
-                started, cue, left, right = self.requests.get()
-                if cue not in samples or time.monotonic() - started > 0.09:
-                    continue
-                pool = channels[6:] if cue.startswith("navigation_") else channels[:6]
-                for channel in pool:
-                    if not channel.get_busy():
-                        channel.set_volume(left, right)
-                        channel.play(samples[cue])
-                        break
-        except (error, OSError) as exc:
-            print(f"Navigation audio unavailable: {exc}", file=sys.stderr)
-        finally:
+
+        paths = {path.stem: path for path in directory.glob("*.wav")}
+        samples = {}
+        retry_at = 0
+        reported_failure = False
+
+        def release():
+            samples.clear()
             if mixer.get_init():
                 mixer.quit()
+
+        try:
+            while not self.closing.is_set():
+                wait = None
+                if not self.audible.is_set():
+                    release()
+                    retry_at = 0
+                elif not mixer.get_init():
+                    if time.monotonic() >= retry_at:
+                        try:
+                            samples, channels = self._open_mixer(mixer, paths)
+                            reported_failure = False
+                        except (error, OSError) as exc:
+                            release()
+                            retry_at = time.monotonic() + 0.25
+                            if not reported_failure:
+                                print(f"Navigation audio unavailable: {exc}", file=sys.stderr)
+                                reported_failure = True
+                    if not mixer.get_init():
+                        wait = max(0, retry_at - time.monotonic())
+
+                try:
+                    started, cue, left, right = self.requests.get(timeout=wait)
+                except queue.Empty:
+                    continue
+                if not self.audible.is_set() or cue not in samples or time.monotonic() - started > 0.09:
+                    continue
+                pool = channels[6:] if cue.startswith("navigation_") else channels[:6]
+                try:
+                    for channel in pool:
+                        if not channel.get_busy():
+                            channel.set_volume(left, right)
+                            channel.play(samples[cue])
+                            break
+                except error:
+                    release()
+                    retry_at = time.monotonic() + 0.25
+        finally:
+            release()

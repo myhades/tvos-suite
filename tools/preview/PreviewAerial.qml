@@ -1,0 +1,31 @@
+import QtQuick 2.9
+import TvosSuite.Preview 1.0
+
+Loader {
+    id: view
+    property var saver
+    readonly property bool frameReady: !!item && item.frameReady
+    sourceComponent: !saver || !saver.playing ? undefined : saver.voiced ? scene : aerial
+    Component {
+        id: scene
+        SceneVideo {
+            Component.onCompleted: start(view.saver.snoopy, view.saver.sceneVolume)
+            Component.onDestruction: close()
+            onFailed: { console.warn('Scene playback:', arguments[0]); if (view.saver) view.saver.stop(); }
+        }
+    }
+    Component {
+        id: aerial
+        AerialVideo {
+            id: video
+            readonly property bool frameReady: hasFrame
+            source: view.saver && view.saver.playing ? view.saver.queue[view.saver.current] || '' : ''
+            onFrameReadyChanged: if (frameReady && view.saver) view.saver.aerials.notePlayback(source)
+            onEnded: if (view.saver) {
+                if (view.saver.queue.length === 1) video.replay();
+                else view.saver.advance();
+            }
+            onFailed: { console.warn('Aerial playback:', arguments[0]); if (view.saver) view.saver.stop(); }
+        }
+    }
+}

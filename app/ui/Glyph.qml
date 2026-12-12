@@ -8,12 +8,11 @@ Item {
     readonly property string character: Style.symbol(name)
     readonly property bool pencil: name === 'pencil' || name === 'menu-pencil'
 
-    Text {
+    UiText {
         anchors.centerIn: parent
         visible: glyph.character !== ''
         text: glyph.character
         color: glyph.color
-        font.family: Style.font
         font.pixelSize: Math.round(Math.min(glyph.width, glyph.height) * glyph.symbolScale)
     }
     Loader {

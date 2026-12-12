@@ -53,7 +53,7 @@ Item {
     }
     PagerGlass {
         id: capsule
-        dark: 0.70
+        pageIndicator: true
         opacity: dotsFade.value
         visible: opacity > 0
         FilmControlFade { id: dotsFade; active: pager.enabled }
@@ -61,24 +61,6 @@ Item {
         width: dots.width + 32; height: 36
         anchors.horizontalCenter: parent.horizontalCenter
         y: parent.height - height - 20
-        Row {
-            id: dots; anchors.centerIn: parent; spacing: 12
-            Repeater {
-                model: pager.count
-                Rectangle {
-                    id: dot
-                    width: 9; height: 9; radius: 4.5; color: 'white'
-                    opacity: 0.25
-                    states: State {
-                        name: "lit"; when: index === pager.current
-                        PropertyChanges { target: dot; opacity: 1 }
-                    }
-                    transitions: Transition {
-                        from: "lit"; to: ""
-                        NumberAnimation { property: "opacity"; duration: 250; easing.type: Easing.OutSine }
-                    }
-                }
-            }
-        }
+        PageDots { id: dots; anchors.centerIn: parent; count: pager.count; current: pager.current }
     }
 }

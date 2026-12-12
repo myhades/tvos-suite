@@ -1,5 +1,5 @@
 import QtQuick 2.9
-import "TileLighting.js" as Lighting
+import "../design/materials/TileLighting.js" as Lighting
 
 // Without 5:3 artwork, centre the native icon at one tile height (Medium).
 // Its edge colour fills the sides, with the app colour as fallback for transparent edges.
@@ -17,7 +17,9 @@ ShaderEffect {
     property size px: Qt.size(width, height)
     property real iconHeight: height
     property real iconCenterY: height / 2
-    readonly property size iconPx: Qt.size(img.implicitHeight > 0 ? iconHeight * img.implicitWidth / img.implicitHeight : iconHeight, iconHeight)
+    readonly property real aspect: img.implicitHeight > 0 ? img.implicitWidth / img.implicitHeight : 1
+    readonly property real fitHeight: Math.min(iconHeight, width / Math.max(0.01, aspect))
+    readonly property size iconPx: Qt.size(fitHeight * aspect, fitHeight)
 
     Image {
         id: img

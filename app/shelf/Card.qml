@@ -1,4 +1,6 @@
 import QtQuick 2.9
+import "../design/materials"
+import "../design/focus"
 import "../ui"
 // Poster, section heading and caption follow the same animated edges.
 Item {
@@ -7,14 +9,18 @@ Item {
     height: 472
     property var item: ({})
     property var readyTexture: null
+    property bool loadArtwork: true
     property bool focused: false
     property bool pressed: false
+    property bool lightGround: false
+    signal artworkFailed(url address)
     z: focused ? 2 : 0
 
     PosterFocusMotion {
         id: motion
         focused: card.focused
         pressed: card.pressed
+        portrait: card.item.shape === 'poster'
         posterHeight: card.height
     }
     readonly property real focusAmount: motion.amount
@@ -26,7 +32,7 @@ Item {
         shapeW: card.width
         shapeH: card.height
         radius: 34
-        blur: 46
+        blur: 70
         dy: 26
         strength: 0.5
         opacity: card.focusAmount
@@ -40,25 +46,33 @@ Item {
         anchors.fill: parent
         radius: 34
         alternateTexture: card.readyTexture
-        source: card.readyTexture ? '' : card.item.card || ''
+        source: card.loadArtwork && !card.readyTexture ? card.item.card || '' : ''
+        onStatusChanged: if (status === Image.Error && card.item.fallbackCard) card.artworkFailed(source)
         poster: true
         lit: card.focusAmount
     }
 
-    Text {
+    Rectangle {
+        readonly property real progress: typeof card.item.playbackProgress === 'number' ? card.item.playbackProgress : -1
+        visible: progress >= 0 && progress <= 1
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 24 }
+        height: 5; radius: height / 2; color: '#80000000'
+        Rectangle { width: parent.width * Math.max(0, Math.min(1, parent.progress)); height: parent.height; radius: parent.radius; color: 'white' }
+    }
+
+    UiText {
         transformOrigin: Item.Top
         scale: 1 / card.scale
         y: card.height + 19 / card.scale
         width: parent.width
         horizontalAlignment: Text.AlignHCenter
         elide: Text.ElideRight
-        text: card.item.name || ''
-        font.family: Style.face(text)
+        text: Ui.spaced(card.item.name)
         font.weight: Font.Medium
         font.pixelSize: 30
-        color: 'white'
+        color: card.lightGround ? '#343438' : 'white'
         TimedBlend { id: captionFade; active: card.focused; inMs: 105; outMs: 180 }
         opacity: captionFade.progress
-        visible: opacity > 0
+        visible: card.item.shape !== 'inset' && opacity > 0
     }
 }

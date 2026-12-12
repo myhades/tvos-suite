@@ -3,6 +3,7 @@ import QtQuick 2.9
 Item {
     id: art
     property var requested: null
+    property real cornerRadius: 42
     function key(app) { return app ? JSON.stringify([app.id, app.tile, app.tileSource, app.planes, app.icon, app.color, app.name]) : ''; }
     readonly property string requestedKey: key(requested)
     property string settledKey: ''
@@ -17,7 +18,7 @@ Item {
     layer.smooth: true
     layer.effect: ShaderEffect {
         readonly property size px: Qt.size(art.width, art.height)
-        readonly property real radius: 42
+        readonly property real radius: art.cornerRadius
         fragmentShader: "
             varying highp vec2 qt_TexCoord0;
             uniform sampler2D source;

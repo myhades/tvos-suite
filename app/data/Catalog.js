@@ -1,5 +1,5 @@
 .pragma library
-/* Apps ATLauncher knows (display names, TMDB providers, the Top Shelf style), and the Home Screen arrangement rules.
+/* Apps tvos-suite knows (display names, TMDB providers, the Top Shelf style), and the Home Screen arrangement rules.
    The icon pack index lists the bundled tiles and brand layers. The TV inventory supplies cached App Store and webOS icons.
    The first six apps form the Dock; only Dock apps show TMDB shows. */
 
@@ -17,10 +17,10 @@ function syncAppModel(model, ids) {
     if (model.count > ids.length) model.remove(ids.length, model.count - ids.length);
 }
 
-var OWN_ID = 'com.ratelimits.atlauncher';
+var OWN_ID = 'com.myhades.tvossuite';
 var APP_DIR = '/media/developer/apps/usr/palm/applications/' + OWN_ID;
-var DATA_DIR = '/var/lib/atlauncher';
-var SETTINGS_ID = 'atlauncher.settings';
+var DATA_DIR = '/var/lib/tvos-suite';
+var SETTINGS_ID = 'tvos-suite.settings';
 var ESCAPE_ID = 'com.webos.app.home';
 var APP_STORE_ID = 'com.webos.app.discovery';
 
@@ -39,8 +39,8 @@ var KNOWN = [
     { id: 'com.microsoft.xbox', name: 'Xbox' },
     { id: APP_STORE_ID, name: 'App Store' },
     { id: 'org.webosbrew.hbchannel', name: 'Homebrew' },
-    // Built into ATLauncher, not a webOS app: opens the Settings screen.
-    { id: SETTINGS_ID, name: 'Settings', tile: 'atlauncher.settings.png', shelf: ['#6e6e73', '#1c1c1e'], builtin: true }
+    // Built into tvos-suite, not a webOS app: opens the Settings screen.
+    { id: SETTINGS_ID, name: 'Settings', tile: 'settings.png', shelf: ['#6e6e73', '#1c1c1e'], builtin: true }
 ];
 
 function movable(app) { return !!app && !app.gap; }
@@ -78,18 +78,27 @@ function withArt(base, info, opts) {
     var revision = opts.iconRevision ? '?rev=' + opts.iconRevision : '';
     function artworkUrl(path) { return (opts.artworkRoot || '') + path + revision; }
     var artwork = opts.layers && opts.layers[base.id];
+    app.color = info.iconColor || app.color || '#3a3c46';
+    var custom = opts.customIcons && opts.customIcons[base.id];
+    if (custom && custom.icon) {
+        delete app.tile;
+        app.icon = custom.icon + revision;
+        app.iconSource = 'Custom';
+        if (custom.background) { delete app.shelfIcon; app.shelf = custom.background + revision; }
+        else app.shelfIcon = app.icon;
+        return app;
+    }
     if (artwork && artwork.tile) {
         app.tile = artworkUrl(artwork.tile);
+        app.tileSource = 'Built-in';
+    } else if (app.tile) {
+        app.tile = (opts.uiRoot || '') + app.tile + revision;
         app.tileSource = 'Built-in';
     } else if (opts.storeIcons && info.storeTile) {
         app.tile = dataUrl(info.storeTile);
         app.tileSource = 'App Store';
-    } else if (app.tile) {
-        app.tile = (opts.uiRoot || '') + app.tile + revision;
-        app.tileSource = 'Built-in';
     }
     if (!app.tile && info.tileIcon) app.icon = dataUrl(info.tileIcon);
-    app.color = info.iconColor || app.color || '#3a3c46';
     if (artwork && artwork.planes) {
         app.planes = artwork.planes.map(artworkUrl);
         if (artwork.mark) app.brand = { colors: artwork.colors, mark: artworkUrl(artwork.mark) };
@@ -153,7 +162,7 @@ function arrange(installed, store, ownIds, opts) {
     var grouped = {};
     (opts.folders || []).forEach(function (folder) {
         var members = folder.members.map(function (id) { return byId[id]; }).filter(function (a) {
-            return a && !a.input && !a.folder && !grouped[a.id] && !isHidden(a.id, store);
+            return a && !a.folder && !grouped[a.id] && (a.input || !isHidden(a.id, store));
         });
         if (!members.length) return;
         members.forEach(function (a) { grouped[a.id] = true; });

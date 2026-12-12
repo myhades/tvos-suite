@@ -1,7 +1,7 @@
 name: Release
 
 # Push a tag matching app/appinfo.json's version (v1.0.0, ...) to build the IPK and publish it as a GitHub release,
-# with repo.json for Homebrew Channel. The release notes are that version's section of CHANGELOG.md.
+# with repo.json for Homebrew Channel.
 on:
   push:
     tags: ["v*"]
@@ -30,15 +30,9 @@ jobs:
       - name: Build
         run: REPO="$GITHUB_REPOSITORY" sh tools/release/build.sh
 
-      - name: Release notes from CHANGELOG.md
-        run: |
-          awk -v v="## ${GITHUB_REF_NAME#v}" '$0 == v {on = 1; next} /^## / && on {exit} on' CHANGELOG.md > notes.md
-          printf '\nInstall: see the [README](%s/%s#installation).\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" >> notes.md
-          cat notes.md
-
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --title "ATLauncher ${GITHUB_REF_NAME#v}" --notes-file notes.md --latest \
+          gh release create "$GITHUB_REF_NAME" --title "tvos-suite ${GITHUB_REF_NAME#v}" --generate-notes --latest \
             dist/*.ipk dist/repo.json dist/sha256sums dist/description.html dist/app-icon-large.png

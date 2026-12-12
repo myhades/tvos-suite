@@ -52,7 +52,7 @@ Item {
         mipmap: true
         fillMode: Image.PreserveAspectFit
     }
-    Text {
+    UiText {
         id: fallback
         anchors.left: parent.left
         anchors.bottom: parent.bottom
@@ -62,7 +62,7 @@ Item {
         wrapMode: Text.WordWrap
         maximumLineCount: mark.twoLines ? 2 : 1
         elide: Text.ElideRight
-        font.family: Style.face(text); font.weight: Font.Bold; font.pixelSize: 76
+        font.weight: Font.Bold; font.pixelSize: 76
         lineHeight: 88; lineHeightMode: Text.FixedHeight
         color: 'white'
     }

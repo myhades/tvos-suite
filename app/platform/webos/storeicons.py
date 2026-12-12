@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""App Store icons for ATLauncher (Settings > Apps > Icon Sources > App Store). For each app on the TV, find its App Store
-app and download its Apple TV tile (the flat render of its tvOS icon, 500x300) into /var/lib/atlauncher/storeicons.
+"""App Store icons for tvos-suite (Settings > Apps > Icon Sources > App Store). For each app on the TV, find its App Store
+app and download its Apple TV tile (the flat render of its tvOS icon, 500x300) into /var/lib/tvos-suite/storeicons.
 Apps without an Apple TV version keep their own LG icon (no iPhone icon is used). Nothing is bundled: this runs on the TV (started by
 apps-watch.sh) and only talks to itunes.apple.com, apps.apple.com and Apple's image server.
 
 Run with --refetch <webOS app id> to download one app's icon again, or --refetch '*' for every app that has one.
 
-Which App Store app: /var/lib/atlauncher/store-ids.json first ({"<webOS app id>": <App Store id>, or null to leave
+Which App Store app: /var/lib/tvos-suite/store-ids.json first ({"<webOS app id>": <App Store id>, or null to leave
 that app's LG icon}), then a built-in list for popular apps, then a search by the app's name that only accepts a
 close match. Hits are refreshed monthly; misses are retried after a week.
 
@@ -14,7 +14,7 @@ The App Store of the TV's country is asked first (some apps are only listed ther
 then the US one."""
 import hashlib, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
-DATA = '/var/lib/atlauncher'
+DATA = '/var/lib/tvos-suite'
 OUT = os.path.join(DATA, 'storeicons')
 INDEX = os.path.join(OUT, 'index.json')
 UA = {'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) '
@@ -31,7 +31,7 @@ BUILTIN = {
     'com.sonyliv2.tvapp': 587794258, 'com.domain.xstreamplay': 1000556753,
 }
 # LG system apps with no App Store counterpart: never searched.
-SKIP = re.compile(r'^(com\.webos\.|com\.palm\.|com\.lge\.|airplay$|org\.webosbrew\.|com\.ratelimits\.atlauncher$)')
+SKIP = re.compile(r'^(com\.webos\.|com\.palm\.|com\.lge\.|airplay$|org\.webosbrew\.|com\.myhades\.tvossuite$)')
 
 
 def tv_country():
@@ -108,7 +108,7 @@ def fetch(store_id, app_id):
 
 def save(url, app_id, kind):
     """Save as <app id>-<kind>-<content hash>.png, removing that app's older picture of this kind: a changed picture
-    gets a new name (ATLauncher caches images by name, so reusing it would keep showing the old one)."""
+    gets a new name (tvos-suite caches images by name, so reusing it would keep showing the old one)."""
     data = get(url, binary=True)
     if not data.startswith(b'\x89PNG'):
         raise ValueError('not a PNG')

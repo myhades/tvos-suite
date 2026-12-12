@@ -1,6 +1,7 @@
 import QtQuick 2.9
 import "../ui"
 import QtGraphicalEffects 1.0
+import "../data/TopShelf.js" as TopShelf
 PosterViewport {
     id: page
     property var homeView
@@ -41,14 +42,14 @@ PosterViewport {
         Column {
             spacing: 20
             Repeater {
-                model: [Ui.text('Play'), Ui.text('More Info')]
+                model: TopShelf.focusButtons(page.film)
                 Pill {
                     width: 384; height: 80
                     backdrop: buttonTexture
                     backdropY: y
-                    label: modelData; playIcon: index === 0
+                    label: modelData === 'play' ? Ui.text('Play') : Ui.text('More Info'); playIcon: modelData === 'play'
                     focused: summary.enabled && page.homeView.pill === index
-                    pressed: focused && page.homeView.pressTarget === (index === 0 ? 'play' : 'info')
+                    pressed: focused && page.homeView.pressTarget === (modelData === 'play' ? 'play' : 'info')
                     MouseArea {
                         anchors.fill: parent; hoverEnabled: page.homeView.pointerEnabled
                         onPositionChanged: page.homeView.pill = index
@@ -59,15 +60,16 @@ PosterViewport {
         }
         Item {
             x: 420; width: summary.width - x; height: summary.height
-            Text {
+            visible: !!page.film && !page.film.actionsOnly
+            UiText {
                 anchors.top: parent.top
                 anchors.bottom: metadata.top
                 anchors.bottomMargin: 4
                 width: parent.width; visible: !!text
-                text: page.film && page.film.overview || ''
+                text: Ui.spaced(page.film && page.film.overview)
                 textFormat: Text.PlainText; wrapMode: Text.WordWrap
                 maximumLineCount: 4; elide: Text.ElideRight
-                font.family: Style.face(text); font.weight: Font.Medium; font.pixelSize: 30
+                font.weight: Font.Medium; font.pixelSize: 30
                 color: 'white'
             }
             Row {
@@ -85,11 +87,12 @@ PosterViewport {
                             fields.push(minutes ? Ui.text('%1hr %2min', hours, minutes) : Ui.text('%1hr', hours));
                         } else if (f.runtime > 0) fields.push(Ui.text('%1 min', f.runtime));
                         else if (f.episodeMinutes > 0) fields.push(Ui.text('%1 min per episode', f.episodeMinutes));
+                        if (typeof f.rating === 'string' || typeof f.rating === 'number') fields.push(String(f.rating));
                         return fields.filter(function(v) { return !!v; });
                     }
-                    Text {
+                    UiText {
                         anchors.verticalCenter: parent.verticalCenter; text: modelData
-                        color: '#99ffffff'; font.family: Style.face(text); font.weight: Font.Medium; font.pixelSize: 28
+                        color: '#99ffffff'; font.weight: Font.Medium; font.pixelSize: 28
                     }
                 }
                 Repeater {
@@ -108,10 +111,10 @@ PosterViewport {
                                     ? '../../assets/ui/media-badges/' + badge.key + '.png' : ''
                             smooth: true; mipmap: true
                         }
-                        Text {
+                        UiText {
                             id: fallback; anchors.centerIn: parent
                             visible: picture.status !== Image.Ready; text: badge.label
-                            color: 'white'; font.family: Style.face(text); font.weight: Font.DemiBold; font.pixelSize: 19
+                            color: 'white'; font.weight: Font.DemiBold; font.pixelSize: 19
                         }
                     }
                 }

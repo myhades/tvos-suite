@@ -8,7 +8,7 @@ var db = null, cache = {};
 function open() {
     if (db) return;
     try {
-        db = Sql.LocalStorage.openDatabaseSync('atlauncher', '1.0', 'ATLauncher', 2000000);
+        db = Sql.LocalStorage.openDatabaseSync('tvos-suite', '1.0', 'tvos-suite', 2000000);
         db.transaction(function (tx) {
             tx.executeSql('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)');
             var rs = tx.executeSql('SELECT k, v FROM kv');

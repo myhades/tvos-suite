@@ -19,7 +19,7 @@ Item {
         readonly property string displayedSource: art.shown.iconSource
 
         function focusApp(id) {
-            art.requested = {id: id, name: id, tile: Qt.resolvedUrl("../../assets/ui/atlauncher.settings.png")};
+            art.requested = {id: id, name: id, tile: Qt.resolvedUrl("../../assets/ui/settings.png")};
         }
         function test_resolvedIconSource() {
             Catalog.DATA_DIR = Qt.resolvedUrl('../../assets/ui/launcher').toString().replace(/^file:\/\//, '');

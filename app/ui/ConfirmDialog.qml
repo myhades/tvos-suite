@@ -1,14 +1,18 @@
 import QtQuick 2.9
+import "../design/materials/MaterialStyles.js" as Styles
+import "../design/materials"
 import "."
-import "MenuBlur.js" as MenuBlur
-import "GlassLighting.js" as Lighting
+import "../design/materials/MenuBlur.js" as MenuBlur
+import "../design/materials/GlassLighting.js" as Lighting
 
 Item {
     id: dialog
+    signal dismissed()
     property Item sceneSource
     property bool lightAppearance: false
     property real blurScale: 1
-    property real refraction: 5
+    readonly property var material: lightAppearance ? Styles.alertLight : Styles.alertDark
+    property real refraction: material.bend
     property real reveal: 0
     property real zoom: 0.93
     property bool showFocus: false
@@ -57,6 +61,7 @@ Item {
         settle.start();
     }
     function dismiss(accept) {
+        var wasShown = shown;
         var callback = shown && accept && choice === 1 ? acceptAction : null;
         settle.stop();
         initialFocus.stop();
@@ -64,6 +69,7 @@ Item {
         acceptAction = null;
         prepared = false;
         if (callback) callback();
+        if (wasShown) dismissed();
     }
     onChoiceChanged: if (shown) { initialFocus.stop(); showFocus = true; }
     onShownChanged: {
@@ -101,15 +107,20 @@ Item {
     Item {
         id: panel
         anchors.centerIn: parent
-        width: dialog.singleButton ? 502 : 608; height: content.y + content.height + 30
+        width: dialog.singleButton ? 502 : 586; height: content.y + content.height + 31
         // Prepare the text atlas and live sample during the dimmer and menu handoff.
         // Under one output code value, the panel is visually transparent but participates in Qt's render pass.
         opacity: dialog.prepared ? Math.max(0.002, dialog.reveal) : dialog.reveal
         scale: dialog.zoom; transformOrigin: Item.Center
+        Shadow {
+            shapeW: panel.width; shapeH: panel.height
+            radius: 65; blur: 266; dy: 4; strength: 0.24
+        }
         GlassSample {
             id: sample
-            blurScale: dialog.blurScale
+            blurScale: dialog.blurScale * dialog.material.blur
             readonly property int bleed: Math.ceil(34 * blurScale + Math.abs(dialog.refraction) + 3)
+            blurInset: bleed
             kernel: MenuBlur.dialogShader
             sceneSource: dialog.blocking ? dialog.sceneSource : null
             captureRect: Qt.rect(panel.x - bleed, panel.y - bleed, panel.width + 2 * bleed, panel.height + 2 * bleed)
@@ -118,73 +129,82 @@ Item {
         ShaderEffect {
             anchors.fill: parent
             property variant source: sample
-            property variant sharp: sample.sharp
             property real blurScale: sample.blurScale
+            readonly property real rimBand: dialog.material.band
+            readonly property vector3d tone: dialog.material.tone
             property real bend: dialog.refraction
             property size sizePx: Qt.size(width, height)
-            property real bleed: sample.bleed
+            property real blurInset: sample.bleed
+            property size blurExtent: Qt.size(sample.captureRect.width, sample.captureRect.height)
             property real zoom: panel.scale
             property real dimmer: veil.opacity
-            property real tintLevel: dialog.lightAppearance ? 0.94 : 0.102
+            property bool light: dialog.lightAppearance
+            property real cornerExtent: dialog.singleButton ? 92 : 90
             fragmentShader: "
                 varying highp vec2 qt_TexCoord0;
                 uniform sampler2D source;
-                uniform sampler2D sharp;
                 uniform highp float blurScale;
                 uniform highp float bend;
                 uniform highp vec2 sizePx;
-                uniform highp float bleed;
                 uniform highp float zoom;
                 uniform lowp float dimmer;
-                uniform lowp float tintLevel;
+                uniform bool light;
+                uniform highp float cornerExtent;
+                uniform highp float rimBand;
+                uniform mediump vec3 tone;
                 uniform lowp float qt_Opacity;
-                " + MenuBlur.dialogShader + Lighting.shader + "
+                " + MenuBlur.dialogShader + Lighting.shader + Lighting.panelTone + Lighting.alertRim + "
                 void main() {
                     highp vec2 halfSize = sizePx * 0.5;
                     highp vec2 p = (qt_TexCoord0 - 0.5) * sizePx;
-                    const highp float corner = 48.0;
+                    // Cubic corner arcs meet the flat sides with continuous curvature.
+                    highp float corner = min(cornerExtent, min(halfSize.x, halfSize.y));
                     highp vec2 q = abs(p) - halfSize + corner;
-                    highp float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner;
+                    highp vec3 contour = continuousContour(q, vec2(corner), vec2(3.0), sign(p));
+                    highp float d = contour.z;
+                    highp vec2 normal = contour.xy;
                     lowp float a = clamp(0.5 - d, 0.0, 1.0) * qt_Opacity;
                     if (a <= 0.0) { gl_FragColor = vec4(0.0); return; }
-                    highp vec2 normal = glassNormal(q, sign(p));
-                    highp vec2 extent = sizePx + 2.0 * bleed;
                     highp float depth = max(-d, 0.0);
-                    highp vec2 uv = 0.5 + zoom * (p - normal * glassBend(depth, 10.0, bend)) / extent;
-                    lowp vec3 ground = blurMenu(uv, vec2(0.0, blurScale / extent.y));
-                    ground = panelGlass(ground, sharp, uv, normal, depth);
-                    lowp vec3 body = mix(ground * (1.0 - dimmer), vec3(tintLevel), 0.54);
+                    highp vec2 uv = 0.5 + zoom * (p - normal * glassBend(depth, rimBand, bend)) / blurExtent;
+                    lowp vec3 ground = blurMenu(uv, vec2(0.0, blurScale / blurExtent.y));
+                    // The scene source precedes the animated dimmer. The transmission
+                    // coefficients are calibrated with its settled 45% scrim.
+                    mediump vec3 body = transmitPanel(ground * ((1.0 - dimmer) / 0.55), tone);
+                    body = alertReflection(body, ground, normal, depth, light);
                     gl_FragColor = vec4(clamp(body, 0.0, 1.0) * a, a);
                 }"
         }
         Column {
             id: content
-            x: dialog.singleButton ? 31 : 32; y: 44; width: parent.width - 2 * x
+            readonly property int textInset: 16
+            x: 31; y: dialog.singleButton ? 48 : 46; width: parent.width - 2 * x
             spacing: 16
-            Text {
-                x: dialog.singleButton ? 16 : 0; width: parent.width - 2 * x
-                horizontalAlignment: dialog.singleButton ? Text.AlignLeft : Text.AlignHCenter
-                font.family: Style.face(text); font.pixelSize: 32; font.weight: Font.Bold
+            UiText {
+                x: content.textInset; width: parent.width - 2 * x
+                horizontalAlignment: Text.AlignLeft
+                font.pixelSize: 32; font.weight: Font.Bold
                 color: dialog.lightAppearance ? 'black' : 'white'; text: dialog.heading; textFormat: Text.PlainText
                 wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
             }
-            Text {
-                x: dialog.singleButton ? 16 : 0; width: parent.width - 2 * x
-                horizontalAlignment: dialog.singleButton ? Text.AlignLeft : Text.AlignHCenter
-                font.family: Style.face(text); font.pixelSize: 25; font.weight: Font.Medium
-                color: dialog.lightAppearance ? '#373737' : Qt.rgba(1, 1, 1, 0.65); text: dialog.message; textFormat: Text.PlainText
+            UiText {
+                x: content.textInset; width: parent.width - 2 * x
+                horizontalAlignment: Text.AlignLeft
+                font.pixelSize: dialog.singleButton ? 25 : 26; font.weight: Font.Medium
+                color: dialog.lightAppearance ? Qt.rgba(0, 0, 0, 0.75) : Qt.rgba(1, 1, 1, 0.65); text: dialog.message; textFormat: Text.PlainText
                 wrapMode: Text.Wrap
             }
             Row {
-                width: parent.width; spacing: 16; topPadding: 21
+                id: buttons
+                width: parent.width; spacing: 24; topPadding: dialog.singleButton ? 25 : 22
                 Repeater {
                     model: dialog.singleButton ? [dialog.actionLabel] : [Ui.text("Cancel"), dialog.actionLabel]
                     delegate: Item {
                         id: button
                         readonly property bool action: index === 1
                         readonly property bool neutral: !action || dialog.actionRole === "normal"
-                        readonly property color accent: dialog.actionRole === "destructive" ? "#ff4245" : "#0091ff"
-                        readonly property color ink: dialog.actionRole === "destructive" ? (dialog.lightAppearance ? "#891b20" : "#ff4f53")
+                        readonly property color accent: dialog.actionRole === "destructive" ? (dialog.lightAppearance ? "#ff383c" : "#ff4245") : "#0091ff"
+                        readonly property color ink: dialog.actionRole === "destructive" ? (dialog.lightAppearance ? Qt.rgba(accent.r, accent.g, accent.b, 0.75) : "#ff4f53")
                                                                                          : (dialog.lightAppearance ? "#003d72" : "#00aeff")
                         readonly property bool highlighted: dialog.showFocus && dialog.choice === index
                         readonly property real emphasis: focusMotion.progress
@@ -192,31 +212,56 @@ Item {
                             id: focusMotion
                             active: button.highlighted
                             animated: dialog.shown
-                            inMs: 96; outMs: 200
+                            inMs: 96; outMs: 195
                         }
-                        width: dialog.singleButton ? content.width : (content.width - 16) / 2; height: 66
-                        Rectangle {
+                        width: dialog.singleButton ? content.width : (content.width - buttons.spacing) / 2; height: 66
+                        Item {
                             anchors.centerIn: parent
                             width: parent.width + 8 * button.emphasis
                             height: parent.height + 8 * button.emphasis
-                            radius: height / 2; antialiasing: true
-                            color: button.neutral ? Qt.rgba(1,1,1,0.10) : Qt.rgba(button.accent.r,button.accent.g,button.accent.b,0.20)
-                            Rectangle {
-                                anchors.fill: parent; radius: parent.radius; antialiasing: true
-                                color: button.neutral ? "white" : button.accent
-                                opacity: button.emphasis
+                            Shadow {
+                                visible: opacity > 0; opacity: button.emphasis
+                                shapeW: parent.width; shapeH: parent.height
+                                radius: shapeH / 2; blur: 46; dy: 12; strength: 0.203
+                            }
+                            ShaderEffect {
+                                anchors.fill: parent
+                                property size sizePx: Qt.size(width, height)
+                                // Neutral light buttons pass through a darker tint as focus moves.
+                                readonly property bool neutralLight: button.neutral && dialog.lightAppearance
+                                property color idle: button.neutral ? (neutralLight ? Qt.rgba(0,0,0,0.10 + 0.13 * Math.min(button.emphasis / 0.4, 1))
+                                                                                    : Qt.rgba(1,1,1,0.10))
+                                                                    : Qt.rgba(button.accent.r,button.accent.g,button.accent.b,0.20)
+                                property color lit: button.neutral ? "white" : button.accent
+                                property real lipOpacity: button.neutral ? 0.94 : 0.84
+                                property real fill: neutralLight ? Math.pow(Math.max(0,(button.emphasis - 0.4) / 0.6), 1.35) : button.emphasis
+                                fragmentShader: "
+                                    varying highp vec2 qt_TexCoord0;
+                                    uniform highp vec2 sizePx;
+                                    uniform lowp vec4 idle;
+                                    uniform lowp vec4 lit;
+                                    uniform lowp float fill;
+                                    uniform lowp float lipOpacity;
+                                    uniform lowp float qt_Opacity;
+                                    void main() {
+                                        highp vec2 p = abs((qt_TexCoord0 - 0.5) * sizePx);
+                                        highp float r = sizePx.y * 0.5;
+                                        highp float depth = r - length(vec2(max(0.0, p.x - (sizePx.x * 0.5 - r)), p.y));
+                                        lowp float lip = mix(lipOpacity, 1.0, smoothstep(0.0, 4.5, depth));
+                                        gl_FragColor = mix(idle, lit, fill * lip) * clamp(depth + 0.5, 0.0, 1.0) * qt_Opacity;
+                                    }"
                             }
                         }
-                        Text {
+                        UiText {
                             anchors.centerIn: parent; text: modelData
-                            font.family: Style.face(text); font.pixelSize: 29; font.weight: Font.DemiBold
+                            font.pixelSize: 29; font.weight: Font.DemiBold
                             scale: 1 + 0.025 * button.emphasis
                             color: {
                                 var idle = button.neutral ? (dialog.lightAppearance ? Qt.rgba(0,0,0,1) : Qt.rgba(1,1,1,1)) : button.ink;
                                 var on = button.neutral ? 0 : 1;
                                 return Qt.rgba(idle.r + (on-idle.r) * button.emphasis,
                                                idle.g + (on-idle.g) * button.emphasis,
-                                               idle.b + (on-idle.b) * button.emphasis, 1);
+                                               idle.b + (on-idle.b) * button.emphasis, idle.a + (1-idle.a) * button.emphasis);
                             }
                         }
                         MouseArea {

@@ -1,14 +1,17 @@
 import QtQuick 2.9
-PagerGlass {
+import "../design/materials/MaterialStyles.js" as Styles
+import "../design/materials"
+Glass {
     width: 54; height: 21
     property var background
-    backdrop: background
+    frostA: background.back.frost; frostB: background.front.frost
+    lightA: background.back.brightness; lightB: background.front.brightness
+    shiftA: background.back.pictureShift; shiftB: background.front.pictureShift
+    fade: background.mix; pageEdge: background.pageEdge; pageDirection: background.pageDirection
     // A narrow stroke picks up nearby detail as well as the pager's broader tint.
     sharpA: background.back.thumbnail
     sharpB: background.front.thumbnail
-    bodyFrost: 0
-    frosted: 0.22
-    dark: 0
+    material: Styles.swipeHint
     radius: 0
     opacity: 0.95
 

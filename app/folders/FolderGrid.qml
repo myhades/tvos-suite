@@ -1,4 +1,6 @@
 import QtQuick 2.9
+import "../design/materials/MaterialStyles.js" as Styles
+import "../design/materials"
 import "../home"
 import "../ui"
 import "FolderMotion.js" as Motion
@@ -8,6 +10,7 @@ import "../data/Catalog.js" as Catalog
 Item {
     id: grid
     property Item backgroundItem
+    property Item hiddenTile
     property Item thumbnailBackdrop
     property size backdropSize: Qt.size(1920, 1080)
     property Item overlay
@@ -70,6 +73,14 @@ Item {
     signal pointerReleased()
     signal reorderRequested(string memberId, string targetId)
 
+    readonly property bool previewReady: {
+        if (slots.count < Math.min(members.length, capacity)) return false;
+        for (var i=0; i<Math.min(members.length,capacity); ++i) {
+            var memberTile=tileAt(i);
+            if (!memberTile || !memberTile.artReady) return false;
+        }
+        return true;
+    }
     function tileAt(index) {
         var slot = slots.itemAt(index);
         return slot ? slot.item : null;
@@ -266,7 +277,7 @@ Item {
         width: Layout.between(Layout.tileWidth * grid.startScale, openWidth, grid.expansion)
         height: Layout.between(Layout.tileHeight * grid.startScale, openHeight, grid.expansion)
         radius: Layout.between(28 * grid.startScale, 42, grid.expansion)
-        color: Qt.rgba(0.245, 0.245, 0.245, 0.29 * grid.expansion)
+        color: Qt.rgba(Styles.folder.panelTone, Styles.folder.panelTone, Styles.folder.panelTone, Styles.folder.panelOpacity * grid.expansion)
         antialiasing: true
         x: (grid.blocking ? Layout.between(grid.origin.x, stage.width / 2, grid.expansion) : stage.width / 2) - width / 2
         y: (grid.blocking ? Layout.between(grid.origin.y, stage.height / 2, grid.expansion) : stage.height / 2) - height / 2
@@ -282,7 +293,8 @@ Item {
                 : grid.homeTile ? Qt.point(grid.homeTile.x + grid.homeTile.width / 2, grid.homeTile.y + grid.homeTile.height / 2) : Qt.point(0, 0)
             property real tileScale: !grid.blocking && grid.homeTile ? grid.homeTile.scale : 1
             property real corner: panel.radius
-            property real tint: 0.13 + 0.12 * grid.homeLight
+            property real tint: Styles.folder.tileLift + Styles.folder.focusLift * grid.homeLight
+            readonly property real tileAlpha: Styles.folder.tileOpacity
             fragmentShader: "
                 varying highp vec2 qt_TexCoord0;
                 uniform sampler2D backdrop;
@@ -292,6 +304,7 @@ Item {
                 uniform highp float tileScale;
                 uniform highp float corner;
                 uniform lowp float tint;
+                uniform lowp float tileAlpha;
                 uniform lowp float qt_Opacity;
                 void main() {
                     highp vec2 p = (qt_TexCoord0 - 0.5) * px;
@@ -299,7 +312,7 @@ Item {
                     highp float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner;
                     lowp vec3 base = texture2D(backdrop, (center + tileScale*p) / sceneSize).rgb;
                     lowp vec3 glass = mix(base, vec3(1.0), tint);
-                    lowp float a = 0.89 * clamp(0.5 - d, 0.0, 1.0) * qt_Opacity;
+                    lowp float a = tileAlpha * clamp(0.5 - d, 0.0, 1.0) * qt_Opacity;
                     gl_FragColor = vec4(glass * a, a);
                 }"
         }
@@ -324,8 +337,8 @@ Item {
             height: 101; width: Math.min(1110, heading.implicitWidth + 100)
             scale: 1 + 0.021 * titleLight.value
             radius: height / 2; antialiasing: true
-            readonly property real tone: 0.18 + 0.75 * titleLight.value
-            color: Qt.rgba(tone, tone, tone, 0.75 + 0.22 * titleLight.value)
+            readonly property real tone: Styles.folderTitle.tone + Styles.folderTitle.focusGain * titleLight.value
+            color: Qt.rgba(tone, tone, tone, Styles.folderTitle.opacity + Styles.folderTitle.focusOpacityGain * titleLight.value)
             opacity: grid.expansion
             visible: grid.blocking && opacity > 0
             Loader {
@@ -338,11 +351,11 @@ Item {
                     corner: titlePill.radius; fill: titlePill.color
                 }
             }
-            Text {
+            UiText {
                 id: heading; anchors.centerIn: parent; width: Math.min(980, implicitWidth)
                 text: grid.folder ? grid.folder.name : ''; elide: Text.ElideRight
                 color: Qt.rgba(0.95 - 0.84 * titleLight.value, 0.96 - 0.81 * titleLight.value, 0.98 - 0.78 * titleLight.value, 1)
-                font.family: Style.face(text); font.weight: Font.Bold; font.pixelSize: 49
+                font.weight: Font.Bold; font.pixelSize: 49
             }
             MouseArea {
                 anchors.fill: parent; enabled: grid.canNavigate && !grid.editing && !grid.inputBlocked
@@ -402,6 +415,8 @@ Item {
                                122 + row * 241, grid.expansion)
                         z: grid.selected === index ? 1 : 0
                         sourceComponent: Tile {
+                            id: memberTile
+                            presented: grid.hiddenTile === memberTile
                             app: slot.member; inGrid: true; labelWidth: 344
                             departing: !!grid.fadingRemovals[aid] || grid.leavingId === aid
                             enabled: !departing

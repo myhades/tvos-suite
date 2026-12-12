@@ -12,6 +12,7 @@ import tempfile
 import time
 from urllib.request import urlopen
 import uuid
+from shelf_cache import cache_feed, snapshot_feed
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / ".preview"
@@ -66,6 +67,7 @@ def sync(host, identity):
                     raise ValueError("Unexpected archive member")
                 source.extract(entry, data, filter="data")
         model = json.loads((data / "snapshot.json").read_text("utf-8"))
+        cache_feed(snapshot_feed(host, data, ("-i", str(identity))), data)
         apps = json.loads((data / "apps.json").read_text("utf-8"))["apps"]
         for app in apps:
             for key in ("tileIcon", "tileBg", "storeTile"):
@@ -90,8 +92,8 @@ def sync(host, identity):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tv", help="SSH destination (default: git config atlauncher.tv)")
+    parser.add_argument("--tv", help="SSH destination (default: git config tvos-suite.tv)")
     parser.add_argument("--identity", type=Path, default=Path.home() / ".ssh/id_ed25519")
     args = parser.parse_args()
-    host = args.tv or subprocess.check_output(["git", "config", "--get", "atlauncher.tv"], cwd=ROOT, text=True).strip()
+    host = args.tv or subprocess.check_output(["git", "config", "--get", "tvos-suite.tv"], cwd=ROOT, text=True).strip()
     sync(host, args.identity.expanduser())

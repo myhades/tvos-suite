@@ -37,6 +37,33 @@ Item {
                 fuzzyCompare(heading.y, y, 0.05);
             }
         }
+        function test_longTitleAcrossGroups() {
+            var items = [];
+            for (var i = 0; i < 16; ++i)
+                items.push({shape:'poster', groupId: i < 8 ? 'a' : 'b',
+                            sectionTitle: i < 8 ? 'Continue Watching Movies and TV Shows' : 'Recently Added'});
+            home.card = 0;
+            home.mode = 'home';
+            face.enter({appId:'wall', slot:0, style:'row', items:items}, picture);
+            var first = findChild(face, 'wallHeading');
+            verify(first);
+            var rest = first.y, fullWidth = first.width;
+            verify(fullWidth > 720);
+            home.mode = 'shelf';
+            home.card = 2;
+            tryVerify(function() { return first.y < rest - 15; });
+            home.card = 3;
+            tryCompare(first,'y',rest);
+            home.card = 10;
+            tryVerify(function() { return first.x < 0; });
+            compare(first.width,fullWidth);
+            home.card = 15;
+            compare(face.scrollOffset,3960);
+            home.card = 14;
+            compare(face.scrollOffset,3960);
+            home.card = 0;
+            home.mode = 'home';
+        }
         function test_leftSlotAfterScroll() {
             face.enter({ appId: "wall", slot: 0, style: "row", items: [{}, {}, {}, {}] }, picture);
             var heading = findChild(face, "wallHeading");

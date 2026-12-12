@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import "../design/materials"
 import "../shelf"
 import "../ui"
 

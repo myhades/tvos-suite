@@ -10,7 +10,7 @@ Item {
     readonly property bool ready: !!app && (useTile ? planes.ready || banner.status === Image.Ready :
                                             useIcon ? nativeIcon.status === Image.Ready : true)
     readonly property string iconSource: !ready ? '' : useTile && !planes.ready ? (app.tileSource || 'Built-in') :
-                                         useIcon ? 'System Icon' : 'Built-in'
+                                         useIcon ? (app.iconSource || 'System Icon') : 'Built-in'
 
     Image {
         id: banner
@@ -39,13 +39,13 @@ Item {
         anchors.fill: parent
         visible: !!slot.app && !slot.useTile && !slot.useIcon
         color: nativeIcon.color
-        Text {
+        UiText {
             anchors.centerIn: parent
             width: parent.width - 32
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
             text: slot.app ? Ui.appName(slot.app) : ''
-            font.family: Style.face(text); font.pixelSize: 30; font.weight: Font.Medium
+            font.pixelSize: 30; font.weight: Font.Medium
             color: 'white'
         }
     }

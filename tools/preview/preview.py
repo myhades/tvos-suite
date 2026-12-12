@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11,<3.14"
-# dependencies = ["PyQt5==5.15.11", "pygame-ce==2.5.8"]
+# dependencies = ["PyQt5==5.15.11", "pygame-ce==2.5.8", "wasmtime==38.0.0", "numpy==2.3.2", "av==19.0.2"]
 # ///
 """Open the working tree's QML against the latest private LG snapshot."""
 import json
@@ -10,12 +10,44 @@ import re
 import sys
 
 from PyQt5.QtCore import QObject, QProcess, Qt, QUrl, pyqtSlot
-from PyQt5.QtGui import QFontDatabase, QGuiApplication
-from PyQt5.QtQml import QQmlApplicationEngine
+from PyQt5.QtGui import QGuiApplication, QIcon
+from PyQt5.QtQml import QQmlApplicationEngine, qmlRegisterType
 from preview_audio import NavigationSounds
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / ".preview"
+sys.path.insert(0, str(ROOT / "app" / "screensaver"))
+
+
+class PreviewDoorbell(QObject):
+    """Read a local event at button press, so fixtures can change while preview is open."""
+    def __init__(self, snapshot, parent=None):
+        super().__init__(parent)
+        self.snapshot = snapshot
+
+    @pyqtSlot(result="QVariant")
+    def readEvent(self):
+        fixture = CACHE / "doorbell-event.json"
+        if not fixture.is_file():
+            return {"name": "", "thumbnail": self.snapshot["doorbellImage"],
+                    "stream": self.snapshot["cameraStream"]}
+        try:
+            if fixture.stat().st_size > 512 * 1024:
+                raise ValueError("oversize fixture")
+            event = json.loads(fixture.read_text("utf-8-sig"))
+            if not isinstance(event, dict) or not all(isinstance(event.get(key, ""), str)
+                                                      for key in ("id", "name", "thumbnail")):
+                raise ValueError("invalid event")
+            stream = event.get("stream", "")
+            if not isinstance(stream, str) and not (
+                isinstance(stream, dict) and isinstance(stream.get("url"), str)
+                and all(isinstance(stream.get(key, ""), str) for key in ("transport", "subscribe"))
+            ):
+                raise ValueError("invalid event")
+            return event
+        except (OSError, ValueError):
+            print("Cannot read .preview/doorbell-event.json", file=sys.stderr)
+            return None
 
 
 def load_snapshot():
@@ -34,15 +66,35 @@ def load_snapshot():
                         raise ValueError("Invalid relative media path")
                     # Image.source is a Qt URL; use the same spelling for cache-ready checks.
                     item[field] = QUrl.fromLocalFile(str(CACHE / media_path)).toString()
+    feed_path = data / "shelf-content.json"
+    if "--shelf-feed" in sys.argv:
+        feed_path = Path(sys.argv[sys.argv.index("--shelf-feed") + 1]).resolve(strict=True)
+    feeds = {}
+    if feed_path.is_file():
+        doc = json.loads(feed_path.read_text("utf-8"))
+        if doc.get("version") != 1 or not isinstance(doc.get("apps"), dict):
+            raise ValueError("Expected a version 1 Top Shelf feed")
+        feeds = doc["apps"]
     shelves = CACHE / "custom/shelves/index.json"
     if shelves.is_file():
-        model["shelfOverrides"] = json.loads(shelves.read_text("utf-8"))
-        for films in model["shelfOverrides"].values():
+        model["shelfOverrides"] = {app: feed for app, feed in json.loads(shelves.read_text("utf-8")).items()
+                                   if app not in feeds}
+        for feed in model["shelfOverrides"].values():
+            if feed.get("kind") == "sectioned":
+                films = [item for section in feed.get("sections", []) for item in section.get("items", [])]
+            else:
+                films = feed.get("items", [])
             for film in films:
                 for field in ("backdrop", "card", "logo"):
-                    if film.get(field):
+                    if film.get(field) and not film[field].startswith(("https://", "http://", "file:")):
                         asset = (shelves.parent / film[field]).resolve(strict=True)
                         film[field] = QUrl.fromLocalFile(str(asset)).toString()
+    # Optional private reference stills for rehearsing the external app handoff.
+    model["appFrames"] = {}
+    for image in (CACHE / "app-surfaces").glob("*/*.jpg"):
+        if image.stem in ("launch", "active"):
+            model["appFrames"].setdefault(image.parent.name, {})[image.stem] = image.resolve().as_uri()
+    model["shelfFeedFile"] = QUrl.fromLocalFile(str(feed_path)).toString() if feed_path.is_file() else ""
     model.update(id=name, mediaRoot=QUrl.fromLocalFile(str(CACHE / "media")).toString(),
                  dataPath=data.as_uri().removeprefix("file://"), **icon_resources(data))
     return model
@@ -57,6 +109,15 @@ class Host(QObject):
     def __init__(self, snapshot_id):
         super().__init__()
         self.snapshot_dir = CACHE / "snapshots" / snapshot_id
+        (CACHE / 'custom' / 'icons').mkdir(parents=True, exist_ok=True)
+        for name in ('aerials', 'photos', 'thumbnails'):
+            (CACHE / 'screensaver' / name).mkdir(parents=True, exist_ok=True)
+
+    @pyqtSlot(str, str)
+    def downloadAerial(self, asset_id, request):
+        folder = ROOT / 'app' / 'screensaver'
+        QProcess.startDetached(sys.executable, [str(folder / 'download.py'), asset_id, request,
+                               str(folder / 'aerials.json'), str(CACHE / 'screensaver' / 'aerials')])
 
     @pyqtSlot(result="QVariantMap")
     def readIcons(self):
@@ -70,36 +131,60 @@ class Host(QObject):
         window = QGuiApplication.focusWindow()
         if window:
             rect = window.geometry()
-            os.environ["ATLAUNCHER_PREVIEW_GEOMETRY"] = json.dumps(
+            os.environ["TVOS_SUITE_PREVIEW_GEOMETRY"] = json.dumps(
                 [rect.x(), rect.y(), rect.width(), rect.height(), int(window.windowState())])
-        os.environ["ATLAUNCHER_PREVIEW_FOCUS"] = focus
+        os.environ["TVOS_SUITE_PREVIEW_FOCUS"] = focus
         if QProcess.startDetached(sys.executable, [str(Path(__file__).resolve()), *sys.argv[1:]]):
             QGuiApplication.quit()
 
 
 def main():
+    from preview_snoopy import SnoopyPreview
+    from preview_probe import PreviewFeed
+    qmlRegisterType(PreviewFeed, 'TvosSuite.Preview', 1, 0, 'PreviewFeed')
+    from preview_scene_video import SceneVideo
+    from preview_video import AerialVideo
+    qmlRegisterType(SceneVideo, 'TvosSuite.Preview', 1, 0, 'SceneVideo')
+    qmlRegisterType(AerialVideo, 'TvosSuite.Preview', 1, 0, 'AerialVideo')
     snapshot = load_snapshot()
     os.environ["QML_XHR_ALLOW_FILE_READ"] = "1"
-    snapshot["focus"] = os.environ.pop("ATLAUNCHER_PREVIEW_FOCUS", "")
+    door_image = Path(os.environ.get("TVOS_SUITE_PREVIEW_DOORBELL") or (CACHE / "doorbell.jpg"))
+    snapshot["cameraStream"] = os.environ.get("TVOS_SUITE_PREVIEW_CAMERA_STREAM", "")
+    snapshot["doorbellImage"] = door_image.resolve().as_uri() if door_image.is_file() else ""
+    snapshot["focus"] = os.environ.pop("TVOS_SUITE_PREVIEW_FOCUS", "")
     QGuiApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QGuiApplication(sys.argv)
-    app.setOrganizationName("ATLauncher")
+    app.setWindowIcon(QIcon(str(ROOT / 'assets/ui/launcher/app-icon-large.png')))
+    app.setOrganizationName("tvos-suite")
     app.setApplicationName("Desktop Preview")
+    companion_address = ""
+    if "--home-assistant" in sys.argv:
+        sys.path.insert(0, str(ROOT / "app/platform/webos"))
+        from ha_bridge import Bridge
+        bridge = Bridge(CACHE / "ha-companion", "tvOS Suite Preview")
+        app.aboutToQuit.connect(bridge.close)
+        companion_address = f"http://127.0.0.1:{bridge.local_port}"
     engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty("previewCompanionAddress", companion_address)
+    doorbell = PreviewDoorbell(snapshot, engine)
+    engine.rootContext().setContextProperty("previewDoorbell", doorbell)
     sounds = NavigationSounds(ROOT / "assets/sounds")
     app.aboutToQuit.connect(sounds.close)
     engine.rootContext().setContextProperty("previewNavigationSounds", sounds)
     engine.setOfflineStoragePath(str(CACHE / "local-state" / snapshot["id"]))
+    snoopy = SnoopyPreview(CACHE / "screensaver")
+    app.aboutToQuit.connect(snoopy.shutdown)
+    engine.rootContext().setContextProperty("previewSnoopy", snoopy)
     host = Host(snapshot["id"])
-    QFontDatabase.addApplicationFont(str(ROOT / "assets/fonts/PingFang.ttc"))
     engine.rootContext().setContextProperty("tvSnapshot", snapshot)
     engine.rootContext().setContextProperty("previewHost", host)
     engine.quit.connect(app.quit)
+    engine.exit.connect(app.exit)
     engine.load(QUrl.fromLocalFile(str(ROOT / "tools/preview/preview.qml")))
     if not engine.rootObjects():
         return 1
-    geometry = os.environ.pop("ATLAUNCHER_PREVIEW_GEOMETRY", "")
+    geometry = os.environ.pop("TVOS_SUITE_PREVIEW_GEOMETRY", "")
     if geometry:
         x, y, width, height, state = json.loads(geometry)
         window = engine.rootObjects()[0]
