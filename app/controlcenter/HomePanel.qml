@@ -15,7 +15,7 @@ Item {
     readonly property int pageSize: 6
     readonly property int pageStart: Math.max(0, Math.floor((center.row-center.sceneStart)/pageSize)*pageSize)
     readonly property var visibleScenes: scenes.slice(pageStart,pageStart+pageSize)
-    readonly property int sceneY: center.hasHomeCamera ? 309 : 49
+    readonly property int sceneY: center.sceneTop
     function selectScene(index) {
         if (index<0 || index>=scenes.length) return;
         function confirm() { feedback.index=index; feedback.restart(); }
@@ -32,7 +32,7 @@ Item {
     }
     CenterText {
         x: 2; y: panel.sceneY - 49; width: 422; height: 34
-        visible: panel.scenes.length>0
+        visible: panel.center.hasHomeCamera && panel.scenes.length>0
         center: panel.center; motion: panel.motion; text: Ui.text("Scenes").toLocaleUpperCase()
         font.pixelSize: 22; font.weight: Font.DemiBold; verticalAlignment: Text.AlignVCenter
     }

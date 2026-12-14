@@ -216,7 +216,7 @@ function noticeSymbol(name) {
     return name && /[^\x20-\x7e]/.test(name) ? "" : "bell.fill";
 }
 
-function style(entity, preferences, camera) {
+function style(entity, preferences, camera, online) {
     var saved = preferences[entity.id] || {};
     var choices = camera ? cameraIcons : sceneIcons;
     var tint = previousColors[saved.color] || saved.color;
@@ -228,13 +228,14 @@ function style(entity, preferences, camera) {
         tint: label(colors, tint) ? tint : colors[0][0],
         image: entity.image,
         stream: entity.stream,
+        room: camera ? saved.room || "" : "",
         accessories: camera ? (entity.accessories || []).map(function(accessory) {
-            return styleAccessory(accessory, preferences);
+            return styleAccessory(accessory, preferences, online);
         }) : []
     };
 }
 
-function styleAccessory(entity, preferences) {
+function styleAccessory(entity, preferences, online) {
     var saved = preferences[entity.id] || {};
     var type = accessoryTypes[saved.type] ? saved.type : accessoryTypes[entity.type] ? entity.type : "switch";
     var appearance = accessoryTypes[type];
@@ -248,7 +249,7 @@ function styleAccessory(entity, preferences) {
         hasNativeStates: symbol.indexOf("accessory-") === 0,
         fill: appearance.fill,
         ink: appearance.ink,
-        on: entity.on
+        on: online !== false && entity.available !== false && typeof entity.on === "boolean" ? entity.on : null
     };
 }
 

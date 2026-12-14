@@ -10,6 +10,10 @@ QtObject {
     property bool watchingTimer: false
     property var outputs: []
     property string activeOutput: ''
+    function outputGlyph(id) {
+        if (/^(tv_speaker|internal_speaker|tv)$/i.test(id)) return "tv-speakers";
+        return /bluetooth|(^|_)bt(_|$)/i.test(id) ? "bluetooth-speaker" : "speaker";
+    }
     property bool readingAudio: false
     property bool switchingAudio: false
     property bool watchingAudio: false

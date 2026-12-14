@@ -10,7 +10,7 @@ var clearGlass = {
 var dock = clearGlass;
 var notification = Object.assign({}, clearGlass, {
     bodyFrost: 1, bodyEdge: 6, blurScale: 1.55, band: 11, bend: 14,
-    darken: 0.10, rimGain: 0.72
+    darken: 0.10, brightDarken: 0.35, rimGain: 0.72
 });
 var status = {blurScale: 1.1, bandPerRadius: 0.60, bendPerRadius: 0.93,
               tone: Qt.vector3d(0.78, 0.094, 1.28)};
@@ -46,5 +46,6 @@ var movieAction = {shade: 0.44, focusWhite: 0.90};
 var folder = {tileLift: 0.13, focusLift: 0.12, tileOpacity: 0.89, panelTone: 0.245, panelOpacity: 0.29};
 var folderTitle = {tone: 0.18, focusGain: 0.75, opacity: 0.75, focusOpacityGain: 0.22};
 var editorFill = {light: Qt.rgba(1, 1, 1, 0.38), dark: Qt.rgba(0, 0, 0, 0.30)};
-var volume = {blurScale: 0.255, tone: Qt.vector3d(1.02, 1.16, 0.072), fillLift: 0.62};
+// tvOS 26 Beta 3, 04:50.62. Dark screen ~16/255, track ~38, fill ~183.
+var volume = {blurScale: .67, tone: Qt.vector3d(.69, .94, .106), fillLift: .68, rim: .46};
 var switcher = {light: "#49474a", dark: "#212123", wallpaperMix: 0.026, blur: 64, cardEdge: 2, edgeOpacity: 0.066};

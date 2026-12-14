@@ -10,6 +10,7 @@ Loader {
     property string selection
     property string focusCue
     property real focusX: 0.5   // Normalized horizontal center of the destination.
+    property real panWidth: 1.0  // 0 centres the image, 1 spans the full stereo field.
     property double lastFocus: 0
     property bool foreground: true
     property bool clicksEnabled: true
@@ -51,6 +52,14 @@ Loader {
         // level after a pause. These tuning values are local to the launcher.
         var t = interval < 0 ? 1 : Math.max(0, Math.min(1, (interval - 65) / 355));
         var gain = Math.pow(10, -5 * (1 - t * t * (3 - 2 * t)) / 20);
+        if (route === '' && (cue === 'focus_change_app_icon' || cue === 'focus_change_large')) {
+            var angle = Math.PI / 2 * Math.max(0, Math.min(1, .5 + (x - .5) * panWidth));
+            // Match the RMS of the bundled stereo recordings by attenuating the louder channel.
+            var wall = cue === 'focus_change_large';
+            player.play(cue, gain * Math.cos(angle) * (wall ? .76127 : 1),
+                             gain * Math.sin(angle) * (wall ? 1 : .97716));
+            return;
+        }
         var pan = 0.38 * Math.max(-1, Math.min(1, 2 * x - 1));
         player.play(cue, gain * (1 - Math.max(0, pan)), gain * (1 + Math.min(0, pan)));
     }

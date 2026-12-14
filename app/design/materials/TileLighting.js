@@ -1,5 +1,35 @@
 .pragma library
 
+// The source tiles are flattened. Measure their original fill at the same y
+// outside the mark so the flat and layered versions use the same coverage.
+function gradientShader(style) {
+    if (!style) return "";
+    var common = [
+        "highp float y = qt_TexCoord0.y;",
+        "highp vec3 base = texture2D(tex, vec2(.10, y)).rgb;",
+        "highp vec3 delta = col.rgb - base;"
+    ];
+    if (style === "store") return common.concat([
+        // Red separates the translucent strokes from the cyan-blue background.
+        "highp vec3 fill = mix(vec3(4.,185.,255.),vec3(4.,105.,255.),y)/255.;",
+        "highp float mask = max(0.,delta.r)/(1.-base.r);",
+        "highp float overlap = smoothstep(.81,.96,mask);",
+        "highp float tip = mix(.60,.80,smoothstep(.42,.58,qt_TexCoord0.x));",
+        "highp float tint = mix(.95,tip,smoothstep(.47,.79,y));",
+        "highp float coverage = mask * mix(tint,.93,overlap);",
+        "highp vec3 ink = vec3(coverage,min(1.,coverage*1.18),0.);",
+        "col.rgb = mix(fill,vec3(1.),ink) + .38*min(delta,vec3(0.));"
+    ]).join("\n");
+    return common.concat([
+        // The lower teeth transmit more of the graphite base than the top rim.
+        "highp vec3 fill = mix(vec3(167.,167.,172.),vec3(94.,93.,95.),y)/255.;",
+        "highp vec3 mask = max(delta,vec3(0.))/(1.-base);",
+        "highp float coverage = 1.0 - .40*smoothstep(.22,.91,y);",
+        "mask += .07*smoothstep(.04,.35,mask.r)*(1.-smoothstep(.52,.82,mask.r));",
+        "col.rgb = mix(fill,vec3(1.),mask*coverage) + .22*min(delta,vec3(0.));"
+    ]).join("\n");
+}
+
 // Returns the coverage of the rounded tile and the amount of white light to composite on it.
 // Both pools have a Gaussian tail. Poster lighting keeps its upper-centre placement and circular footprint.
 var shader = [

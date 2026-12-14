@@ -132,7 +132,7 @@ class SaverService:
                 self.changed()
                 self.event("removed", key, error)
 
-    def start(self, volume):
+    def start(self, volume, environment=None):
         if volume not in (0, .25, 1):
             raise ValueError("Invalid sound level")
         with self.lock:
@@ -142,8 +142,9 @@ class SaverService:
             if self.playback:
                 self.playback.close()
             scenes = SnoopySchedule(library.assets(self.cache, "base"),
-                                    lambda: library.playable_movies(self.cache), self.history)
+                                    lambda: library.playable_movies(self.cache), self.history, environment=environment)
             self.playback = Playback(token_urlsafe(18), scenes.scenes(), volume)
+            self.playback.schedule = scenes
             return self.playback.token
 
     def session(self, token):
@@ -208,9 +209,13 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("Invalid request")
             if self.path == "/start":
-                self.respond(dict(id=state.start(data.get("volume"))))
+                self.respond(dict(id=state.start(data.get("volume"), data.get("environment"))))
                 return
-            if self.path == "/stop":
+            if self.path == "/environment":
+                session = state.session(data.get("id"))
+                if session:
+                    session.schedule.environment = data.get("environment")
+            elif self.path == "/stop":
                 session = state.session(data.get("id"))
                 if session:
                     session.close()

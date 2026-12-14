@@ -7,12 +7,15 @@ Item {
     id: notice
     property string kind: ''
     property string location: ''
+    property string title: ''
+    readonly property bool titled: companion && title.length > 0
     property string glyph: ''
     readonly property string companionSymbol: Appearance.noticeSymbol(glyph)
     readonly property int minimumHeight: 66
     readonly property int minimumCompanionWidth: Math.round(minimumHeight * 4.5)
     readonly property int maximumCompanionWidth: 600
     TextMetrics { id: naturalMessage; font: message.font; text: notice.companion ? notice.location : "" }
+    TextMetrics { id: naturalTitle; font: heading.font; text: heading.text }
     property bool backdropPending: false
     property Item sceneSource
     property Item photo
@@ -20,6 +23,67 @@ Item {
     property Item sharedFeed
     property url cameraPlayer
     property string lastEventId: ''
+    property string buttonHint: "LG Magic Remote"
+    property string activeCamera: ""
+    property string eventId: ""
+    property var cameraHost
+    property string cameraId
+    readonly property bool showing: phase === "entering" || phase === "holding"
+    readonly property string visibleId: fromHomeAssistant && showing ? eventId : ""
+    readonly property bool canExpand: door && showing && !!doorLoader.item
+    readonly property bool expanded: !!viewer.item && viewer.item.expanded
+    readonly property string fullScreenCameraId: expanded && viewer.item.layout==="full" ?
+        (viewer.item.center.device ? viewer.item.center.device.id : cameraId) : ""
+    onExpandedChanged: if (!expanded && viewer.active && showing) {
+        arm(Math.max(0, deadline - Date.now()) + 5000);
+        Qt.callLater(function() { if (!notice.expanded) viewer.active = false; });
+    }
+    property bool openedCamera: false
+    property double deadline: 0
+    function arm(milliseconds) {
+        deadline = Date.now() + milliseconds;
+        hold.stop();
+        if (!expanded) {
+            hold.interval = milliseconds;
+            hold.start();
+        }
+    }
+    function toggleCamera() {
+        if (!canExpand) return false;
+        if (expanded) {
+            viewer.item.close();
+        } else {
+            entry.stop();
+            phase = "holding";
+            reveal = 1;
+            viewer.active = true;
+            if (!viewer.item) return false;
+            openedCamera = true;
+            hold.stop();
+            viewer.item.open();
+        }
+        return true;
+    }
+    function cameraKey(key, okay, repeat) {
+        if (expanded) viewer.item.navigate(key, false, okay, repeat);
+    }
+    function renewDoorbell(id, seconds) {
+        if (pending && pending.camera && pending.id === id) {
+            pending.seconds = seconds;
+        } else if (activeCamera && visibleId && visibleId === id) {
+            arm(seconds * 1000);
+        }
+    }
+    function dismiss() {
+        if (expanded && viewer.item.mode==="accessories") {
+            viewer.item.navigate(Qt.Key_Back, true, false, false);
+            return true;
+        }
+        if (expanded && viewer.item.layout !== "tile") return toggleCamera();
+        if (!showing) return false;
+        leave();
+        return true;
+    }
     property bool doNotDisturb: false
     property bool fromHomeAssistant: false
     property bool slotReady: true
@@ -28,17 +92,32 @@ Item {
     property var pending: null
     property real reveal: 0
 
-    function present(type, label, picture, video, id, icon, seconds, homeAssistantEvent) {
+    function present(type, label, picture, video, id, icon, seconds, homeAssistantEvent, entityId, headingText) {
         if (type !== 'screenshot' && type !== 'doorbell' && type !== 'companion') return;
         if (homeAssistantEvent && doNotDisturb) return;
-        if (homeAssistantEvent && type === 'doorbell' && id) {
-            if (lastEventId === id) return;
-            lastEventId = id;
+        var camera = "";
+        if (homeAssistantEvent && type === 'doorbell') {
+            camera = entityId || (video && video.url) || label || "doorbell";
+            if (id && lastEventId === id) return;
+            lastEventId = id || "";
+            seconds = seconds || 30;
+            if (pending && pending.camera === camera) {
+                pending.seconds = seconds;
+                pending.id = id;
+                return;
+            }
+            if (visibleId && activeCamera === camera) {
+                // Keep the existing decoder, thumbnail, and reveal phase intact.
+                eventId = id;
+                renewDoorbell(id, seconds);
+                return;
+            }
         }
         if (pending && pending.photo) pending.photo.destroy();
         var nextPhoto = type === 'doorbell' && picture ? thumbnail.createObject(notice, {source: picture}) : null;
-        pending = {kind: type, location: label || '', photo: nextPhoto, stream: video || '',
-                   icon: icon || '', seconds: seconds || 10, fromHomeAssistant: !!homeAssistantEvent};
+        pending = {kind: type, entityId: entityId || "", id: id || "", camera: camera, location: label || '', photo: nextPhoto, stream: video || '',
+                   title: (headingText || "").trim(), icon: icon || '', seconds: seconds || 10, fromHomeAssistant: !!homeAssistantEvent};
+        if (expanded) return;
         if (phase === 'idle' || phase === 'waiting') {
             phase = 'waiting';
             if (slotReady && pending) showPending();
@@ -62,9 +141,14 @@ Item {
         var next = pending;
         pending = null;
         departure.stop();
+        openedCamera = false;
+        eventId = next.id;
+        activeCamera = next.camera;
+        cameraId = next.entityId;
         kind = next.kind;
         fromHomeAssistant = next.fromHomeAssistant;
         location = next.location;
+        title = next.title;
         glyph = next.icon;
         stream = next.stream;
         var previousPhoto = photo;
@@ -77,12 +161,12 @@ Item {
         } else if (!entry.running) {
             phase = 'holding';
         }
-        hold.interval = next.kind === 'companion' ? next.seconds * 1000 :
-            next.stream && !(doorLoader.item && doorLoader.item.liveReady) ? 7500 : 2917;
-        hold.restart();
+        arm((next.camera || next.kind === 'companion') ? next.seconds * 1000 :
+            next.stream && !(doorLoader.item && doorLoader.item.liveReady) ? 7500 : 2917);
     }
 
     function leave() {
+        viewer.active = false;
         hold.stop();
         entry.stop();
         phase = 'leaving';
@@ -94,8 +178,9 @@ Item {
     readonly property bool door: kind === 'doorbell'
     readonly property bool companion: kind === 'companion'
     width: door ? 444 : companion
-        ? Math.max(minimumCompanionWidth, Math.min(maximumCompanionWidth, Math.ceil(naturalMessage.advanceWidth) + 95)) : 320
-    height: door ? width * 9 / 16 + 72 : companion ? Math.max(minimumHeight, message.implicitHeight + 24) : minimumHeight
+        ? Math.max(minimumCompanionWidth, Math.min(maximumCompanionWidth,
+                   Math.ceil(Math.max(naturalMessage.advanceWidth, naturalTitle.advanceWidth)) + 95)) : 320
+    height: door ? width * 9 / 16 + 72 : companion ? Math.max(minimumHeight, copyBlock.implicitHeight + 24) : minimumHeight
     visible: reveal > 0
     scale: 0.80 + 0.20 * reveal
     opacity: reveal
@@ -166,15 +251,32 @@ Item {
                 }
             }
         }
-        UiText {
-            id: message
-            anchors.verticalCenter:parent.verticalCenter; width:notice.width-95
-            text:notice.companion ? notice.location : Ui.text('Screenshot Taken')
-            textFormat: Text.PlainText
-            color:'white'; font.pixelSize:23; font.weight:Font.DemiBold
-            wrapMode: notice.companion ? Text.Wrap : Text.NoWrap
-            maximumLineCount: notice.companion ? 4 : 1
-            elide:Text.ElideRight
+        Column {
+            id: copyBlock
+            anchors.verticalCenter: parent.verticalCenter
+            width: notice.width - 95
+            UiText {
+                id: heading
+                visible: notice.titled
+                width: parent.width
+                text: notice.titled ? notice.title : ""
+                textFormat: Text.PlainText
+                color: "white"; font.pixelSize: 23; font.weight: Font.DemiBold
+                maximumLineCount: 1
+                elide: Text.ElideRight
+            }
+            UiText {
+                id: message
+                width: parent.width
+                text: notice.companion ? notice.location : Ui.text('Screenshot Taken')
+                textFormat: Text.PlainText
+                color: notice.titled ? "#c7ffffff" : "white"
+                font.pixelSize: 23
+                font.weight: notice.titled ? Font.Normal : Font.DemiBold
+                wrapMode: notice.companion ? Text.Wrap : Text.NoWrap
+                maximumLineCount: notice.titled ? 3 : notice.companion ? 4 : 1
+                elide: Text.ElideRight
+            }
         }
     }
     // Start decoding the event image while the status capsule still owns the slot.
@@ -184,15 +286,19 @@ Item {
     }
     Loader {
         id: doorLoader
+        // Do not reveal a second stationary camera underneath the returning frame.
+        opacity: !viewer.item ? 1 : viewer.item.layout === "tile" ?
+            Math.max(0, 1 - (viewer.item.chrome + viewer.item.gridBackdrop) * 5) : viewer.item.panelVisibility
         anchors.fill: parent
         active: notice.door && notice.phase !== 'idle' && notice.phase !== 'waiting'
         sourceComponent: DoorbellNotice {
+            enlarged: notice.expanded
+            buttonHint: notice.buttonHint
             sharedFeed: notice.sharedFeed
             playerComponent: notice.cameraPlayer
             stream: notice.stream
-            onLiveReadyChanged: if (liveReady && notice.ownsSlot && notice.phase !== 'leaving') {
-                hold.interval = 2917;
-                hold.restart();
+            onLiveReadyChanged: if (!notice.fromHomeAssistant && liveReady && notice.ownsSlot && notice.phase !== 'leaving') {
+                if (!notice.openedCamera) notice.arm(2917);
             }
             backdropPending: notice.backdropPending
             preparedThumbnail: notice.photo
@@ -201,6 +307,79 @@ Item {
             sceneScale: notice.scale
             sceneOrigin: Qt.point(notice.x + notice.width * (1 - sceneScale),
                                   notice.y + notice.height * (1 - sceneScale) / 2)
+        }
+    }
+    // Keep both views in the same window and reuse the live texture during the flight.
+    Loader {
+        id: viewer
+        active: false
+        x: -notice.x; y: -notice.y
+        width: notice.parent ? notice.parent.width : 0
+        height: notice.parent ? notice.parent.height : 0
+        sourceComponent: HomeCamera {
+            id: full
+            fromDoorbell: true
+            tileOrigin: Qt.point(notice.x, notice.y)
+            tileWidth: notice.width
+            tileOpacity: 0
+            preparedStill: center.original ? notice.photo : null
+            imageSource: center.snapshot.url || ""
+            center: Item {
+                id: proxy
+                parent: full
+                readonly property var host: notice.cameraHost
+                readonly property var cameraHost: host
+                readonly property Item cameraBackground: host && !host.away && !host.externalCenter ? host.cameraBackground : null
+                readonly property var door: host ? host.viewerCameras.filter(function(c) {
+                    return notice.cameraId ? c.id === notice.cameraId :
+                        c.stream && notice.stream && c.stream.url && c.stream.url === notice.stream.url;
+                })[0] || null : null
+                readonly property var cameraDevices: door ? host.viewerCameras : [null]
+                property string selectedId: ""
+                readonly property var device: cameraDevices.filter(function(c) { return c && c.id===selectedId; })[0] || door
+                readonly property bool original: device===door
+                readonly property var snapshot: original ? ({}) : device.snapshot || host.cameraSnapshots[device.id] || ({})
+                readonly property Item cameraFeed: gridFeed(cameraIndex)
+                function cameraStep(delta) {
+                    var target=cameraDevices[cameraIndex+delta];
+                    if (target) selectedId=target.id;
+                }
+                function gridFeed(i) {
+                    if (cameraDevices[i]===door) return doorLoader.item ? doorLoader.item.decoder : null;
+                    return i < extraFeeds.count ? extraFeeds.itemAt(i) : null;
+                }
+                Repeater {
+                    id: extraFeeds
+                    model: proxy.cameraDevices.length
+                    delegate: CameraStream {
+                        readonly property var entry: proxy.cameraDevices[index]
+                        requested: !!entry && entry!==proxy.door && (full.inGrid || entry===proxy.device)
+                        endpoint: entry ? entry.stream : ""
+                        nativePlayer: notice.cameraPlayer
+                        width: index===proxy.cameraIndex ? 1920 : 568; height: width*9/16
+                    }
+                }
+                readonly property string cameraName: device ? device.title : notice.location || Ui.text("Front Door")
+                readonly property string cameraSymbol: device ? device.symbol || "" : "video.doorbell.fill"
+                readonly property var cameraAccessories: device && device.accessories || []
+                readonly property string cameraRoom: device ? device.room || "" : ""
+                readonly property int cameraChoices: cameraDevices.length
+                readonly property int cameraIndex: Math.max(0,cameraDevices.indexOf(device))
+                readonly property double snapshotTime: Number(snapshot.timestamp || 0)
+                readonly property bool canPinCamera: !!device && host.cameraPiPEnabled && !host.controlCenterOpen
+                readonly property int pinCorner: host ? host.pinCorner : 0
+                readonly property Item scene: notice.sceneSource
+                readonly property bool sampledBackground: true
+                readonly property bool pointerEnabled: !!host && host.pointerEnabled
+                readonly property bool opened: false
+                readonly property string page: ""
+                function cameraOpened() {}
+                function accessoryRequested(id) { if (device) host.toggleCameraAccessory(device, id); }
+                function pinRequested(still) {
+                    if (canPinCamera) host.pinDoorbell(device.id, still);
+                    notice.leave();
+                }
+            }
         }
     }
 }

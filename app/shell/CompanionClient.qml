@@ -4,14 +4,30 @@ QtObject {
     id: client
     property string address
     property bool busy: false
+    property string visibleNotice: ""
+    property string noticeMode: "text"
+    onNoticeModeChanged: if (visibleNotice) Qt.callLater(reportNotice)
+    function reportNotice() {
+        request("/ui/notice", {id: visibleNotice, mode: noticeMode});
+    }
+    onVisibleNoticeChanged: reportNotice()
+    property Timer noticeHeartbeat: Timer {
+        interval: 800
+        repeat: true
+        running: !!client.visibleNotice && !!client.address
+        onTriggered: client.reportNotice()
+    }
     property var pairing: null
     property string dismissedPairing: ""
     property var catalog: null
     property string catalogKey: ""
     property var settings: null
+    readonly property var environment: settings && settings.enabled && settings.paired && settings.connected &&
+                                       catalog && catalog.environment || ({})
     property int updateGeneration: 0
     signal notification(var event)
     signal doorbell(var event)
+    signal doorbellRenew(var event)
 
     onPairingChanged: {
         pairingTimeout.stop();
@@ -55,6 +71,7 @@ QtObject {
             if (key !== catalogKey) { catalogKey = key; catalog = state.catalog; }
             (state.events || []).forEach(function(event) {
                 if (event.type === "doorbell") client.doorbell(event);
+                if (event.type === "doorbellRenew") client.doorbellRenew(event);
                 if (event.type === "notification") client.notification(event);
             });
         });

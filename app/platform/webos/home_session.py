@@ -184,6 +184,26 @@ def request_standby(token, previous, asleep):
         print("Standby request failed:", error, flush=True)
 
 
+def adjust_volume(kind, queued):
+    # Serialize repeats independently of frames and Home gestures. Never replay
+    # a timed-out command: the receiver may already have applied it.
+    failed = CACHE / "volume-failed"
+    if time.monotonic() - queued > .45:
+        return
+    if failed.exists():
+        if time.time() - failed.stat().st_mtime < 30:
+            return
+        failed.unlink(missing_ok=True)
+    method = "volumeUp" if kind == "volume-up" else "volumeDown"
+    try:
+        if call("com.webos.audio/" + method).get("returnValue"):
+            return
+    except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
+        pass
+    failed.touch()
+    print("Audio command failed, returning volume keys to LG", flush=True)
+
+
 def run():
     os.umask(0o077)
     CACHE.mkdir(exist_ok=True, mode=0o700)
@@ -196,6 +216,9 @@ def run():
         for path in requests.glob(pattern):
             path.unlink()
     volume_marker = None
+    (CACHE/"volume-failed").unlink(missing_ok=True)
+    (CACHE/"running.json").unlink(missing_ok=True)
+    audio_jobs = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     camera_marker = None
     jobs = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     idle_jobs = concurrent.futures.ThreadPoolExecutor(max_workers=1)
@@ -365,6 +388,8 @@ def run():
                 return
             if asleep or native_marker.exists() or not STATE.is_file():
                 return
+            if kind in ("volume-up", "volume-down"):
+                audio_jobs.submit(adjust_volume, kind, time.monotonic())
             if saver_token:
                 if kind not in ("none", "prepare"):
                     (requests/(saver_token+".wake")).touch()
@@ -500,7 +525,9 @@ def run():
                             connect_relay()
                         for _, _, event_type, code, value in EVENT.iter_unpack(events):
                             if event_type == 1 and value == 1 and code in RELAY_KEYS:
-                                from home_remote import mapping
+                                from home_remote import HOME as HOME_KEY, mapping, notice_key
+                                if code in (183, 184) and notice_key(HOME_KEY, probe=code == 183):
+                                    continue
                                 enabled,actions = mapping("home")
                                 if code == 183:
                                     if enabled and any(v in ("home","recents") for v in actions): action("prepare")
@@ -564,7 +591,7 @@ def run():
                         elif which == RUNNING:
                             ids = [v["id"] for v in reply.get("running", []) if external(v.get("id"))]
                             launcher_running = any(v.get("id")==APP for v in reply.get("running", []))
-                            publish(CACHE/"running.json", {"apps": ids})
+                            publish(CACHE/"running.json", {"apps": ids, "launcher": launcher_running})
                         elif which == SETTINGS:
                             defaults = reply.get("settings", {}).get("defaultApps")
                             if isinstance(defaults, dict) and not defaults.get("home") and STATE.exists():
@@ -613,6 +640,7 @@ def run():
                 p.terminate()
                 p.wait()
             jobs.shutdown(wait=True)
+            audio_jobs.shutdown(wait=True)
             idle_jobs.shutdown(wait=True)
 
 

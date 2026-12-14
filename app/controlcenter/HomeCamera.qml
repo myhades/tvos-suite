@@ -3,6 +3,7 @@ import "../design/materials/MaterialStyles.js" as Styles
 import "../design/materials/BackdropRegion.js" as Region
 import "../design/materials"
 import "../ui"
+import "../design/focus"
 import "../design/motion/Curves.js" as Curves
 import "CameraMotion.js" as Motion
 import "../shelf/ShelfMotion.js" as ShelfMotion
@@ -10,6 +11,9 @@ import "../shelf/ShelfMotion.js" as ShelfMotion
 Item {
     id: viewer
     property Item center
+    property Item preparedStill
+    property bool fromDoorbell: false
+    property real focusScale: 1
     property point tileOrigin
     property real tileWidth
     property real tileOpacity
@@ -30,6 +34,8 @@ Item {
     property int snapshotTicket: 0
     property int turnDirection: 0
     property real turnProgress: 1
+    property real turnBadgeOpacity: 1
+    property var outgoingBadges: null
     function step(direction) {
         if (expanded || turn.running && turnProgress < .82 || waitingStep || center.cameraChoices < 2) return;
         waitingStep = direction;
@@ -45,6 +51,8 @@ Item {
         waitingStep = 0;
         if (!direction || !center.opened || center.page !== "home") return;
         oldIndex = center.cameraIndex;
+        turn.initialOpacity = turnBadgeOpacity;
+        outgoingBadges = turnBadgeOpacity > 0 ? frame.currentBadges() : null;
         outgoingStill = still;
         outgoingSource = imageSource.toString();
         turnDirection = direction;
@@ -57,9 +65,13 @@ Item {
     Timer {
         id: turn; interval: 8; repeat: true
         property double started: 0
+        property real initialOpacity: 1
         onTriggered: {
             var timing = ShelfMotion.manualPage;
-            viewer.turnProgress = Curves.progressAt(timing, (Date.now() - started)/timing.duration);
+            var elapsed = Date.now() - started;
+            viewer.turnProgress = Curves.progressAt(timing, elapsed/timing.duration);
+            viewer.turnBadgeOpacity = Motion.badgeVisibility(elapsed, initialOpacity);
+            if (viewer.outgoingBadges && elapsed >= Motion.badgeExit.duration) viewer.outgoingBadges = null;
             if (viewer.turnProgress >= 1) {
                 stop();
                 viewer.turnDirection = 0;
@@ -68,9 +80,36 @@ Item {
             }
         }
     }
+    readonly property int cameraCount: center ? center.cameraChoices : 0
+    readonly property int columns: cameraCount > 4 ? 3 : 2
+    property int gridIndex: 0
+    onCameraCountChanged: gridIndex=Math.min(gridIndex,Math.max(0,cameraCount-1))
+    readonly property var host: center.cameraHost
+    readonly property bool inGrid: layout==="grid" || gridBackdrop>0
+    readonly property Item currentSlot: center.cameraIndex < slots.count ? slots.itemAt(center.cameraIndex) : null
+    readonly property rect gridTarget: currentSlot ? currentSlot.bounds :
+        Motion.gridRect(width,height,center.cameraIndex,columns,1)
+    function highlight(index) {
+        if (index < 0 || index >= center.cameraChoices || flight.running) return;
+        if (gridIndex !== index && host) host.cameraFocusSound((index % columns + .5)/columns);
+        gridIndex = index;
+    }
+    function choose(index) {
+        if (flight.running || mode!=="grid" || index >= center.cameraChoices) return;
+        highlight(index);
+        if (index !== center.cameraIndex) center.cameraStep(index-center.cameraIndex);
+        // A camera with no nearby accessories has one fewer button.
+        action=hasAccessories ? 1 : 0;
+        transition("full",Motion.enlargeGrid);
+    }
+    function focusButton(index) {
+        if (index === action || mode !== "full" || flight.running) return;
+        action=index;
+        if (host) host.cameraFocusSound(.84);
+    }
     readonly property rect tile: Qt.rect(tileOrigin.x,tileOrigin.y,tileWidth,tileWidth*9/16)
     readonly property rect destination: layout==="tile" ? tile : layout==="pip" ? Motion.pinRect(width,height,center.pinCorner) :
-        layout==="grid" ? Qt.rect(width*.053,height*.043,width*.435,height*.435) : Qt.rect(0,0,width,height)
+        layout==="grid" ? gridTarget : Qt.rect(0,0,width,height)
     readonly property rect surface: travel===1 ? destination : Qt.rect(
         Motion.mix(departure.x,destination.x,travel), Motion.mix(departure.y,destination.y,travel),
         Motion.mix(departure.width,destination.width,travel), Motion.mix(departure.height,destination.height,travel))
@@ -80,11 +119,18 @@ Item {
     readonly property bool expanded: mode!=="tile" || travel<1
     readonly property real panelVisibility: layout==="tile" ? (flight.running ? travel : 1) :
         layout==="full" && !returningFromPin && initialChrome===0 && initialGrid===0 && flight.running ? Math.max(0,1-travel*5) : 0
-    readonly property var actions: [
-        {name:"Nearby Accessories", glyph:"camera-accessories"},
-        {name:"All Cameras", glyph:"camera-grid"}
-    ].concat(center.canPinCamera ? [{name:"Picture in Picture", glyph:"camera-pip"}] : [])
-    onActionsChanged: action = Math.min(action, actions.length - 1)
+    readonly property bool hasAccessories: center.cameraAccessories.length > 0
+    readonly property var actions: {
+        var items = [];
+        if (hasAccessories) items.push({name:"Nearby Accessories", glyph:"camera-accessories"});
+        items.push({name:"All Cameras", glyph:"camera-grid"});
+        if (center.canPinCamera) items.push({name:"Picture in Picture", glyph:"camera-pip"});
+        return items;
+    }
+    onActionsChanged: {
+        action = Math.min(action, actions.length - 1);
+        if (!hasAccessories && mode === "accessories") mode = "full";
+    }
     function transition(target, path, requestedAt, origin) {
         var started=requestedAt || Date.now(), current=origin || surface, oldChrome=origin ? 0 : chrome, oldGrid=origin ? 0 : gridBackdrop;
         flight.stop();
@@ -102,16 +148,20 @@ Item {
         center.cameraOpened();
     }
     function close() {
+        pinLeadIn.stop();
         if (layout!=="tile" && mode!=="pinned") transition("tile",Motion.contract);
     }
     function selectAction(index) {
         if (flight.running || index < 0 || index >= actions.length) return;
         action=index;
-        if (index===0) {
-            accessoryList.currentIndex = 0;
+        if (actions[index].glyph === "camera-accessories") {
+            accessories.reset();
             mode="accessories";
         }
-        else if (index===1) transition("grid",Motion.contract);
+        else if (actions[index].glyph === "camera-grid") {
+            gridIndex=center.cameraIndex;
+            transition("grid",Motion.shrinkGrid);
+        }
         else {
             pinLeadIn.due=Date.now()+417;
             mode="pinHandoff"; pinStill=null;
@@ -132,18 +182,24 @@ Item {
             else if (mode==="grid") transition("full",Motion.enlargeGrid);
             else mode="full";
         } else if (okay && !repeat && !flight.running) {
-            if (mode==="grid") transition("full",Motion.enlargeGrid);
+            if (mode==="grid") choose(gridIndex);
             else if (mode==="accessories") {
-                var accessory = center.cameraAccessories[accessoryList.currentIndex];
-                if (accessory && typeof accessory.on === "boolean") center.accessoryRequested(accessory.id);
+                accessories.activate();
             }
             else selectAction(action);
+        } else if (mode==="grid") {
+            if (key===Qt.Key_Left && gridIndex%columns) highlight(gridIndex-1);
+            else if (key===Qt.Key_Right && gridIndex%columns < columns-1) highlight(gridIndex+1);
+            else if (key===Qt.Key_Up) highlight(gridIndex-columns);
+            else if (key===Qt.Key_Down && (Math.floor(gridIndex/columns)+1)*columns < center.cameraChoices)
+                highlight(Math.min(gridIndex+columns,center.cameraChoices-1));
         } else if (mode==="accessories") {
-            if (key===Qt.Key_Up || key===Qt.Key_Left) accessoryList.decrementCurrentIndex();
-            else if (key===Qt.Key_Down || key===Qt.Key_Right) accessoryList.incrementCurrentIndex();
+            if (key===Qt.Key_Left) accessories.move(-1);
+            else if (key===Qt.Key_Right) accessories.move(1);
+            else if (key===Qt.Key_Down) mode="full";
         } else if (mode==="full" && !flight.running) {
-            if (key===Qt.Key_Left) action=Math.max(0,action-1);
-            else if (key===Qt.Key_Right) action=Math.min(actions.length-1,action+1);
+            if (key===Qt.Key_Left) focusButton(Math.max(0,action-1));
+            else if (key===Qt.Key_Right) focusButton(Math.min(actions.length-1,action+1));
         }
     }
     Timer {
@@ -182,33 +238,38 @@ Item {
     // it show through on either side; the same material backs the camera grid.
     Item {
         id: frostBounds
-        readonly property bool fullGrid: viewer.layout==="grid" || (viewer.layout==="full" && viewer.initialGrid>0)
+        readonly property bool fullGrid: viewer.inGrid
         x: fullGrid ? 0 : viewer.surface.x
         y: fullGrid ? 0 : viewer.surface.y
         width: fullGrid ? viewer.width : viewer.surface.width
         height: fullGrid ? viewer.height : viewer.surface.height
         clip: true
-        opacity: Math.min(1,(viewer.chrome+viewer.gridBackdrop)*2)
-        visible: opacity>0
+        opacity: fullGrid && viewer.layout==="tile" ? viewer.gridBackdrop : Math.min(1,(viewer.chrome+viewer.gridBackdrop)*2)
+        // Avoid exposing a rectangular backdrop around an opaque, rounded frame.
+        visible: opacity > 0 && (fullGrid || frame.needsBackdrop)
         Loader {
-            active: !!viewer.center.scene && (frostBounds.visible ||
-                viewer.center.opened && viewer.center.page==="home" && viewer.center.row===0)
+            active: (!!viewer.center.cameraBackground || !!viewer.center.scene) && frostBounds.visible
             x: -frostBounds.x; y: -frostBounds.y; width:viewer.width; height:viewer.height
-            sourceComponent: viewer.center.sampledBackground ? sampledFrost : homeFrost
+            sourceComponent: viewer.center.cameraBackground || !viewer.center.sampledBackground ? homeFrost : sampledFrost
         }
         Component {
             id: homeFrost
-            MaterialBlur { scene: viewer.center.scene; material: Styles.cameraBackdrop }
+            MaterialBlur { scene: viewer.center.cameraBackground || viewer.center.scene; material: Styles.cameraBackdrop }
         }
-        Rectangle { anchors.fill: parent; visible: !viewer.center.scene; color: "#bb333333" }
+        Rectangle { anchors.fill: parent; visible: !viewer.center.scene && !viewer.center.cameraBackground; color: "#29292b" }
+        Rectangle { anchors.fill: parent; color: "black"; opacity: frostBounds.fullGrid ? .35 : 0 }
         Component {
             id: sampledFrost
             Item {
                 ShaderEffectSource {
                     id: sampledArt
-                    sourceItem: viewer.center.scene; sourceRect: Region.field
+                    sourceItem: viewer.center.scene
+                    // The external probe only covers the upper-right field. Crop to
+                    // the screen aspect before blurring instead of stretching it.
+                    sourceRect: Qt.rect(Region.field.x,Region.field.y+(Region.field.height-Region.field.width*9/16)/2,
+                                        Region.field.width,Region.field.width*9/16)
                     readonly property int columns: sourceItem && sourceItem.fieldColumns || Region.columns
-                    textureSize: Region.grid(columns); smooth: true; visible: false
+                    textureSize: Qt.size(columns,Math.round(columns*9/16)); smooth: true; visible: false
                 }
                 BlurPass {
                     id: reduced; inputTexture: sampledArt; spread: Styles.cameraBackdrop.spread
@@ -223,6 +284,71 @@ Item {
         }
     }
 
+    Item {
+        id: peers
+        anchors.fill: parent
+        readonly property real defocus: viewer.layout==="full" && viewer.initialGrid>0 ?
+                                         Math.min(1,viewer.travel*3) : 0
+        opacity: viewer.gridBackdrop * (1-defocus)
+        Repeater {
+            id: slots
+            model: viewer.inGrid ? viewer.center.cameraChoices : 0
+            delegate: Item {
+                id: slot
+                readonly property var device: viewer.center.cameraDevices[index] || null
+                readonly property var snapshot: !device ? ({}) : device.snapshot || viewer.host.cameraSnapshots[device.id] || ({})
+                readonly property rect bounds: Motion.gridRect(viewer.width,viewer.height,index,viewer.columns,lift.amount)
+                x: bounds.x; y: bounds.y; width: bounds.width; height: bounds.height
+                z: lift.amount
+                PosterFocusMotion {
+                    id: lift
+                    focused: viewer.gridIndex===index
+                    Component.onCompleted: { stop(); amount=focused ? 1 : 0; }
+                }
+                Shadow {
+                    x: -blur; y: -blur+dy
+                    shapeW: slot.width; shapeH: slot.height; radius: 32
+                    blur: 55; dy: 17; strength: .32; opacity: lift.amount
+                }
+                CameraFrame {
+                    anchors.fill: parent; corner: 32; bottomBadges: true
+                    visible: index !== viewer.center.cameraIndex
+                    videoFeed: visible ? viewer.center.gridFeed(index) : null
+                    cameraName: slot.device ? slot.device.title : ""
+                    cameraSymbol: slot.device ? slot.device.symbol || "" : ""
+                    imageSource: slot.snapshot.url || ""
+                    snapshotTime: Number(slot.snapshot.timestamp || 0)
+                    matte: "#30000000"
+                }
+                MouseArea {
+                    anchors.fill: parent; hoverEnabled: viewer.center.pointerEnabled
+                    onPositionChanged: viewer.highlight(index)
+                    onClicked: viewer.choose(index)
+                }
+            }
+        }
+    }
+    Loader {
+        anchors.fill: parent
+        active: viewer.gridBackdrop > 0 && peers.defocus > 0
+        opacity: viewer.gridBackdrop * peers.defocus
+        sourceComponent: Item {
+            ShaderEffectSource {
+                id: peerArt
+                sourceItem: peers; visible: false; smooth: true
+                textureSize: Qt.size(480,270)
+            }
+            BlurPass {
+                id: soft
+                inputTexture: peerArt; textureSize: Qt.size(240,135)
+                spread: 1.5 * peers.defocus
+            }
+            BlurPass {
+                anchors.fill: parent; visible: true; up: true
+                inputTexture: soft; textureSize: peerArt.textureSize; spread: 1.5 * peers.defocus
+            }
+        }
+    }
     Shadow {
         x: viewer.surface.x - blur; y: viewer.surface.y - blur + dy
         shapeW: viewer.surface.width; shapeH: viewer.surface.height; radius: 40
@@ -232,30 +358,35 @@ Item {
     }
     Item {
         id: card
+        z: 2
         x:viewer.surface.x; y:viewer.surface.y; width:viewer.surface.width; height:viewer.surface.height
         clip: true
         CameraFrame {
             id: frame; anchors.fill:parent
+            preparedStill: viewer.preparedStill
             corner: viewer.layout==="pip" ? 22*viewer.travel :
-                (viewer.returningFromPin ? 22 : 40)*(1-viewer.chrome)
+                (viewer.inGrid ? 32 : viewer.returningFromPin ? 22 : viewer.fromDoorbell ? viewer.tileWidth * .1 : 40)*(1-viewer.chrome)
             matte: viewer.layout==="pip" ? Qt.rgba(0,0,0,viewer.travel) : Qt.rgba(0,0,0,.18*(1-viewer.chrome))
-            selected: !flight.running && viewer.mode==="grid"
             cameraName:viewer.center.cameraName; videoFeed:viewer.center.cameraFeed; imageSource:viewer.imageSource
             snapshotTime: viewer.center.snapshotTime
             cameraSymbol: viewer.center.cameraSymbol
-            outlineStrength: .28
             turnDirection: viewer.turnDirection; turnProgress: viewer.turnProgress
+            outgoingBadges: viewer.outgoingBadges
+            turnBadgeOpacity: viewer.turnBadgeOpacity
             outgoingImage: viewer.outgoingStill ? viewer.outgoingStill.url : viewer.outgoingSource
             pageCount: viewer.mode === "tile" && !flight.running ? viewer.center.cameraChoices : 0
             pageIndex: viewer.turnProgress < .5 ? viewer.oldIndex : viewer.center.cameraIndex
             onPageRequested: viewer.step(direction)
-            badgeOpacity: viewer.mode==="pip" ? 0 : 1-Math.min(1,viewer.chrome*5)
-            bottomBadges: viewer.layout==="grid"
+            badgeOpacity: viewer.mode==="pip" || (viewer.fromDoorbell && !viewer.inGrid) ? 0 : 1-Math.min(1,viewer.chrome*5)
+            bottomBadges: viewer.inGrid && viewer.layout!=="tile"
             MouseArea {
                 anchors.fill:parent; hoverEnabled: viewer.center.pointerEnabled
-                onPositionChanged: if (!viewer.expanded && viewer.center.page==="home") viewer.center.row=0
+                onPositionChanged: {
+                    if (viewer.mode==="grid") viewer.highlight(viewer.center.cameraIndex);
+                    else if (!viewer.expanded && viewer.center.page==="home") viewer.center.row=0;
+                }
                 onClicked: {
-                    if (viewer.mode==="grid" && !flight.running) viewer.transition("full",Motion.enlargeGrid);
+                    if (viewer.mode==="grid") viewer.choose(viewer.center.cameraIndex);
                     else if (!viewer.expanded) { viewer.center.row=0; viewer.open(); }
                 }
             }
@@ -269,11 +400,14 @@ Item {
             visible: opacity>0
             Rectangle {
                 anchors.bottom:parent.bottom; width:parent.width; height:parent.height*.29
+                radius: frame.corner; opacity: accessories.identityOpacity
                 gradient: Gradient { GradientStop { position:0; color:"transparent" } GradientStop { position:1; color:"#af000000" } }
             }
             // The content appears inside the expanding card, before focus settles.
             Item {
                 id: identity
+                visible: opacity>0
+                opacity: accessories.identityOpacity
                 anchors.left:parent.left; anchors.leftMargin:parent.width*.051
                 anchors.bottom:parent.bottom; anchors.bottomMargin:parent.height*.052
                 width:parent.width*.58; height:108
@@ -293,7 +427,7 @@ Item {
                 Row {
                     x:title.x; anchors.bottom:parent.bottom; spacing:18
                     UiText { height:38; verticalAlignment:Text.AlignVCenter; font.pixelSize:30; color:"#b3ffffff"
-                        text:Ui.text(frame.streaming ? "Streaming" : frame.hasStill ? "Snapshot" : "Unavailable") }
+                        text:Ui.text(frame.streaming ? "Streaming" : frame.hasStill ? "Snapshot" : "No Response") }
                     Rectangle {
                         visible:frame.streaming; width:live.implicitWidth+25; height:38; radius:19; color:"#ff9500"
                         UiText { id:live; anchors.centerIn:parent; text:Ui.text("LIVE"); font.pixelSize:25; font.weight:Font.DemiBold; color:"white" }
@@ -301,7 +435,9 @@ Item {
                 }
             }
             CameraButtons {
-                visible: viewer.mode!=="accessories" && !footer.hidingForPin
+                opacity: accessories.buttonsOpacity
+                visible: opacity>0 && !footer.hidingForPin
+                interactive: viewer.mode==="full" && !flight.running && opacity>0
                 anchors.right:parent.right; anchors.rightMargin:parent.width*.045
                 anchors.bottom:parent.bottom; anchors.bottomMargin:parent.height*.06
                 transformOrigin:Item.BottomRight; scale:.85+.15*viewer.chrome; spacing:16
@@ -311,69 +447,15 @@ Item {
                 actions:viewer.actions
                 selectedIndex:viewer.mode==="full" && !flight.running ? viewer.action : -1
                 pointerEnabled:viewer.center.pointerEnabled && !flight.running
-                onHovered: function(index) { viewer.action=index; }
+                onHovered: function(index) { viewer.focusButton(index); }
                 onActivated: function(index) { viewer.selectAction(index); }
             }
-            Rectangle {
-                visible:viewer.mode==="accessories"
-                anchors.right:parent.right; anchors.bottom:parent.bottom; anchors.margins:55
-                width:360; height:68 + 18 + Math.min(accessoryList.count, 5)*62; radius:36; color:"#e0303033"
-                UiText {
-                    x:24; y:19; width:parent.width-48; text:Ui.text("Nearby Accessories")
-                    color:"white"; font.pixelSize:25; font.weight:Font.DemiBold; elide:Text.ElideRight
-                }
-                UiText {
-                    visible:!accessoryList.count; x:24; y:51; text:Ui.text("None")
-                    color:"#b3ffffff"; font.pixelSize:20
-                }
-                ListView {
-                    id: accessoryList
-                    x:12; y:62; width:parent.width-24; height:Math.min(count,5)*62
-                    clip:true; model:viewer.center.cameraAccessories.length
-                    boundsBehavior:Flickable.StopAtBounds
-                    delegate: Item {
-                        width:accessoryList.width; height:62
-                        property var accessory:viewer.center.cameraAccessories[index] || ({})
-                        readonly property bool powered:accessory.on === true
-                        readonly property bool available:typeof accessory.on === "boolean"
-                        readonly property bool selected:ListView.isCurrentItem
-                        Rectangle {
-                            anchors.fill:parent; anchors.margins:3; radius:26
-                            color:selected ? (parent.powered ? accessory.fill : "#f3f4f4") :
-                                (parent.powered ? "#8c444247" : "#5968676b")
-                            opacity:!parent.available && !selected ? .6 : 1
-                        }
-                        Item {
-                            id: accessoryIcon
-                            x:17; anchors.verticalCenter:parent.verticalCenter; width:28; height:30
-                            readonly property bool colored: parent.powered && !selected && !!accessory.hasNativeStates
-                            HomeSymbol {
-                                anchors.fill:parent; visible:!parent.colored
-                                symbol:parent.parent.powered && accessory.hasNativeStates ?
-                                    accessory.symbol + "-on-white" : accessory.symbol || ""
-                                ink:selected ? (parent.parent.powered ? accessory.ink : "#151515") :
-                                    (parent.parent.powered ? accessory.fill : "white")
-                            }
-                            Image {
-                                anchors.fill:parent; visible:parent.colored; fillMode:Image.PreserveAspectFit
-                                source:visible ? Qt.resolvedUrl("../../assets/ui/home-symbols/" + accessory.symbol + "-on.png") : ""
-                                smooth:true
-                            }
-                        }
-                        UiText {
-                            x:accessoryIcon.x+accessoryIcon.width+14; width:parent.width-x-14
-                            anchors.verticalCenter:parent.verticalCenter; text:accessory.title || ""; elide:Text.ElideRight
-                            textFormat:Text.PlainText; font.pixelSize:25
-                            color:selected ? (parent.powered ? accessory.ink : "#151515") : "white"
-                        }
-                        Accessible.role:Accessible.Button; Accessible.name:accessory.title || ""
-                        MouseArea {
-                            anchors.fill:parent; hoverEnabled:viewer.center.pointerEnabled
-                            onPositionChanged:accessoryList.currentIndex=index
-                            onClicked:if (parent.available) viewer.center.accessoryRequested(accessory.id)
-                        }
-                    }
-                }
+            NearbyAccessories {
+                id: accessories
+                anchors.fill: parent
+                cameraView: viewer
+                picture: frame.picture
+                pictureReady: frame.streaming || frame.hasStill
             }
         }
     }

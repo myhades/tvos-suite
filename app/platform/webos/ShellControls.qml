@@ -32,7 +32,7 @@ WebOSWindow {
     FolderListModel {
         id: commands
         folder: 'file:///tmp/tvos-suite-app-frames/commands'
-        nameFilters: ['*.center', '*.camera-key', '*.saver', '*.wake', '*.native-saver', '*.native-saver-time']
+        nameFilters: ['*.notice-key', '*.center', '*.camera-key', '*.saver', '*.wake', '*.native-saver', '*.native-saver-time']
         showDirs: false
         onCountChanged: Qt.callLater(overlay.deliver)
         onStatusChanged: if (status === FolderListModel.Ready) Qt.callLater(overlay.deliver)
@@ -42,10 +42,19 @@ WebOSWindow {
             if (commands.get(i,'fileName') === token) return true;
         return false;
     }
+    property string lastNoticeKey: ""
+    readonly property var noticeKeys: ({home:Qt.Key_Home, back:Qt.Key_Back, ok:Qt.Key_Return,
+                                       left:Qt.Key_Left, right:Qt.Key_Right, up:Qt.Key_Up, down:Qt.Key_Down})
     function deliver() {
         if (!home) return;
         home.nativeSaverActive = hasCommand('active.native-saver');
         for (var i = 0; i < commands.count; ++i) {
+            var press = /^([a-f0-9]+)\.(\d+)\.(\w+)\.notice-key$/.exec(commands.get(i,'fileName'));
+            if (press && press[2] > lastNoticeKey && noticeKeys[press[3]]) {
+                lastNoticeKey = press[2];
+                if (Date.now() - Number(press[2])/1000000 < 2000)
+                    home.noticeKey(press[1], noticeKeys[press[3]], false);
+            }
             var timer = /^(\d+)\.native-saver-time$/.exec(commands.get(i,'fileName'));
             if (timer) home.nativeSaverMinutes = Number(timer[1]);
         }
@@ -189,6 +198,10 @@ WebOSWindow {
         anchors.fill: parent
         focus: true
         Keys.onPressed: {
+            if (overlay.home.noticeKey("",event.key,event.isAutoRepeat)) {
+                event.accepted = true;
+                return;
+            }
             if (overlay.saverMounted) {
                 if (!event.isAutoRepeat) overlay.home.wakeScreenSaver();
             } else if (overlay.pinMounted) {
@@ -202,6 +215,7 @@ WebOSWindow {
             event.accepted=true;
         }
         Keys.onReleased: {
+            if (overlay.home.doorbellExpanded) { event.accepted=true; return; }
             if (overlay.pinMounted) overlay.home.externalCenterKey(event.key,event.isAutoRepeat,true);
             else if (!overlay.saverMounted && !overlay.waitingForFrame && overlay.home.isOk(event.key) && !event.isAutoRepeat) {
                 sampler.prioritizeInput();
@@ -231,6 +245,6 @@ WebOSWindow {
         anchors.fill: parent
         controls: controlsItem
         waitingForFrame: overlay.waitingForFrame
-        fullFrame: !!overlay.home && overlay.home.centerCameraExpanded
+        fullFrame: !!overlay.home && (overlay.home.centerCameraExpanded || overlay.home.doorbellExpanded)
     }
 }

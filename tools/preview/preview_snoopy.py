@@ -60,10 +60,13 @@ class SnoopyPreview(QObject):
             return {}
         return package_state(self.cache, key, key in self.jobs, key in self.removing or "base" in self.removing)
 
-    def scenes(self, clock=None, rng=None):
+    def schedule(self, clock=None, rng=None):
         # Both renderer workers use the same decisions, including transitions.
         return SnoopySchedule(assets(self.cache,"base"), lambda: playable_movies(self.cache),
-                              self.scene_history, clock, rng).scenes()
+                              self.scene_history, clock, rng)
+
+    def scenes(self, clock=None, rng=None):
+        return self.schedule(clock, rng).scenes()
 
     def _start(self,key):
         job=threading.Event()

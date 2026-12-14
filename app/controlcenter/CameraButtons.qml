@@ -1,6 +1,4 @@
 import QtQuick 2.9
-import "../design/materials"
-import "../design/materials/MaterialStyles.js" as Styles
 import "../ui"
 
 Row {
@@ -24,26 +22,11 @@ Row {
         return Qt.rect(top.x, top.y, bottom.x - top.x, bottom.y - top.y);
     }
 
-    ShaderEffectSource {
-        id: rawPicture
-        visible: false; live: true; smooth: true
-        sourceItem: buttons.visible && buttons.pictureReady ? buttons.picture : null
-        sourceRect: buttons.sampleRect
-        textureSize: Qt.size(Math.max(1, Math.ceil(sourceRect.width)), Math.max(1, Math.ceil(sourceRect.height)))
-    }
-    BlurPass {
-        id: halfPicture
-        inputTexture: rawPicture
-        textureSize: Qt.size(Math.max(1, Math.ceil(rawPicture.textureSize.width / 2)),
-                             Math.max(1, Math.ceil(rawPicture.textureSize.height / 2)))
-        spread: Styles.control.blurSpread
-    }
-    BlurPass {
-        id: softPicture
-        inputTexture: halfPicture
-        textureSize: rawPicture.textureSize
-        up: true
-        spread: Styles.control.blurSpread
+    CameraBackdrop {
+        id: backdrop
+        picture: buttons.picture
+        pictureReady: buttons.pictureReady
+        sampleRect: buttons.sampleRect
     }
 
     Repeater {
@@ -62,13 +45,15 @@ Row {
                 anchors.fill: parent
                 start: { buttons.sampleRect; button.scale; return mapToItem(buttons.picture, 0, 0); }
                 end: { buttons.sampleRect; button.scale; return mapToItem(buttons.picture, width, height); }
-                sharp: rawPicture
-                soft: softPicture
+                sharp: backdrop.sharp
+                soft: backdrop.soft
                 sampleRect: buttons.sampleRect
                 sampleMix: buttons.pictureReady ? 1 : 0
                 blurProgress: 1
-                sampled: true
-                scrim: Qt.vector3d(0, 0, 1)
+                // This texture is the camera itself. The overlay transmission
+                // correction would blend the footer gradient into the rim twice.
+                sampled: false
+                rimVisibility: 0.65 * (1 - button.focusAmount)
                 focusAmount: button.focusAmount
             }
             HomeSymbol {

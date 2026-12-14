@@ -41,7 +41,7 @@ def draws(rng, *pools):
 
 
 def conditions(context):
-    return {"timeOfDay": {context.period}, "routine": context.routines,
+    return {"timeOfDay": {context.period}, "routine": context.routines, "weather": context.weather,
             "sceneLocation": {"backyard"}, "calendar": context.events, "hourlyEvent": context.hourly}
 
 
@@ -167,7 +167,8 @@ class CharacterPicker:
 
 
 class SnoopySchedule:
-    def __init__(self, base, movies, history, clock=None, rng=None):
+    def __init__(self, base, movies, history, clock=None, rng=None, environment=None):
+        self.environment = environment
         self.base = base
         self.sprites = {path.stem for path in base.glob("*.mov")}
         self.movies = movies
@@ -182,6 +183,9 @@ class SnoopySchedule:
         self.last_visitor = None
         self.same_room_films = 0
 
+    def context(self, now):
+        return SceneContext.from_time(now, self.environment)
+
     def pick_yard(self, context, previous=None):
         active = conditions(context)
         special_calendar = context.events - {"anyDay", context.season, "baseballSeason", "soccerSeason",
@@ -191,10 +195,10 @@ class SnoopySchedule:
             tags = room["tags"]
             if key not in self.sprites or not matches(tags, active):
                 continue
-            score = 3 if special_calendar.intersection(tags.get("calendar", ())) else \
-                    2 if tags.get("calendar") else 1 if tags else 0
+            score = (bool(special_calendar.intersection(tags.get("calendar", ()))),
+                     bool(tags.get("weather")), bool(tags.get("calendar")), bool(tags))
             candidates.append((score, key))
-        best = max((score for score, _ in candidates), default=0)
+        best = max((score for score, _ in candidates), default=None)
         choices = [key for score, key in candidates if score == best]
         if (not previous or len(choices) <= 1) and context.centerpiece in choices:
             key = context.centerpiece
@@ -211,7 +215,7 @@ class SnoopySchedule:
         used = set()
         layers, sounds = [], []
         for start in slots:
-            context = SceneContext.from_time(start_time + timedelta(seconds=start/FPS))
+            context = self.context(start_time + timedelta(seconds=start/FPS))
             active = conditions(context)
             candidates = []
             for key, visitor in CATALOG["visitors"].items():
@@ -264,7 +268,7 @@ class SnoopySchedule:
         return [{"clips": fallback, "keepRoom": fallback[1] not in ("101_TM001_Reveal", "104_TM007_Reveal")}]
 
     def movie(self, yard, *, opening=False):
-        context = SceneContext.from_time(self.clock())
+        context = self.context(self.clock())
         active = conditions(context)
         available = []
         contextual = []
@@ -294,7 +298,7 @@ class SnoopySchedule:
 
         incoming = yard
         end = film.get("effectiveEndSeconds") or frames(folder/(title+".mov"))/FPS
-        arrival_context = SceneContext.from_time(context.now + timedelta(seconds=end))
+        arrival_context = self.context(context.now + timedelta(seconds=end))
         if opening or not option["keepRoom"]:
             incoming = self.pick_yard(arrival_context, None if opening else yard)
             self.same_room_films = 0
@@ -330,7 +334,7 @@ class SnoopySchedule:
             if remaining <= TAIL_FRAMES:
                 yield self.rest_tail(yard, pose, remaining, visitors, returning)
                 break
-            context = SceneContext.from_time(self.clock())
+            context = self.context(self.clock())
             kind, action, event = characters.pick(context, yard, pose, self.sprites)
             if action is None:
                 length = frames(base/(pose+".mov"))
@@ -367,7 +371,7 @@ class SnoopySchedule:
         return BASE if returning else pose
 
     def scenes(self):
-        room_context = SceneContext.from_time(self.clock())
+        room_context = self.context(self.clock())
         yard = self.pick_yard(room_context)
         intro = self.movie(yard, opening=True)
         if intro:
@@ -378,7 +382,7 @@ class SnoopySchedule:
         reset_mix = True
         while True:
             # Only leave the resting pose when there is a movie to wipe to.
-            context = SceneContext.from_time(self.clock())
+            context = self.context(self.clock())
             returning = any(self.transition_options(context, title, item["transition"])
                             for _, title, item in self.movies())
             pose = yield from self.residency(yard, pose, seconds, returning, reset_mix)
@@ -394,8 +398,8 @@ class SnoopySchedule:
                         room_context = arrival
                     continue
             reset_mix = False
-            context = SceneContext.from_time(self.clock())
-            if (context.period, context.events) != (room_context.period, room_context.events):
+            context = self.context(self.clock())
+            if (context.period, context.events, context.weather) != (room_context.period, room_context.events, room_context.weather):
                 incoming = self.pick_yard(context)
                 if incoming != yard:
                     yield yard_transition(self.base, pose, yard, incoming)

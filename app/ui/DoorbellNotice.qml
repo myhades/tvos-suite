@@ -7,6 +7,8 @@ import "../design/materials/GlassLighting.js" as Lighting
 
 Item {
     id: card
+    property string buttonHint: "LG Magic Remote"
+    property bool enlarged: false
     property url camera
     property Item preparedThumbnail
     readonly property Item thumbnailTexture: preparedThumbnail || feed
@@ -34,7 +36,7 @@ Item {
 
     CameraStream {
         id: localFeed
-        width: card.width; height: card.videoHeight
+        width: card.enlarged ? 1920 : card.width; height: width * 9 / 16
         endpoint: card.stream
         nativePlayer: card.playerComponent
         requirePresentedFrame: true
@@ -123,24 +125,61 @@ Item {
             fillMode: Image.PreserveAspectFit; smooth: true; mipmap: true
         }
         Column {
-            x: 78; width: parent.width - x - 20; anchors.verticalCenter: parent.verticalCenter
+            x: 78; width: parent.width - x - 20
+            // Optical line centres in the 72 px footer are 23.5 and 49 px.
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.verticalCenterOffset: 2
             UiText {
                 width: parent.width; text: card.title; elide: Text.ElideRight
-                color: 'white'; font.pixelSize: 20; font.weight: Font.DemiBold
+                color: 'white'; font.pixelSize: 21; font.weight: Font.Bold
             }
             Row {
                 id: hint
                 // The doorbell's keycap and instruction have equal contrast in the reference frame.
-                readonly property color ink: '#69ffffff'
-                spacing: Ui.language.indexOf('zh') === 0 ? 3 : 5
-                UiText { text: card.instruction[0].trim(); color: hint.ink; font.pixelSize: 20 }
-                Image {
+                readonly property color ink: card.sceneSource ? '#9effffff' : '#69ffffff'
+                spacing: Ui.language.indexOf('zh') === 0 ? 3 : 6
+                UiText { text: card.instruction[0].trim(); color: hint.ink; font.pixelSize: 22 }
+                Item {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 20.5; height: width; opacity: hint.ink.a
-                    source: RemoteButtons.sourceFor('expandDoorbell')
-                    fillMode: Image.PreserveAspectFit; smooth: true; mipmap: true
+                    width: 21; height: width
+                    Image {
+                        id: keyArtwork
+                        visible: false
+                        source: RemoteButtons.hintSource('expandDoorbell', card.buttonHint)
+                        smooth: true
+                    }
+                    ShaderEffect {
+                        // Allow the outer antialiasing ramp to extend past the layout box.
+                        anchors.fill: parent; anchors.margins: -2
+                        opacity: hint.ink.a
+                        visible: keyArtwork.status === Image.Ready
+                        property variant source: keyArtwork
+                        property real diameter: parent.width
+                        fragmentShader: "
+                            varying highp vec2 qt_TexCoord0;
+                            uniform sampler2D source;
+                            uniform highp float diameter;
+                            uniform lowp float qt_Opacity;
+                            void main() {
+                                highp vec2 p = (qt_TexCoord0 - 0.5) * (diameter + 4.0);
+                                highp float r = length(p);
+                                highp float disc = 1.0 - smoothstep(-0.80, 0.80, r - diameter * 0.5);
+                                highp float ink = 0.0;
+                                if (r < diameter * 0.43) {
+                                    // Integrate the original negative strokes over the pixel area.
+                                    for (int y = 0; y < 6; ++y) {
+                                        for (int x = 0; x < 6; ++x) {
+                                            highp vec2 offset = (vec2(float(x),float(y)) - 2.5) * 0.20;
+                                            ink += 1.0 - texture2D(source, 0.5 + (p + offset) / diameter).a;
+                                        }
+                                    }
+                                    ink = min(1.0, ink * (1.45 / 36.0));
+                                }
+                                gl_FragColor = vec4(vec3(1.0 - ink), 1.0) * (disc * qt_Opacity);
+                            }"
+                    }
                 }
-                UiText { text: card.instruction[1].trim(); color: hint.ink; font.pixelSize: 20 }
+                UiText { text: card.instruction[1].trim(); color: hint.ink; font.pixelSize: 22 }
             }
         }
     }

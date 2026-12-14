@@ -17,8 +17,9 @@ class Palette:
 DEFAULT = Palette((250, 184, 94, 1.0))
 
 
-def choose_palette(scene, context, seed, *, weather=(), excluded=()):
-    conditions = {"timeOfDay": {context.period}, "calendar": context.events, "weather": set(weather)}
+def choose_palette(scene, context, seed, *, weather=None, excluded=()):
+    conditions = {"timeOfDay": {context.period}, "calendar": context.events,
+                  "weather": context.weather if weather is None else set(weather)}
     # Linked palettes take precedence. Weather palettes have no scene ID.
     pool = [entry for entry in PALETTES if scene in entry["scenes"]]
     if not pool:
@@ -28,6 +29,7 @@ def choose_palette(scene, context, seed, *, weather=(), excluded=()):
     )]
     if not matches:
         return DEFAULT
+    matches = [entry for entry in matches if "weather" in entry["when"]] or matches
 
     # Preserve the chosen color through the idle/film handoff. A different
     # session can pick another authored variant from the same eligible set.

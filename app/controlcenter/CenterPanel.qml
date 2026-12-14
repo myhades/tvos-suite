@@ -8,7 +8,7 @@ Item {
     property string pageName
     readonly property int contentHeight: pageName==='controls' ? 432 : pageName==='profile' ? 560 :
                                          pageName==='timer' ? center.timerChoices.length*90-10 :
-                                         pageName==='home' ? (center.hasHomeCamera ? 309 : 49) + Math.ceil(Math.min(6,center.sceneCount)/2)*100 : pageName==='media' ? 288 : pageName==='audio' ? Math.max(96,center.device.outputs.length*100-4) : 80
+                                         pageName==='home' ? center.sceneTop + Math.ceil(Math.min(6,center.sceneCount)/2)*100 : pageName==='media' ? 288 : pageName==='audio' ? Math.max(96,center.device.outputs.length*100-4) : 80
     readonly property bool current: center.page===pageName
     property real slide: 0
     property bool ready: false
@@ -82,8 +82,10 @@ Item {
                     glyph:modelData.icon==='ethernet' && center.device.network.active==='wifi' ? 'wifi' : modelData.icon
                     timerAccent:modelData.icon==='timer' && center.device.minutes ? 1 : 0
                     label:modelData.icon==='timer' ? center.device.timerText : modelData.icon==='ethernet' ?
-                              Ui.text(center.device.network.active==='wifi' ? 'Wi-Fi' : center.device.network.active==='wired' ? 'Ethernet' : 'Network') :
+                              (center.device.network.active==='wifi' ? 'Wi-Fi' :
+                               Ui.text(center.device.network.active==='wired' ? 'Ethernet' : 'Network')) :
                               modelData.title ? Ui.text(modelData.title) : ''
+                    subtitle: glyph === 'wifi' ? center.device.network.ssid || '' : ''
                     selected: panel.current && center.row===index
                     onPointed: if (panel.current && !center.morphing) center.row=index
                     onActivated: if (panel.current && !center.morphing) center.activate()

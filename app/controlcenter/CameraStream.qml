@@ -29,6 +29,8 @@ Item {
         var component;
         if (description.transport === "jpeg-websocket" && /^wss?:/i.test(description.url))
             component = Qt.resolvedUrl("JpegSocketPlayer.qml");
+        else if (description.transport === "local-jpeg" && /^http:\/\/127\.0\.0\.1:\d+\/ui\/live\//.test(description.url))
+            component = Qt.resolvedUrl("LocalCameraPlayer.qml");
         else if (description.transport === "native" && !/^wss?:/i.test(description.url))
             component = nativePlayer;
         else return;

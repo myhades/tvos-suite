@@ -8,6 +8,7 @@ Item {
     property Item center
     property string glyph
     property string label
+    property string subtitle
     property string alternateGlyph
     property real checkLevel: 0
     property string trailingLabel
@@ -83,12 +84,12 @@ Item {
         layer.effect: CenterInk { center: button.center; sampleItem: content; motion: button.motion+button.scale; emphasis: button.emphasis }
         CenterGlyph {
             id: mark
-            // Ethernet carries its final blue in the asset. Keep only neutral artwork in the ink mask.
+            // Network symbols carry their blue in the asset, outside the neutral ink mask.
             parent: button.glyph === 'ethernet' || button.glyph==='wifi' ? button : content
-            visible: !!button.glyph && button.glyph!=='wifi' && button.glyph!=='moon'
+            visible: !!button.glyph && button.glyph!=='moon'
             scale:button.glyph==='tv-speakers' ? Math.min(1,38/Math.max(1,width,height)) : 1
             opacity: (1-button.timerAccent)*(button.alternateGlyph ? 1-button.labelBlend : 1)
-            glyph: button.glyph==='wifi' ? '' : button.glyph
+            glyph: button.glyph
             x: button.layout === 'power' || button.layout === 'round' ? (parent.width-width)/2 :
                48-8*button.listFraction-width/2
             y: button.layout === 'power' ? 40 : (parent.height-height)/2
@@ -104,19 +105,31 @@ Item {
             visible: !!button.label
             opacity: 1-button.labelBlend
             x: button.layout === 'power' || button.layout === 'center' ? 7 : button.glyph ? (86-6*button.listFraction) : 31
-            y: button.layout === 'power' ? 145 : 0
+            y: button.layout === 'power' ? 145 : button.subtitle ? parent.height/2 - 28 : 0
             width: Math.max(0, parent.width - x - (accessory.visible ? accessory.width+38 :
                        (button.layout === 'power' || button.layout === 'center') ? 7 : 12))
-            height: button.layout === 'power' ? 57 : parent.height
+            height: button.layout === 'power' ? 57 : button.subtitle ? 28 : parent.height
             text: button.label
+            textFormat: Text.PlainText
             horizontalAlignment: button.layout === 'power' || button.layout === 'center' ? Text.AlignHCenter : Text.AlignLeft
             verticalAlignment: Text.AlignVCenter
             font.weight: Font.Medium
-            font.pixelSize: button.layout === 'center' ? 30 : 24
+            font.pixelSize: button.layout === 'center' ? 30 : button.glyph === 'wifi' ? 23 : 24
             color: "white"
             wrapMode: Text.WordWrap
             elide: Text.ElideRight
             maximumLineCount: 2
+        }
+        UiText {
+            visible: !!button.subtitle
+            x: caption.x; y: caption.y + caption.height
+            width: caption.width; height: 28
+            text: button.subtitle
+            textFormat: Text.PlainText
+            font: caption.font
+            color: "white"; opacity: .55
+            verticalAlignment: Text.AlignVCenter
+            maximumLineCount: 1; elide: Text.ElideRight
         }
         UiText {
             id: accessory
@@ -229,15 +242,6 @@ Item {
                     highp float f=floor(framePosition);
                     gl_FragColor=ink*mix(coverage(f),coverage(min(f+1.0,21.0)),fract(framePosition))*qt_Opacity;
                 }"
-        }
-    }
-    Canvas {
-        visible:button.glyph==='wifi'; width:48; height:40; x:24; anchors.verticalCenter:parent.verticalCenter
-        onPaint:{
-            var ctx=getContext('2d'); ctx.clearRect(0,0,width,height); ctx.strokeStyle='#159aff'; ctx.fillStyle=ctx.strokeStyle;
-            ctx.lineWidth=4; ctx.lineCap='round';
-            [24,16,8].forEach(function(r){ctx.beginPath();ctx.arc(24,31,r,1.25*Math.PI,1.75*Math.PI);ctx.stroke();});
-            ctx.beginPath();ctx.arc(24,31,2.6,0,2*Math.PI);ctx.fill();
         }
     }
     MouseArea {

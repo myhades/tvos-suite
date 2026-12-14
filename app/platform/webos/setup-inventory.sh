@@ -46,6 +46,7 @@ else
     sh "$SNOOPY_HOOK"
 fi
 
+python3 "$APP/app/platform/webos/device_privacy.py" install || echo 'Privacy controls unavailable' >&2
 cat > "$COMPANION_HOOK" <<'EOF'
 #!/bin/sh
 bridge=/media/developer/apps/usr/palm/applications/com.myhades.tvossuite/app/platform/webos/ha_bridge.py

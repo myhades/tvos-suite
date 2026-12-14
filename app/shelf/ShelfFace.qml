@@ -9,6 +9,12 @@ import "../design/materials/Dither.js" as Dither
 PosterViewport {
     id: face
     property var homeView
+    property Item hiddenPoster
+    property real landingInk: 0
+    function focusedPoster() {
+        if (followedCard < 0) return null;
+        return cards.itemAt(followedCard + (loopBanners ? 1 : 0));
+    }
     property var scene: null
     property bool active: false
     readonly property bool wall: !!scene && scene.style === 'row'
@@ -218,6 +224,8 @@ PosterViewport {
             id: cards
             model: face.wallCount + (face.loopBanners ? 2 : 0)
             Card {
+                id: posterTile
+                opacity: face.hiddenPoster === posterTile ? face.landingInk : 1
                 readonly property int slot: face.loopBanners ? index - 1 : index
                 readonly property int itemIndex: face.loopBanners ? (slot + face.wallCount) % face.wallCount : slot
                 x: homeView.marginX + (slot < 0 ? -face.offsets[1] : face.offsets[slot]); y: face.inset ? 105 : item.shape === 'poster' ? 192 : 176

@@ -17,6 +17,7 @@ ShaderEffect {
     readonly property bool hasScene: !!sceneSource
     readonly property real spread: Styles.notification.blurScale
     readonly property real darken: Styles.notification.darken
+    readonly property real brightDarken: Styles.notification.brightDarken
     readonly property real band: Styles.notification.band
     readonly property real bend: Styles.notification.bend
     readonly property real rimGain: Styles.notification.rimGain
@@ -43,6 +44,7 @@ ShaderEffect {
         uniform highp float bend;
         uniform highp float bodyEdge;
         uniform lowp float darken;
+        uniform lowp float brightDarken;
         uniform lowp float rimGain;
         uniform lowp float bodyFrost;
         uniform lowp float qt_Opacity;
@@ -74,7 +76,10 @@ ShaderEffect {
             highp float facing = normal.y * normal.y;
             lowp float clarity = (0.10 + 0.90 * facing) * (1.0 - smoothstep(0.0, bodyEdge, d));
             lowp vec3 col = glassBody(clear, frost, texture2D(source, vec2(0.5)).rgb,
-                                      bodyFrost * (1.0 - clarity)) * (1.0 - darken);
+                                      bodyFrost * (1.0 - clarity));
+            // Compress bright fills under white text without dimming the rim.
+            lowp float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+            col *= 1.0 - mix(darken, brightDarken, smoothstep(0.36, 0.94, luma));
             lowp vec3 incident = mix(frost, clear, 0.60);
             lowp float exposure = dot(incident, vec3(0.2126, 0.7152, 0.0722));
             lowp float reflection = rimGain * (0.08 + 0.92 * facing) * (0.24 + 0.76 * sqrt(exposure));

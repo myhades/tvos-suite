@@ -218,7 +218,7 @@ Item {
                         // tvOS dims disabled action text by appearance and focus. Plain rows report progress at normal contrast.
                         readonly property real labelOpacity: !info.busy || info.plain ? 1 :
                             panel.host.light ? 0.2 : highlighted ? 0.4 : 0.3
-                        readonly property bool pressed: highlighted && !info.readOnly && (panel.current ?
+                        readonly property bool pressed: highlighted && (panel.current ?
                             pointer.pressed || panel.host.heldIndex === itemIndex : panel.departingFromPress)
                         readonly property real focusFill: rowMotion.fill
                         readonly property real outset: rowMotion.outset
@@ -226,7 +226,7 @@ Item {
                         UiText {
                             visible: !!row.info.group
                             x: 32; y: -48; text: row.info.group || ''
-                            font.weight: Font.Bold; font.pixelSize: 28
+                            font.weight: Font.Bold; font.pixelSize: 29; font.letterSpacing: 0.1
                             font.capitalization: Ui.language === 'en' || Ui.language === 'de' ? Font.AllUppercase : Font.MixedCase
                             color: panel.host.groupColor
                         }
@@ -252,7 +252,8 @@ Item {
                                 id: leading
                                 anchors.verticalCenter: parent.verticalCenter
                                 active: !!row.info.symbol || !!row.info.imageMask || !!row.info.colorChip
-                                width: active ? 55 : 0; height: 44
+                                width: !active ? 0 : row.info.imageMask ? 61 : 55
+                                height: 44
                                 sourceComponent: Item {
                                     HomeSymbol {
                                         visible: !!row.info.symbol || !!row.info.imageMask
@@ -277,7 +278,10 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 UiText {
                                     width: parent.width; text: Ui.spaced(row.info.label); elide: Text.ElideRight
-                                    font.weight: panel.page.twoLineRows || row.info.twoLine ? Font.DemiBold : Font.Medium; font.pixelSize: 38
+                                    readonly property bool twoLines: !!(panel.page.twoLineRows || row.info.twoLine)
+                                    font.weight: twoLines ? Font.DemiBold : Font.Medium
+                                    font.pixelSize: 38
+                                    font.letterSpacing: twoLines ? 0 : panel.host.labelSpacing(text)
                                     color: row.info.destructive ? (row.highlighted || panel.host.light ? '#c42629' : '#ff4f53') : row.highlighted ? 'black' : panel.host.labelColor
                                     opacity: row.labelOpacity
                                 }
@@ -302,6 +306,7 @@ Item {
                             }
                             Canvas {
                                 id: arrow
+                                antialiasing: true
                                 anchors.verticalCenter: parent.verticalCenter
                                 visible: !!(row.info.page || row.info.choices || row.info.input || row.info.disclosure); width: visible ? 24 : 0; height: 34
                                 property color ink: row.accessoryInk

@@ -1,5 +1,6 @@
-"""Home gestures on the dedicated LG Magic Remote. Other events pass straight through."""
+"""Optional button overrides on the dedicated LG Magic Remote."""
 import fcntl
+from contextlib import closing
 import hashlib
 import json
 import sqlite3
@@ -26,6 +27,23 @@ DB = (Path.home() / ".local/share/com.myhades.tvossuite/QML/OfflineStorage/Datab
       (hashlib.md5(b"tvos-suite").hexdigest() + ".sqlite"))
 
 _last_mapping = {}
+VOLUME_KEYS = {114: b"volume-down", 115: b"volume-up"}
+FRAME_DIR = Path("/tmp/tvos-suite-app-frames")
+
+
+def replace_volume():
+    # Fail open to LG when the launcher or its audio service isn't available.
+    try:
+        failed = FRAME_DIR / "volume-failed"
+        if failed.exists() and time.time() - failed.stat().st_mtime < 30:
+            return False
+        if not json.loads((FRAME_DIR / "running.json").read_text()).get("launcher"):
+            return False
+        with closing(sqlite3.connect(DB.as_uri()+"?mode=ro", uri=True, timeout=.025)) as connection:
+            row = connection.execute("SELECT v FROM kv WHERE k='prefs'").fetchone()
+        return bool(row and json.loads(row[0]).get("replaceVolumeSlider") is True)
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError):
+        return False
 
 
 def mapping(button):
@@ -120,6 +138,33 @@ def supports_remote(source, output):
     return True
 
 
+BACK = 412  # LG IR_KEY_BACK: XKB 420 minus 8
+
+
+NOTICE_KEYS = {HOME: "home", BACK: "back", 103: "up", 108: "down", 105: "left",
+               106: "right", 28: "ok", 352: "ok"}
+
+
+def notice_key(code, directory=Path("/tmp/tvos-suite-app-frames"), *, probe=False):
+    marker = directory / "notice-active"
+    try:
+        if not 0 <= time.time() - marker.stat().st_mtime < 2:
+            return False
+        token, _, mode = marker.read_text(encoding="ascii").partition(":")
+        if code != BACK and mode != "full" and not (code == HOME and mode == "door"):
+            return False
+        if not 1 <= len(token) <= 32 or any(ch not in "0123456789abcdef" for ch in token):
+            return False
+        if probe:
+            return True
+        # Leave the heartbeat intact so a second Back can dismiss after collapse.
+        name = f"{token}.{time.time_ns()}.{NOTICE_KEYS[code]}.notice-key"
+        (directory / "commands" / name).touch()
+        return True
+    except (OSError, UnicodeError):
+        return False
+
+
 def run(channel):
     # Only this factory remote is routed. Never grab a USB keyboard, IR receiver,
     # VNC device, or the sibling used for output. Closing the fd restores LG input.
@@ -135,6 +180,7 @@ def run(channel):
             "settings": Gestures(emit, "settings"),
         }
         owned = {}
+        notice_owned = set()
 
         with selectors.DefaultSelector() as events:
             events.register(source, selectors.EVENT_READ)
@@ -156,7 +202,25 @@ def run(channel):
                             raise OSError("Remote event overflow")
                         button = "home" if code == HOME else "settings" if code in SETTINGS_KEYS else None
                         intercepted = False
-                        if kind == 1 and button:
+                        if kind == 1 and value == 1 and code in NOTICE_KEYS and notice_key(code):
+                            notice_owned.add(code)
+                        if kind == 1 and code in notice_owned:
+                            intercepted = True
+                            if value == 0:
+                                notice_owned.discard(code)
+                        elif kind == 1 and code in VOLUME_KEYS:
+                            if value == 1:
+                                owned[code] = replace_volume()
+                            intercepted = owned.get(code, False)
+                            if intercepted and value in (1, 2):
+                                try:
+                                    channel.send(VOLUME_KEYS[code], socket.MSG_DONTWAIT)
+                                except BlockingIOError:
+                                    if value == 1:
+                                        intercepted = owned[code] = False
+                            if value == 0:
+                                owned.pop(code, None)
+                        elif kind == 1 and button:
                             g = gestures[button]
                             if value == 1 and code not in owned:
                                 enabled,actions = mapping(button)
@@ -167,11 +231,6 @@ def run(channel):
                             if value == 0: owned.pop(code,None)
                         if not intercepted:
                             output.write(raw)
-                            if kind == 1 and code in (114, 115) and value in (1, 2):
-                                try:
-                                    channel.send(b"volume-down" if code == 114 else b"volume-up", socket.MSG_DONTWAIT)
-                                except BlockingIOError:
-                                    pass
                 for g in gestures.values(): g.advance(time.monotonic())
 
 

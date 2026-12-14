@@ -20,6 +20,7 @@ Item {
         text: storage.info ? storage.info.label : ''
         elide: Text.ElideRight
         font.pixelSize: 38; font.weight: Font.Medium
+        font.letterSpacing: storage.theme.labelSpacing(text)
         color: storage.ink
     }
     UiText {

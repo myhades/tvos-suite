@@ -13,6 +13,8 @@ Item {
     signal externalTransitionStarted(bool entering)
     property Item destination: null
     property Item originTile: null
+    readonly property bool posterTarget: !!originTile && !!originTile.posterKey
+    property var posterReturn: null
     readonly property Item hiddenTile: drawsCard && !untargeted ? originTile : null
     property var app: null
     property rect origin: Qt.rect(0, 0, 0, 0)
@@ -49,6 +51,7 @@ Item {
         app = entry;
         origin = bounds || Qt.rect(0,0,width,height);
         originTile = bounds ? tile : null;
+        posterReturn = posterTarget ? {appId: entry.id, key: originTile.posterKey, until: Date.now() + 15000} : null;
         destination = surface;
         dispatch = commit;
         earlyReply = null;
@@ -73,7 +76,10 @@ Item {
     function returnHome(waitForFrame) {
         if (!app || (!covered && phase !== "inside" && phase !== "failed" && phase !== "returnPending")) return false;
         watchdog.stop(); replyDeadline.stop(); earlyReturn.stop();
-        var target = !untargeted && resolveReturnTarget ? resolveReturnTarget(app.id, !!destination) : null;
+        var ticket = posterReturn;
+        posterReturn = null;
+        var key = ticket && ticket.appId === app.id && Date.now() <= ticket.until ? ticket.key : '';
+        var target = !untargeted && resolveReturnTarget ? resolveReturnTarget(app.id, !!destination, key) : null;
         untargeted = !target || !target.bounds;
         originTile = untargeted ? null : target.tile;
         origin = untargeted ? Qt.rect(0, 0, width, height) : target.bounds;
@@ -159,6 +165,7 @@ Item {
         }
     }
     function adoptSettings(entry, surface) {
+        posterReturn = null;
         serial++;
         destination = surface;
         app = entry;
@@ -166,6 +173,7 @@ Item {
         phase = 'inside';
     }
     function adoptResumedTask(entry, frame) {
+        posterReturn = null;
         suspendLocalDestination();
         serial++;
         destination = null;

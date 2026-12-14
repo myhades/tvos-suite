@@ -17,6 +17,34 @@ assert.equal(layout.launchBounds(tile),null);
 tile.bounds.y=930; layout.carouselFull=true;
 assert.equal(layout.launchBounds(tile),null);
 let launched;
+{
+    const session = fs.readFileSync(require('path').join(__dirname, '../../app/home/AppTransitionSession.qml'),'utf8');
+    const poster = {posterKey:'episode-1'};
+    const face = {wall:true,visible:true,scene:{appId:'amazon'},focusedPoster:()=>poster};
+    const state = vm.createContext({
+        mode:'shelf',style:'row',settings:{open:false},shelfFaces:{current:0},faces:{itemAt:()=>face},
+        appById:{amazon:{id:'amazon'}}, tileBounds:()=>({width:300,height:450}),
+        watchdog:{stop(){}},replyDeadline:{stop(){}},earlyReturn:{stop(){}},
+        destination:null,covered:true,Date:{now:()=>15000},externalTransitionStarted(){},
+        resolveReturnTarget(id,local,key) {
+            return (key && state.posterTarget(id,key)) || {tile,bounds:tile.bounds};
+        }
+    });
+    vm.runInContext(fn('posterTarget'),state);
+    vm.runInContext(fn('returnHome',session),state);
+    function land(id,until) {
+        Object.assign(state,{app:{id},untargeted:false,posterReturn:{appId:'amazon',key:'episode-1',until}});
+        assert(state.returnHome(true));
+        assert.equal(state.posterReturn,null);
+        return state.originTile;
+    }
+    assert.equal(land('amazon',15000),poster);
+    assert.equal(land('amazon',14999),tile);
+    assert.equal(land('netflix',16000),tile);
+    poster.posterKey='episode-2';
+    assert.equal(land('amazon',16000),tile);
+    console.log('PASS: poster return deadline, app identity and replaced content');
+}
 const settingsSounds=[];
 c.away=false;
 c.previewReturn=false;

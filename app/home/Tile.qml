@@ -22,8 +22,8 @@ Item {
     property bool appearOnInsert: false
     property real departure: departing ? 1 : 0
     property real arrival: 1
-    property bool presented: false
-    opacity: presented ? 0 : arrival * (1 - departure)
+    property real transitionOpacity: 1
+    opacity: transitionOpacity * arrival * (1 - departure)
     Behavior on departure { NumberAnimation { duration: FocusMotion.tileExitMs; easing.type: Easing.OutQuad } }
     NumberAnimation { id: appear; target: tile; property: "arrival"; from: 0; to: 1; duration: 210; easing.type: Easing.OutQuad }
     readonly property alias transitionArtwork: art
