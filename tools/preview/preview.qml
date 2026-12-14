@@ -25,6 +25,15 @@ Window {
     property bool compareOverlay: Qt.application.arguments.indexOf('--sampled-overlay') >= 0
     property int captureHz: Qt.application.arguments.indexOf('--sample-hz=20') >= 0 ? 20 : Qt.application.arguments.indexOf('--sample-hz=24') >= 0 ? 24 : Qt.application.arguments.indexOf('--sample-hz=30') >= 0 ? 30 : 36
     property int captureWidth: Qt.application.arguments.indexOf('--sample-width=56') >= 0 ? 56 : Qt.application.arguments.indexOf('--sample-width=112') >= 0 ? 112 : 168
+    property bool mockWifi: false
+    Shortcut {
+        sequence: "Shift+F2"
+        autoRepeat: false
+        onActivated: {
+            win.mockWifi = !win.mockWifi;
+            if (home) home.deviceStatus.refreshNetwork();
+        }
+    }
     Shortcut { sequence: "F12"; onActivated: win.captureWidth = win.captureWidth === 168 ? 112 : win.captureWidth === 112 ? 56 : 168 }
     Shortcut { sequence: "F3"; onActivated: win.captureHz = 20 }
     Shortcut { sequence: "Shift+F3"; onActivated: win.captureHz = 24 }
@@ -72,11 +81,12 @@ Window {
     function volumeStep(delta,receiver) {
         if (!home) return;
         requestedVolume = Math.max(0, Math.min(100, (volumeReply.running && receiver ? requestedVolume : previewVolume) + delta * 2));
-        if (receiver) volumeReply.restart();
+        if (receiver && home.volumeVisible) volumeReply.restart();
         else {
             volumeReply.stop();
             previewVolume = requestedVolume;
         }
+        home.volumeRoute = receiver ? "external_arc" : home.deviceStatus.activeOutput || "tv_speaker";
         home.displayVolume(previewVolume / 100, delta, receiver, false, receiver);
     }
     Shortcut { sequence: "]"; onActivated: win.volumeStep(1,false) }
@@ -84,6 +94,7 @@ Window {
     Shortcut { sequence: "Ctrl+]"; onActivated: win.volumeStep(1,true) }
     Shortcut { sequence: "Ctrl+["; onActivated: win.volumeStep(-1,true) }
     Shortcut { sequence: "F7"; onActivated: if (home) home.showNotification('screenshot','','') }
+    Shortcut { sequence: "Shift+F7"; onActivated: if (home) home.previewTextNotice(Ui.text("Front Door"), Ui.text("Locked")) }
     function debugDoorbell() {
         if (!home) return;
         var event = previewDoorbell.readEvent();
@@ -121,11 +132,14 @@ Window {
         id: lunaStub
         property int sleepMinutes: 0
         property double sleepUntil: 0
-        function readRoutes(done) { done(win.snapshot && win.snapshot.routes || {}); }
+        function readRoutes(done) { done(win.mockWifi ? {} : win.snapshot && win.snapshot.routes || {}); }
         function call(uri, payload, done) {
             if (!done) return;
             if (uri === 'luna://com.webos.service.connectionmanager/getStatus') {
-                done(win.snapshot && win.snapshot.networkStatus || {returnValue:false});
+                done(win.mockWifi ? {returnValue:true, wired:{state:"disconnected"},
+                     wifi:{state:"connected", ssid:"Aventador", interfaceName:"wlan0",
+                           ipAddress:"192.0.2.10", netmask:"255.255.255.0", gateway:"192.0.2.1"}} :
+                     win.snapshot && win.snapshot.networkStatus || {returnValue:false});
             } else if (uri === 'luna://com.webos.service.connectionmanager/getinfo') {
                 done(win.snapshot && win.snapshot.networkInfo || {returnValue:false});
             } else if (uri === 'luna://com.webos.service.tvReservationAgent/timer/sleep/add') {
@@ -217,7 +231,7 @@ Window {
                 version: 'preview'
                 companionAddress: typeof previewCompanionAddress === 'undefined' ? "" : previewCompanionAddress
                 fallbackCameraImage: win.snapshot && win.snapshot.doorbellImage || ""
-                previewCameras: win.sampleCameras(win.manyCameras ? Math.max(1,12-companionCameras.length) : 1)
+                previewCameras: win.sampleCameras(win.manyCameras ? Math.max(0,9-companionCameras.length) : 1)
                 fallbackCameraStream: win.snapshot && win.snapshot.cameraStream || ""
                 cameraPlayer: Qt.platform.os==="windows" ? Qt.resolvedUrl("PreviewCamera.qml") : Qt.resolvedUrl("../../app/controlcenter/CameraVideo.qml")
                 launchParams: ({ focus: win.snapshot && win.snapshot.focus || '',

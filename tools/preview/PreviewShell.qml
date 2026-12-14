@@ -53,7 +53,7 @@ Item {
                 controls: front
                 waitingForFrame: shell.waitingForFrame && !shell.passiveActive
                 sparseHud: shell.passiveActive && !shell.centerVisible
-                fullFrame: shell.home.centerCameraExpanded
+                fullFrame: shell.home.centerCameraExpanded || shell.home.doorbellExpanded
                 pulse: feed.pulse
             }
             // Render only the addressable part of the graphics plane. This copy uses

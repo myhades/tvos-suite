@@ -70,12 +70,18 @@ class SceneVideo(QQuickPaintedItem):
         self.device = None
         self.picture = None
         self.timer = QTimer(self)
+        self.schedule = None
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.setInterval(6)
         self.timer.timeout.connect(self.present)
 
-    @pyqtSlot(QObject, float)
-    def start(self, library, volume):
+    @pyqtSlot("QVariantMap")
+    def updateEnvironment(self, environment):
+        if self.schedule is not None:
+            self.schedule.environment = environment
+
+    @pyqtSlot(QObject, float, "QVariantMap")
+    def start(self, library, volume, environment):
         self.close()
         self.pictures = Queue(BUFFER_FRAMES)
         self.sounds = Queue(2 * BUFFER_FRAMES)
@@ -87,7 +93,9 @@ class SceneVideo(QQuickPaintedItem):
         self.started = None
         self.volume = volume
         lock = threading.Lock()
-        video, audio = tee(library.scenes())
+        self.schedule = library.schedule()
+        self.updateEnvironment(environment)
+        video, audio = tee(self.schedule.scenes())
         for scenes, packets, is_video in ((video, self.pictures, True), (audio, self.sounds, False)):
             threading.Thread(target=produce, args=(scenes, lock, packets, self.errors, self.stop_event, is_video),
                              daemon=True).start()
@@ -112,6 +120,7 @@ class SceneVideo(QQuickPaintedItem):
     @pyqtSlot()
     def close(self):
         self.timer.stop()
+        self.schedule = None
         if self.stop_event:
             self.stop_event.set()
             self.stop_event = None

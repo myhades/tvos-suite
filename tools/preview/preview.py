@@ -9,6 +9,9 @@ from pathlib import Path, PurePosixPath
 import re
 import sys
 
+# Match the TV's GLES text rendering even on Windows, where Qt can use RGB subpixels.
+os.environ.setdefault("QSG_DISTANCEFIELD_ANTIALIASING", "gray")
+
 from PyQt5.QtCore import QObject, QProcess, Qt, QUrl, pyqtSlot
 from PyQt5.QtGui import QGuiApplication, QIcon
 from PyQt5.QtQml import QQmlApplicationEngine, qmlRegisterType
