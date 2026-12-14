@@ -96,6 +96,7 @@ WebOSWindow {
             active: passiveHud.visible && home.passiveGlassActive
             sourceComponent: SampledOverlay {
                 role: "hud"
+                fullFrame: home.doorbellExpanded
                 hostWindow: passiveHud; controls: passiveControls
             }
         }
@@ -113,6 +114,9 @@ WebOSWindow {
         Item { id: companionModal; anchors.fill: parent }
     }
     VolumeMonitor {
+        id: volumeMonitor
+        replacing: home.prefs.replaceVolumeSlider === true
+        fallbackRoute: home.deviceStatus.activeOutput
         applicationId: win.appId
         onChanged: home.displayVolume(value,direction,receiver,muted,pending)
         onUpdateLevel: home.updateVolume(value,muted)
@@ -195,6 +199,7 @@ WebOSWindow {
 
     Home {
         id: home
+        volumeRoute: volumeMonitor.route
         snoopySource: snoopyLibrary
         companionAddress: "http://127.0.0.1:47991"
         companionModalSurface: away && !shellWindow.centerVisible ? companionModal : shellWindow.centerVisible ? shellWindow.controls : null

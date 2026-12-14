@@ -11,6 +11,7 @@ Item {
     id: grid
     property Item backgroundItem
     property Item hiddenTile
+    property real landingInk: 0
     property Item thumbnailBackdrop
     property size backdropSize: Qt.size(1920, 1080)
     property Item overlay
@@ -416,7 +417,7 @@ Item {
                         z: grid.selected === index ? 1 : 0
                         sourceComponent: Tile {
                             id: memberTile
-                            presented: grid.hiddenTile === memberTile
+                            transitionOpacity: grid.hiddenTile === memberTile ? grid.landingInk : 1
                             app: slot.member; inGrid: true; labelWidth: 344
                             departing: !!grid.fadingRemovals[aid] || grid.leavingId === aid
                             enabled: !departing

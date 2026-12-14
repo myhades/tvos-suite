@@ -178,9 +178,11 @@ Item {
             if (home.carouselFull) return 0.15;
             if (onWall) {
                 var face = faces.itemAt(shelfFaces.current);
-                return face && home.card > face.firstVisibleCard ? 0.74 : 0.27;
+                if (!face || !face.wall || home.card >= face.wallCount || home.card < 0) return 0.5;
+                var centerX = face.offsets[home.card] + TopShelf.cardWidth(face.scene.items[home.card].shape) / 2;
+                return (home.marginX + centerX - face.scrollOffset) / home.width;
             }
-            return (home.marginX + (home.selected % home.cols) * (home.tileW + home.gap) + home.tileW / 2) / home.width;
+            return (home.selected % home.cols + 0.5) / home.cols;
         }
         route: {
             if (home.renameAfterMenu || (inFolder && home.folderGrid.editNameOnOpen)) return '/folder/input';
@@ -215,7 +217,7 @@ Item {
     readonly property int focusIndex: {
         if (!arrival.focusReady || controlCenter.opened) return -1;
         if (folderGrid.blocking && apps[selected] && apps[selected].id === folderGrid.folderId) return selected;
-        if (appMotion.phase === 'closing' && appMotion.targeted) return selected;
+        if (appMotion.phase === 'closing' && appMotion.targeted && !appMotion.posterTarget) return selected;
         return mode === 'shelf' || restoringMenuFocus || confirmDialog.active ||
                (apps[selected] && fadingRemovals[apps[selected].id]) ? -1 : selected;
     }
@@ -537,7 +539,9 @@ Item {
         cover: home.launchCover
         homeScene: launcherScene
         homeBackdropLayer: appLaunchFrost
-        resolveReturnTarget: function(id, local) { return home.returnTarget(id, local); }
+        resolveReturnTarget: function(id, local, posterKey) {
+            return (posterKey && home.posterTarget(id, posterKey)) || home.returnTarget(id, local);
+        }
         lightAppearance: settingsView.light
         onExternalTransitionStarted: navigationFeedback.applicationStep(entering)
         onTapped: if (home.away && covered && home.previewReturn) home.previewReturn()
@@ -584,7 +588,18 @@ Item {
             bounds.x + bounds.width > width || bounds.y + bounds.height > height) return null;
         return bounds;
     }
+    function posterTarget(id, key) {
+        if (mode !== 'shelf' || style !== 'row' || settings.open || shelfFaces.current < 0) return null;
+        var face = faces.itemAt(shelfFaces.current);
+        if (!face || !face.wall || !face.visible || face.scene.appId !== id) return null;
+        var poster = face.focusedPoster();
+        if (!poster || !poster.posterKey || (key && key !== poster.posterKey)) return null;
+        var bounds = tileBounds(poster);
+        return bounds ? {app: appById[id], tile: poster, bounds: bounds} : null;
+    }
     function openingTarget(id) {
+        var poster = pressTarget === 'card' && posterTarget(id, '');
+        if (poster) return poster;
         var app = appById[id], tile = launchTile(id);
         if (!tile && (id === Cat.ESCAPE_ID || id === Cat.OWN_ID || id === 'com.palm.app.settings' || id === 'com.webos.app.quicksettings')) {
             app = appById[Cat.SETTINGS_ID]; tile = launchTile(Cat.SETTINGS_ID);
@@ -640,9 +655,16 @@ Item {
     }
     // Manual ingress. Producers can attach an event JPEG directly as a data URL.
     function ringDoorbell(event, fromHomeAssistant) {
-        if (!event) return;
-        passive.presentDoorbell({id:event.id, name:event.name || cameraName, thumbnail:event.thumbnail || "",
+        if (!event || watchingDoorbell(event.cameraId)) return;
+        passive.presentDoorbell({id:event.id, cameraId:event.cameraId, duration:event.duration, name:event.name || cameraName, thumbnail:event.thumbnail || "",
                                  stream:event.stream || ""}, fromHomeAssistant);
+    }
+    function watchingDoorbell(id) {
+        return !!id && (passive.fullScreenCameraId===id ||
+            (controlCenter.opened && controlCenter.item.cameraFullScreen && companionCamera && companionCamera.id===id));
+    }
+    function previewTextNotice(title, content) {
+        passive.presentCompanion({title: title, content: content, icon: "house.fill", duration: 10}, true);
     }
     function showNotification(kind, label, picture) {
         if (kind === 'doorbell') {
@@ -666,6 +688,9 @@ Item {
     readonly property bool noticeOwnsSlot: passive.noticeActive
     PassiveHudHost {
         id: passive
+        cameraHost: home
+        outputGlyph: device.outputGlyph(home.volumeRoute || device.activeOutput || "tv_speaker")
+        buttonHint: home.prefs.buttonHint || "LG Magic Remote"
         doNotDisturb: !!home.prefs.doNotDisturb
         cameraFeed: cameraFeedLoader
         cameraPlayer: home.cameraPlayer
@@ -744,6 +769,30 @@ Item {
     }
     function openTvSettings() {
         launchTarget(Ui.text('System Settings'), { id: 'com.palm.app.settings', params: { target: 'general' } });
+    }
+    function openCenterDestination(destination, fromExternal) {
+        if (destination === 'ethernet') {
+            if (fromExternal && !previewReturn)
+                call('luna://com.webos.applicationManager/launch',{id:appId,params:{activateType:'network',t:Date.now()}});
+            else openNetworkSettings(fromExternal || away);
+            return;
+        }
+        // webOS 12's voice overlay defaults to Universal Search without activateType.
+        if (destination === 'search') {
+            requestAppLaunch({id:'com.webos.app.voice'}, function(result) {
+                if (!result || !result.returnValue)
+                    reportFailure(Ui.text('Unable to Open “%1”', Ui.text('Search')), result);
+            });
+            return;
+        }
+        var panel = {
+            game: {id:'com.palm.app.settings', params:{target:'ConnectBluetooth'}},
+            accessibility: {id:'com.webos.app.accessibility'},
+            restrictions: {id:'com.webos.app.familycare', params:{target:'parental'}}
+        }[destination];
+        if (panel) requestAppLaunch(panel, function(result) {
+            if (!result || !result.returnValue) home.openTvSettings();
+        });
     }
 
     function openFolder(editName) {
@@ -1746,12 +1795,55 @@ Item {
     readonly property bool companionPairingActive: homePairing.visible
     property string companionCameraId
     readonly property var companionSettings: companion.settings || ({enabled:true, discovery:true, port:47990, paired:false})
+    property double clockTime: Date.now()
+    // HA publishes the next occurrence of each event, not necessarily on the same day.
+    function nextSolarEvent(value, fallbackHour, now) {
+        if (typeof value === "number" && value > now && value - now <= 26*3600000) return value;
+        var fallback = new Date(now);
+        fallback.setHours(fallbackHour, 0, 0, 0);
+        if (fallback.getTime() <= now) fallback.setDate(fallback.getDate()+1);
+        return fallback.getTime();
+    }
+    readonly property bool daylight: nextSolarEvent(companion.environment.sunset, 19, clockTime) <
+                                     nextSolarEvent(companion.environment.sunrise, 7, clockTime)
+    readonly property string sceneEnvironment: JSON.stringify({
+        daylight: daylight, south: companion.environment.hemisphere === 'south',
+        weather: typeof companion.environment.weather === 'string' ? companion.environment.weather : ''
+    })
     readonly property bool companionSettingsReady: !!companion.settings
     onCompanionSettingsChanged: if (!companionSettings.paired) cameraSnapshots = ({})
     property bool companionSaving: false
+    property bool privacySaving: false
+    property bool previewPrivacy: false
+    readonly property bool privacyEnabled: onTv ? !!companionSettings.privacyEnabled : previewPrivacy
+    function togglePrivacy() {
+        if (privacySaving) return;
+        if (!onTv) {
+            previewPrivacy = !previewPrivacy;
+            refreshCompanionSettings();
+            return;
+        }
+        if (!companion.address || !companionSettingsReady) {
+            confirmDialog.alert(Ui.text("Reduce Tracking"), Ui.text("The setting could not be saved."));
+            return;
+        }
+        privacySaving = true;
+        refreshCompanionSettings();
+        companion.request("/ui/privacy", {enabled: !privacyEnabled}, function(reply) {
+            privacySaving = false;
+            if (reply) companion.settings = reply.settings;
+            refreshCompanionSettings();
+            if (!reply) confirmDialog.alert(Ui.text("Reduce Tracking"), Ui.text("The setting could not be saved."));
+        });
+    }
     readonly property var companionCameras: companionEntities(true)
     property var previewCameras: []
-    readonly property var viewerCameras: companionCameras.concat(previewCameras)
+    readonly property var viewerCameras: companionCameras.concat(previewCameras).slice(0,9)
+    readonly property Item cameraBackground: underlying
+    function cameraFocusSound(x) {
+        if (!navigationFeedback.silent && navigationFeedback.player)
+            navigationFeedback.focusSound("focus_change_small", x);
+    }
     readonly property var companionScenes: companionEntities(false)
     readonly property bool companionHomeAvailable: viewerCameras.length + companionScenes.length > 0
     onCompanionHomeAvailableChanged: if (!companionHomeAvailable) cameraPinned = false
@@ -1784,7 +1876,7 @@ Item {
             home.storeCameraSnapshot(id, result);
             if (result && !result.timestamp && id === home.cameraSnapshotId &&
                 controlCenter.item && controlCenter.item.cameraInUse &&
-                !(cameraFeedLoader.item && cameraFeedLoader.item.hasFrame)) home.fetchCameraSnapshot(id, true);
+                !(cameraFeedLoader && cameraFeedLoader.item && cameraFeedLoader.item.hasFrame)) home.fetchCameraSnapshot(id, true);
         });
     }
     property var fallbackCameraStream: prefs.homeCameraStream || ""
@@ -1795,7 +1887,8 @@ Item {
         if (!companionSettings.enabled || !companionSettings.paired || !companion.catalog) return [];
         var items = camera ? companion.catalog.cameras : companion.catalog.scenes;
         var saved = prefs.homeEntityAppearance || ({});
-        return items.map(function(entity) { return HomeAppearance.style(entity, saved, camera); });
+        var online = companionSettings.connected !== false;
+        return items.map(function(entity) { return HomeAppearance.style(entity, saved, camera, online); });
     }
     function updateCompanionEntity(id, key, value) {
         var all = Object.assign({}, prefs.homeEntityAppearance || {});
@@ -1865,8 +1958,11 @@ Item {
 
     CompanionClient {
         id: companion
+        visibleNotice: passive.noticeId
+        noticeMode: passive.expanded ? "full" : passive.canExpand ? "door" : "text"
         address: home.companionAddress
         onDoorbell: home.ringDoorbell(event, true)
+        onDoorbellRenew: if (!home.watchingDoorbell(event.cameraId)) passive.renewDoorbell(event)
         onNotification: passive.presentCompanion(event)
         onSettingsChanged: Qt.callLater(home.refreshCompanionSettings)
         onCatalogChanged: Qt.callLater(home.refreshCompanionSettings)
@@ -1885,12 +1981,27 @@ Item {
     property url cameraPlayer: Qt.resolvedUrl("../controlcenter/CameraVideo.qml")
     property string cameraName: companionCamera ? companionCamera.title : prefs.homeCameraName || Ui.text("Front Door")
     readonly property url cameraImage: companionCamera ? cameraSnapshot.url || "" : companion.catalog ? "" : fallbackCameraImage
+    readonly property bool controlCenterOpen: controlCenter.opened
+    function pinDoorbell(id, still) {
+        companionCameraId = id;
+        pinnedId = id;
+        pinnedStill = still;
+        cameraPinned = true;
+    }
+    function toggleCameraAccessory(device, id) {
+        if (device && device.preview) device.toggle(id);
+        else if (device) companion.toggleAccessory(device.id, id);
+    }
     property bool cameraPinned: false
+    property string pinnedId: ""
     property bool pinControlsActive: false
     property int pinCorner: 0
     property rect pinReturnOrigin
     property var pinnedStill: null
-    onCameraPinnedChanged: if (!cameraPinned) {
+    onCameraPinnedChanged: if (cameraPinned) {
+        pinnedId=companionCamera ? companionCamera.id : "";
+    } else {
+        pinnedId="";
         pinnedStill=null;
         if (pinControlsActive) dismissPinControls();
     }
@@ -1961,7 +2072,7 @@ Item {
         return Ui.text(({none:'No Action',home:'Go to Home Screen',recents:'Open App Switcher',center:'Open Control Center',quick:'Open Quick Settings',settings:'Open System Settings'})[action]);
     }
     function previewGesture(button,gesture) {
-        if (button==='home' && gesture==='single' && activatePinControls()) return;
+        if (button==='home' && gesture==='single' && (passive.toggleCamera() || activatePinControls())) return;
         var config=remoteButton(button);
         var action=config.enabled ? config[gesture] : button==='home' && gesture==='single' ? 'home' : 'none';
         if (action==='home') singleHome();
@@ -1978,6 +2089,11 @@ Item {
     property string gestureButton: "home"
     function homeDown(button) {
         button=button || "home";
+        if (button==="home" && passive.canExpand) {
+            cancelHomeGesture();
+            passive.toggleCamera();
+            return;
+        }
         if (button!==gestureButton) { cancelHomeGesture(); gestureButton=button; }
         if (homePressed) return;
         homePressed=true; homeLong=false; homeSecond=homeTap.running;
@@ -2044,7 +2160,23 @@ Item {
         lightAppearance: settingsView.light
     }
     readonly property var homeRootRef: home
+    function noticeKey(id, key, repeat) {
+        if (id && id !== passive.noticeId) return false;
+        if (isBack(key) && passive.showing) {
+            if (!repeat) passive.dismissNotice();
+            return true;
+        }
+        if (key === Qt.Key_Home && passive.canExpand) {
+            if (!repeat) homeDown();
+            return true;
+        }
+        if (!passive.expanded) return false;
+        passive.cameraKey(key, isOk(key), repeat);
+        return true;
+    }
+    readonly property bool doorbellExpanded: passive.expanded
     function centerPress(key, repeat) {
+        if (noticeKey("", key, repeat)) return true;
         if (saverWakeKey === key && repeat) return true;
         if (saver.playing) {
             if (!repeat) { saverWakeKey = key; wakeScreenSaver(); }
@@ -2087,6 +2219,7 @@ Item {
         return true;
     }
     function centerRelease(key, repeat) {
+        if (passive.expanded) return true;
         if (saverWakeKey===key) {
             if (!repeat) {
                 saverWakeKey=0;
@@ -2595,7 +2728,7 @@ Item {
                         function update() {
                             var now = new Date();
                             text = home.formatClock(now);
-                            settingsView.localHour = now.getHours();
+                            home.clockTime = now.getTime();
                         }
                         Component.onCompleted: update()
                         Timer { interval: 15000; repeat: true; running: true; onTriggered: clock.update() }
@@ -2761,6 +2894,8 @@ Item {
             Repeater {
                 id: faces; model: 2
                 ShelfFace {
+                    hiddenPoster: appMotion.hiddenTile
+                    landingInk: appMotion.landingInk
                     parent: backdrop.wallDissolve && pictureLayer ? pictureLayer : shelfFaces
                     groupWithPicture: backdrop.wallDissolve
                     immediateAppearance: backdrop.settlingArrival
@@ -2878,7 +3013,7 @@ Item {
             onCountChanged: Qt.callLater(dockGlass.syncEnds)
             delegate: Tile {
                 id: tileItem
-                presented: appMotion.hiddenTile === tileItem
+                transitionOpacity: appMotion.hiddenTile === tileItem ? appMotion.landingInk : 1
                 readonly property int r: Math.floor(index / home.cols)
                 app: (home.rev, home.appById[aid] || ({}))
                 visible: !app.gap
@@ -2975,6 +3110,7 @@ Item {
         FolderGrid {
             overlay: folderLayer
             hiddenTile: appMotion.hiddenTile
+            landingInk: appMotion.landingInk
             thumbnailBackdrop: folderGlass.item ? folderGlass.item.texture : null
             backdropSize: Qt.size(shelfBackground.width, shelfBackground.height)
             homeTile: parent ? parent.hostTile : null
@@ -3037,6 +3173,7 @@ Item {
         id: settingsView
         parent: underlying; z: appMotion.localCard || !settings.open && recentTasks.visible ? -1 : 2
         appearance: home.prefs.appearance || 'Automatic'
+        daylight: home.daylight
         opened: settings.open || recentTasks.showingSettings
         chooserShift: aerialChooser.travel
         chooserObscure: aerialChooser.departure
@@ -3078,13 +3215,13 @@ Item {
         id: controlCenter
         localSurface: home
         externalWindow: home.shellWindow
-        onOpenedChanged: if (opened && home.pinReturnOrigin.width > 0) Qt.callLater(home.finishPinReturn)
-        onStandbySelected: home.requestStandby()
-        onNetworkSelected: {
-            if (fromExternal && !home.previewReturn)
-                home.call('luna://com.webos.applicationManager/launch',{id:home.appId,params:{activateType:'network',t:Date.now()}});
-            else home.openNetworkSettings(fromExternal || home.away);
+        onOpenedChanged: {
+            if (opened && home.pinReturnOrigin.width > 0) Qt.callLater(home.finishPinReturn);
+            else if (opened) home.companionCameraId="";
+            else if (home.cameraPinned) home.companionCameraId=home.pinnedId;
         }
+        onStandbySelected: home.requestStandby()
+        onDestinationSelected: home.openCenterDestination(destination, fromExternal)
         sourceComponent: ControlCenter {
             id: centerView
             device: home.deviceStatus
@@ -3101,11 +3238,13 @@ Item {
             Timer {
                 interval: 30000; repeat: true
                 running: centerView.opened && centerView.page === "home" && centerView.hasHomeCamera &&
-                         !(cameraFeedLoader.item && cameraFeedLoader.item.hasFrame)
+                         !(home.cameraFeedLoader && home.cameraFeedLoader.item && home.cameraFeedLoader.item.hasFrame)
                 onTriggered: home.fetchCameraSnapshot(home.cameraSnapshotId, true)
             }
             hasHomeCamera: home.hasHomeCamera
             cameraChoices: home.viewerCameras.length
+            cameraHost: home
+            cameraBackground: home.externalCenter ? null : underlying
             cameraIndex: Math.max(0, home.viewerCameras.indexOf(home.companionCamera))
             companionScenes: home.companionScenes
             showHomeTab: home.companionHomeAvailable
@@ -3114,8 +3253,7 @@ Item {
             pinCorner: home.pinCorner
             cameraAccessories: home.companionCamera ? home.companionCamera.accessories : []
             onAccessoryRequested: function(accessoryId) {
-                if (home.companionCamera && home.companionCamera.preview) home.companionCamera.toggle(accessoryId);
-                else if (home.companionCamera) companion.toggleAccessory(home.companionCamera.id, accessoryId);
+                home.toggleCameraAccessory(home.companionCamera, accessoryId);
             }
             onCameraStep: home.cycleCompanionCamera(direction)
             runScene: function(id, done) { companion.runScene(id, done); }
@@ -3134,7 +3272,7 @@ Item {
                 controlCenter.powerPending = true;
                 controlCenter.dismiss();
             }
-            onNetworkRequested: controlCenter.selectNetwork()
+            onDestinationRequested: controlCenter.selectDestination(destination)
             scene: home.externalCenter ? home.shellWindow.liveScene : localOverlay.item
             sampledBackground: true
             doNotDisturb: !!home.prefs.doNotDisturb
@@ -3145,17 +3283,32 @@ Item {
     }
 
     // Both camera views consume the same decoder, including the handoff to PiP.
-    CameraStream {
-        id: cameraFeedLoader
+    readonly property Item cameraFeedLoader: cameraFeedAt(Math.max(0, viewerCameras.indexOf(companionCamera)))
+    function cameraFeedAt(index) {
+        return index >= 0 && index < cameraFeeds.count ? cameraFeeds.itemAt(index) : null;
+    }
+    // Keep the selected decoder alive when its grid tile becomes the full-screen view.
+    Item {
         parent: home.cameraPinned || home.externalCenter ? passive.hudSurface : home
-        readonly property bool cameraFocused: !!controlCenter.item && controlCenter.item.page==="home" && controlCenter.item.row===0
-        width: home.centerCameraExpanded || cameraFocused ? 1920 : 568; height: width*9/16
-        endpoint: home.cameraStream
-        requested: home.cameraPinned || !!controlCenter.item && controlCenter.item.cameraInUse
-        nativePlayer: home.cameraPlayer
-        snapshotId: home.cameraSnapshotId
-        onSnapshotReady: function(cameraId, snapshot) {
-            companion.cameraSnapshot(cameraId, snapshot, function(result) { home.storeCameraSnapshot(cameraId, result); });
+        Repeater {
+            id: cameraFeeds
+            model: Math.max(1, home.viewerCameras.length)
+            delegate: CameraStream {
+                readonly property var device: home.viewerCameras[index] || null
+                readonly property bool current: device ? !!home.companionCamera && device.id === home.companionCamera.id :
+                                                        !home.companionCamera
+                readonly property bool focused: current && !!controlCenter.item && controlCenter.item.page==="home" && controlCenter.item.row===0
+                width: current && (home.centerCameraExpanded || home.doorbellExpanded || focused) ? 1920 : 568
+                height: width*9/16
+                endpoint: device ? device.stream : home.cameraStream
+                requested: home.cameraPinned && !!device && device.id===home.pinnedId || !!controlCenter.item && controlCenter.item.cameraInUse &&
+                           (current || controlCenter.item.gridActive)
+                nativePlayer: home.cameraPlayer
+                snapshotId: device && !device.preview ? device.id : ""
+                onSnapshotReady: function(cameraId, snapshot) {
+                    companion.cameraSnapshot(cameraId, snapshot, function(result) { home.storeCameraSnapshot(cameraId, result); });
+                }
+            }
         }
     }
     Rectangle {
@@ -3211,6 +3364,8 @@ Item {
         controlCenter.item.openCamera(origin);
     }
 
+    property string volumeRoute: ""
+    readonly property bool volumeVisible: passive.volumeVisible
     function displayVolume(value,delta,receiver,muted,pending) { passive.displayVolume(value,delta,receiver,muted,pending); }
 
     /* One-time import of an arrangement, e.g. from another launcher: DATA_DIR/import.json with

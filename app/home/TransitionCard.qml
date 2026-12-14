@@ -11,19 +11,37 @@ ShaderEffect {
     property variant icon
     property variant surface
 
-    x: origin.x * (1-travel)
-    y: origin.y * (1-travel)
-    width: origin.width + (viewport.width-origin.width)*travel
-    height: origin.height + (viewport.height-origin.height)*travel
+    // The window always follows the icon path. Only the poster scales uniformly.
+    property bool poster: false
+    readonly property real fit: poster ? Math.min(viewport.width / Math.max(1, origin.width),
+                                                 viewport.height / Math.max(1, origin.height)) : 1
+    readonly property real posterScale: 1 + (fit - 1) * travel
+    x: origin.x * (1 - travel)
+    y: origin.y * (1 - travel)
+    width: origin.width + (viewport.width - origin.width) * travel
+    height: origin.height + (viewport.height - origin.height) * travel
     property size sizePx: Qt.size(width, height)
-    property real corner: (1-travel) * (origin.height * 28/150 + 100*travel)
+    property size posterPx: Qt.size(origin.width * posterScale, origin.height * posterScale)
+    // Keep the original ratio of the margins, so the poster never slides to centre.
+    property point posterOffset: Qt.point(
+        (width - posterPx.width) * (origin.x / Math.max(1, viewport.width - origin.width) - .5),
+        (height - posterPx.height) * (origin.y / Math.max(1, viewport.height - origin.height) - .5))
+    property real posterRadius: originRadius * posterScale
+    property real originRadius: origin.height * 28/150
+    property real originAspect: origin.width / Math.max(1, origin.height)
+    property real corner: (1-travel) * (originRadius + 100*travel)
     property real iconSize: 1 - iconShrink * Motion.blend(.05, .59, travel)
     fragmentShader: "
         varying highp vec2 qt_TexCoord0;
         uniform sampler2D icon;
         uniform sampler2D surface;
         uniform highp vec2 sizePx;
+        uniform bool poster;
+        uniform highp vec2 posterPx;
+        uniform highp vec2 posterOffset;
+        uniform highp float posterRadius;
         uniform highp float corner;
+        uniform highp float originAspect;
         uniform highp float iconInk;
         uniform highp float iconSize;
         uniform highp float pageScale;
@@ -36,15 +54,19 @@ ShaderEffect {
         void main() {
             highp vec2 point = (qt_TexCoord0-.5)*sizePx;
             highp float edge = corner <= 0.0 ? 1.0 : rounded(point, sizePx, corner);
-            highp float tileEdge = rounded(point, sizePx*iconSize, sizePx.x*iconSize*.112);
             // Keep the icon and app content undistorted as the card changes aspect.
             highp float aspect = sizePx.x / sizePx.y;
-            highp vec2 tileUV = (qt_TexCoord0-.5)*vec2(min(1.0,aspect/(5.0/3.0)),min(1.0,(5.0/3.0)/aspect))/iconSize+.5;
             highp vec2 appUV = (qt_TexCoord0-.5)*vec2(min(1.0,aspect/(16.0/9.0)),min(1.0,(16.0/9.0)/aspect))+.5;
             // The page backs the icon throughout the dissolve. Its interior stays opaque.
             highp vec4 page = texture2D(surface, clamp((appUV-.5)/pageScale+.5, 0.0, 1.0));
             highp vec4 tile = vec4(0.0);
-            if (iconInk > 0.0) tile = texture2D(icon, tileUV) * (tileEdge * iconInk);
+            if (iconInk > 0.0) {
+                highp vec2 tileUV = poster ? (point - posterOffset) / posterPx + .5 :
+                    point / (sizePx * iconSize) * vec2(min(1.0,aspect/originAspect),min(1.0,originAspect/aspect)) + .5;
+                highp float tileEdge = poster ? rounded(point - posterOffset, posterPx, posterRadius) :
+                    rounded(point, sizePx*iconSize, corner*iconSize);
+                tile = texture2D(icon, tileUV) * (tileEdge * iconInk);
+            }
             gl_FragColor = (tile + (1.0-tile.a)*page) * (edge*qt_Opacity);
         }"
 }

@@ -26,6 +26,7 @@ Item {
         anchors.fill: parent
         visible: face.hasBanner
         source: face.app.tile || ''
+        tileGradient: face.app.tileGradient || ""
         radius: face.radius
         lit: face.light
     }

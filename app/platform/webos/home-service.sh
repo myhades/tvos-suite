@@ -39,6 +39,9 @@ run)
     exec python3 -u "$shell_dir/home_session.py"
     ;;
 disable)
+    if [ -f /var/lib/tvos-suite/privacy/device_privacy.py ]; then
+        python3 /var/lib/tvos-suite/privacy/device_privacy.py disable || echo 'Check privacy controls' >&2
+    fi
     systemctl stop "$unit" || :
     python3 "$shell_dir/home_profile.py" disable
     rm -f "$hook"

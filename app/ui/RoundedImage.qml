@@ -10,6 +10,7 @@ ShaderEffect {
     property real radius: 28
     property real lit: 0
     property bool poster: false
+    property string tileGradient: ""
     property variant alternateTexture: null
     property variant tex: alternateTexture || img
     property size px: Qt.size(width, height)
@@ -36,6 +37,7 @@ ShaderEffect {
         void main() {
             highp vec2 lighting = tileLighting(qt_TexCoord0 * px, px, radius, lit, poster);
             lowp vec4 col = texture2D(tex, qt_TexCoord0);
+            " + Lighting.gradientShader(tileGradient) + "
             col.rgb += (col.a - col.rgb) * lighting.y;
             gl_FragColor = col * lighting.x * qt_Opacity;
         }

@@ -11,8 +11,21 @@ Item {
     property Item localScene
     property bool backdropPending: false
     property Item sampledScene
+    property var cameraHost
+    readonly property bool canExpand: notice.canExpand
+    readonly property bool expanded: notice.expanded
+    readonly property string fullScreenCameraId: notice.fullScreenCameraId
+    property string outputGlyph
+    readonly property bool volumeVisible: volume.drawing
+    readonly property bool showing: notice.showing
+    function toggleCamera() { return notice.toggleCamera(); }
+    function cameraKey(key, okay, repeat) { notice.cameraKey(key, okay, repeat); }
     property Item cameraFeed
     property url cameraPlayer
+    property string buttonHint: "LG Magic Remote"
+    readonly property string noticeId: notice.visibleId
+    function renewDoorbell(event) { notice.renewDoorbell(event.id, event.duration); }
+    function dismissNotice() { return notice.dismiss(); }
     property bool away: false
     property bool cameraPinned: false
     property bool doNotDisturb: false
@@ -27,15 +40,16 @@ Item {
     function displayVolume(value, delta, receiver, muted, pending) { volume.step(value, delta, receiver, muted, pending); }
     function updateVolume(value, muted) { volume.confirmLevel(value, muted); }
     function presentDoorbell(event, fromHomeAssistant) {
-        notice.present("doorbell", event.name, event.thumbnail, event.stream, event.id, "", 0, fromHomeAssistant);
+        notice.present("doorbell", event.name, event.thumbnail, event.stream, event.id, "", event.duration || 30, fromHomeAssistant, event.cameraId);
     }
     function presentNotice(kind, label, picture) { notice.present(kind, label, picture); }
-    function presentCompanion(event) {
-        notice.present("companion", event.content, "", "", "", event.icon, event.duration, true);
+    function presentCompanion(event, demo) {
+        notice.present("companion", event.content, "", "", event.id || (demo ? "" : String(Date.now())), event.icon, event.duration, !demo, "", event.title);
     }
 
     VolumeIndicator {
         id: volume
+        outputGlyph: host.outputGlyph
         parent: host.hudSurface
         sceneSource: host.glassScene
         anchors.fill: parent
@@ -43,6 +57,8 @@ Item {
     }
     NativeNotice {
         id: notice
+        cameraHost: host.cameraHost
+        buttonHint: host.buttonHint
         doNotDisturb: host.doNotDisturb
         sharedFeed: host.cameraFeed
         cameraPlayer: host.cameraPlayer

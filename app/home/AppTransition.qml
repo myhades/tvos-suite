@@ -20,6 +20,9 @@ AppTransitionSession {
     readonly property real travel: phase === "opening" ? Motion.sample(Motion.openCard, elapsed) :
                                    phase === "closing" ? 1 - Motion.sample(Motion.closeCard, elapsed) : 1
     readonly property real iconInk: moving && !untargeted ? Motion.targetedIconOpacity(travel) : 0
+    // Reveal the real shadow and glow under the approaching card. Its face is
+    // still owned by iconTexture, so the two copies never overlap.
+    readonly property real landingInk: phase === "closing" ? 1 - Motion.blend(.015, .26, travel) : 0
     visible: drawsCard
 
     function acknowledge() {
@@ -63,7 +66,8 @@ AppTransitionSession {
                 // Sample the already displayed face, including layered art and the
                 // current highlight, without decoding a second copy during the transition.
                 sourceItem: motion.originTile ? motion.originTile.transitionArtwork : null
-                textureSize: Qt.size(800, 480)
+                hideSource: motion.targeted
+                textureSize: motion.posterTarget ? Qt.size(Math.ceil(motion.origin.width*1.5), Math.ceil(motion.origin.height*1.5)) : Qt.size(800, 480)
             }
             Item {
                 id: splash; width: motion.width; height: motion.height; visible: !motion.destination
@@ -86,6 +90,8 @@ AppTransitionSession {
                 textureSize: Qt.size(1920, 1080); smooth: true
             }
             TransitionCard {
+                poster: motion.posterTarget
+                originRadius: motion.posterTarget ? 34 * motion.origin.width / motion.originTile.width : motion.origin.height * 28/150
                 origin: motion.origin
                 viewport: Qt.size(motion.width, motion.height)
                 visible: !freeMotion.visible

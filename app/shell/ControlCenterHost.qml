@@ -8,9 +8,9 @@ Loader {
     readonly property bool opened: !!item && item.opened
     readonly property bool blocking: !!item && item.blocking
     property bool powerPending: false
-    property bool networkPending: false
+    property string pendingDestination: ""
     signal standbySelected()
-    signal networkSelected(bool fromExternal)
+    signal destinationSelected(string destination, bool fromExternal)
 
     parent: external ? externalWindow.controls : localSurface
     anchors.fill: parent
@@ -20,8 +20,8 @@ Loader {
     function open() { if (active && item) item.open(); else active = true; }
     function dismiss() { if (item) item.dismiss(); }
     function navigate(key, back, okay, repeat, released) { if (item) item.navigate(key, back, okay, repeat, released); }
-    function selectNetwork() {
-        networkPending = true;
+    function selectDestination(destination) {
+        pendingDestination = destination;
         dismiss();
     }
 
@@ -29,13 +29,13 @@ Loader {
     onBlockingChanged: if (!blocking) Qt.callLater(finishDismissal)
     function finishDismissal() {
         if (!active || blocking || (external && externalWindow.waitingForFrame)) return;
-        var fromExternal = external, network = networkPending;
-        networkPending = false;
+        var fromExternal = external, destination = pendingDestination;
+        pendingDestination = "";
         active = false;
         if (fromExternal) externalWindow.hide();
         if (powerPending) {
             powerPending = false;
             standbySelected();
-        } else if (network) networkSelected(fromExternal);
+        } else if (destination) destinationSelected(destination, fromExternal);
     }
 }

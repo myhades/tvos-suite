@@ -110,6 +110,10 @@ function withArt(base, info, opts) {
         app.tileSource = 'App Store';
     }
     if (!app.tile && info.tileIcon) app.icon = dataUrl(info.tileIcon);
+    if (app.tileSource === 'Built-in') {
+        if (app.id === APP_STORE_ID) app.tileGradient = 'store';
+        if (app.id === SETTINGS_ID) app.tileGradient = 'settings';
+    }
     if (artwork && artwork.planes) {
         app.planes = artwork.planes.map(artworkUrl);
         if (artwork.mark) app.brand = { colors: artwork.colors, mark: artworkUrl(artwork.mark) };
