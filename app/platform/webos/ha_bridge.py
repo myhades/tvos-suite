@@ -17,7 +17,7 @@ import subprocess
 import threading
 import time
 from urllib.parse import urlsplit
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 import uuid
 
 PORT = 47990
@@ -58,6 +58,11 @@ class Bridge:
         self.pairing = None
         self.next_pair = 0
         self.catalog = None
+        self.feeds = {}
+        self.ring = None
+        self.visible_notice = ""
+        self.notice_seen = 0
+        self.notice_dir = None
         self.connected_until = 0
         self.events = deque(maxlen=16)
         self.actions = deque(maxlen=16)
@@ -142,6 +147,9 @@ class Bridge:
         self.pairing = None
         self.catalog = None
         self.connected_until = 0
+        self.feeds.clear()
+        self.ring = None
+        self.notice_visibility("")
         self.actions.clear()
         self.events.clear()
         self.images.clear()
@@ -183,8 +191,75 @@ class Bridge:
             return None
         return self.catalog if self.catalog is not None else self.state.get("catalog")
 
+    def local_stream(self, stream):
+        if not isinstance(stream, dict) or not stream.get("mjpeg"):
+            return stream
+        key = sha256(stream["mjpeg"].encode()).hexdigest()
+        return {"transport": "local-jpeg", "url": f"http://127.0.0.1:{self.local_port}/ui/live/{key}"}
+
+    def local_catalog(self):
+        catalog = self.display_catalog()
+        if not catalog:
+            return catalog
+        return {**catalog, "cameras": [
+            {**row, "stream": self.local_stream(row.get("stream"))}
+            for row in catalog["cameras"]]}
+
+    def read_feed(self, key, feed):
+        # Keep just the newest JPEG in memory. An abandoned view stops pulling
+        # frames, so it cannot leave a permanent camera session on HA.
+        try:
+            request = Request(feed["url"], headers={"Accept": "multipart/x-mixed-replace"})
+            with urlopen(request, timeout=16) as response:
+                while not self.closed.is_set():
+                    if response.readline(64).strip() != b"--frame":
+                        break
+                    if response.readline(64).strip() != b"Content-Type: image/jpeg":
+                        break
+                    size = int(response.readline(64).split(b":", 1)[-1])
+                    if not 4 <= size <= MAX_SNAPSHOT or response.readline(4).strip():
+                        break
+                    frame = response.read(size)
+                    if not frame.startswith(b"\xff\xd8") or not frame.endswith(b"\xff\xd9") or response.read(2) != b"\r\n":
+                        break
+                    with self.lock:
+                        if self.feeds.get(key) is not feed or time.monotonic() > feed["expires"]:
+                            break
+                        feed.update(frame=frame, timestamp=time.time_ns() // 1_000_000,
+                                    received=time.monotonic())
+                        self.lock.notify_all()
+        except (OSError, HTTPException, ValueError):
+            pass
+        finally:
+            with self.lock:
+                if self.feeds.get(key) is feed:
+                    del self.feeds[key]
+                self.lock.notify_all()
+
+    def live_frame(self, path):
+        # Accept only feeds provisioned in the current authenticated catalog.
+        camera = next((c for c in (self.catalog or {}).get("cameras", [])
+                       if isinstance(c.get("stream"), dict) and c["stream"].get("mjpeg")
+                       and urlsplit(self.local_stream(c["stream"])["url"]).path == path), None)
+        if not camera:
+            return 404, {}
+        key = path.split("/")[-1]
+        feed = self.feeds.get(key)
+        if not feed:
+            feed = {"url": camera["stream"]["mjpeg"], "expires": time.monotonic() + 16}
+            self.feeds[key] = feed
+            threading.Thread(target=self.read_feed, args=(key, feed), daemon=True).start()
+        self.lock.wait_for(lambda: self.feeds.get(key) is not feed or self.closed.is_set()
+                           or time.monotonic() - feed.get("received", -10) < .6, timeout=15)
+        if self.feeds.get(key) is not feed or time.monotonic() - feed.get("received", -10) >= .6:
+            return 503, {}
+        feed["expires"] = time.monotonic() + 1
+        return 200, feed["frame"]
+
     def settings(self):
+        privacy = Path("/var/lib/tvos-suite/privacy")
         return {"enabled": self.enabled, "discovery": self.discovery, "port": self.port,
+                "privacyEnabled": (privacy / "enabled").is_file() and not (privacy / "DISABLE").exists(),
                 "connected": bool(self.state["token"] and self.network and time.monotonic() < self.connected_until),
                 "paired": bool(self.state["token"]), "listening": self.network is not None}
 
@@ -366,6 +441,34 @@ class Bridge:
 
         return Handler
 
+    def notice_visibility(self, event_id, mode="text"):
+        if mode not in ("text", "door", "full"):
+            raise ValueError("invalid notice mode")
+        if not isinstance(event_id, str) or (event_id and (
+                len(event_id) > 32 or any(ch not in "0123456789abcdef" for ch in event_id))):
+            raise ValueError("invalid notice")
+        old = self.visible_notice
+        if self.ring and old == self.ring["id"] and event_id != old:
+            self.ring = None
+        self.visible_notice = event_id
+        self.notice_seen = time.monotonic()
+        if not self.notice_dir:
+            return
+        marker = self.notice_dir / "notice-active"
+        try:
+            if old and old != event_id:
+                for command in (self.notice_dir / "commands").glob(old + ".*.notice-key"):
+                    command.unlink(missing_ok=True)
+            if not event_id:
+                marker.unlink(missing_ok=True)
+            else:
+                temp = marker.with_suffix(".new")
+                temp.write_text(event_id + ":" + mode, encoding="ascii")
+                temp.replace(marker)
+        except OSError:
+            # The input service may not yet have created its volatile directory.
+            pass
+
     def authorized(self, auth):
         token = self.state["token"]
         return bool(token and secrets.compare_digest(auth, "Bearer " + token))
@@ -437,8 +540,31 @@ class Bridge:
             return 200, self.snapshot_info(entity, file)
 
     def route(self, local, method, path, data, auth, server=None):
+        if local and method == "POST" and path == "/ui/privacy":
+            if type(data.get("enabled")) is not bool:
+                return 400, {"error": "invalid_setting"}
+            action = "enable" if data["enabled"] else "disable"
+            try:
+                subprocess.run([sys.executable, "/var/lib/tvos-suite/privacy/device_privacy.py", action],
+                               stdin=subprocess.DEVNULL, check=True, timeout=100)
+            except (OSError, subprocess.SubprocessError):
+                return 503, {"error": "privacy_unavailable"}
+            return 200, {"settings": self.settings()}
+        if local and method == "GET" and path.startswith("/ui/live/"):
+            with self.lock:
+                return self.live_frame(path)
         if local and method == "POST" and path.startswith("/ui/camera-snapshot/"):
             entity = path.rsplit("/", 1)[-1]
+            if data.get("capture") is True:
+                with self.lock:
+                    file, _ = self.camera_snapshot(entity)
+                    camera = next((c for c in (self.catalog or {}).get("cameras", []) if c["id"] == entity), {})
+                    stream = camera.get("stream")
+                    url = stream.get("mjpeg") if isinstance(stream, dict) else None
+                    feed = self.feeds.get(sha256(url.encode()).hexdigest()) if url else None
+                    if file and feed and "frame" in feed:
+                        return 200, self.write_snapshot(entity, file, feed["frame"], feed["timestamp"])
+                    return 200, self.snapshot_info(entity, file)
             if "jpeg" in data:
                 return self.cache_live_snapshot(entity, data)
             return self.refresh_snapshot(entity)
@@ -515,18 +641,42 @@ class Bridge:
                     raise ValueError("invalid catalog")
                 catalog = {"scenes": scenes, "cameras": cameras}
                 self.remember_catalog(catalog)
+                # Only the device list survives a disconnect. Never replay old weather.
+                environment = data.get("environment")
+                if isinstance(environment, dict):
+                    catalog["environment"] = {key: environment[key] for key in
+                                              ("weather", "hemisphere", "sunrise", "sunset") if key in environment}
                 self.catalog = catalog
+                allowed = {c["stream"].get("mjpeg") for c in cameras if isinstance(c.get("stream"), dict)}
+                self.feeds = {k: v for k, v in self.feeds.items() if v["url"] in allowed}
+                self.lock.notify_all()
                 self.connected_until = now + CONTACT_TIMEOUT
                 return 200, {}
             if method == "POST" and path == "/v1/notify":
                 content, icon = data["content"], data.get("icon", "bell.fill")
+                title = data.get("title", "")
                 duration = data.get("duration", 10)
-                if not isinstance(content, str) or not isinstance(icon, str) or not 1 <= duration <= 300:
+                if not all(isinstance(s, str) for s in (content, icon, title)) or not 1 <= duration <= 300:
                     raise ValueError("invalid notification")
-                self.events.append((now + duration, {"type": "notification", "content": content[:512],
+                self.events.append((now + duration, {"type": "notification", "id": secrets.token_hex(16), "content": content[:512],
+                                                     "title": " ".join(title.split())[:128],
                                                      "icon": icon[:80], "duration": duration}))
                 return 200, {}
-            if method == "POST" and path == "/v1/doorbell":
+            if method == "POST" and path in ("/v1/doorbell", "/v1/doorbell/renew"):
+                duration = data.get("duration", 30)
+                if type(duration) is not int or not 1 <= duration <= 300:
+                    return 400, {"error": "invalid_duration"}
+                camera_id = data.get("camera_id")
+                if path.endswith("/renew"):
+                    ring = self.ring
+                    if not ring or not camera_id or ring["camera_id"] != camera_id:
+                        return 200, {"renewed": False}
+                    visible = self.visible_notice == ring["id"] and now - self.notice_seen < 2
+                    if not visible and now > ring["queued_until"]:
+                        return 200, {"renewed": False}
+                    self.events.append((now + 2, {"type": "doorbellRenew", "id": ring["id"], "cameraId": camera_id,
+                                                  "duration": duration}))
+                    return 200, {"renewed": True}
                 image = base64.b64decode(data["snapshot"], validate=True)
                 if not image.startswith((b"\xff\xd8", b"\x89PNG")):
                     raise ValueError("invalid snapshot")
@@ -534,8 +684,11 @@ class Bridge:
                 self.images[event_id] = (image, now + 45)
                 if len(self.images) > 8:
                     self.images.pop(next(iter(self.images)))
-                self.events.append((now + 10, {"type": "doorbell", "id": event_id, "name": data["name"],
-                    "thumbnail": f"http://127.0.0.1:{self.local_port}/images/{event_id}", "stream": data["stream"]}))
+                event = {"type": "doorbell", "id": event_id, "cameraId": camera_id, "name": data["name"], "duration": duration,
+                         "thumbnail": f"http://127.0.0.1:{self.local_port}/images/{event_id}",
+                         "stream": self.local_stream(data["stream"])}
+                self.ring = {"id": event_id, "camera_id": camera_id, "queued_until": now + 1}
+                self.events.append((now + 10, event))
                 return 200, {}
         return 404, {"error": "not_found"}
 
@@ -547,6 +700,9 @@ class Bridge:
         return items
 
     def ui(self, method, path, data):
+        if method == "POST" and path == "/ui/notice":
+            self.notice_visibility(data["id"], data.get("mode", "text"))
+            return 200, {}
         if method == "GET" and path.startswith("/ui/camera-snapshot/"):
             entity = path.rsplit("/", 1)[-1]
             return 200, self.snapshot_info(entity, self.camera_snapshot(entity)[0])
@@ -567,7 +723,7 @@ class Bridge:
                     "code": self.pairing["code"],
                     "remainingMs": max(0, round((self.pairing["expires"] - time.monotonic()) * 1000)),
                 }
-            return 200, {"pairing": pairing, "catalog": self.display_catalog(), "events": self.take(self.events),
+            return 200, {"pairing": pairing, "catalog": self.local_catalog(), "events": self.take(self.events),
                          "settings": self.settings()}
         if method == "POST" and path == "/ui/settings":
             return self.set_network(data.get("field"), data.get("value"))
@@ -614,6 +770,7 @@ if __name__ == "__main__":
     parser.add_argument("--name", default="tvOS Suite")
     options = parser.parse_args()
     bridge = Bridge(options.directory, options.name)
+    bridge.notice_dir = Path("/tmp/tvos-suite-app-frames")
     try:
         signal.pause()
     finally:
