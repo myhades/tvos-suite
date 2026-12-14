@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 import sys
 import unittest
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 path = Path(__file__).resolve().parents[2] / "app/platform/webos/home_remote.py"
@@ -13,6 +14,54 @@ if sys.platform == "win32":
         spec.loader.exec_module(remote)
 else:
     spec.loader.exec_module(remote)
+
+
+class VolumeOverride(unittest.TestCase):
+    def test_requires_opt_in_and_running_launcher(self):
+        with TemporaryDirectory() as root:
+            directory = Path(root)
+            db = directory / "prefs.sqlite"
+            with patch.object(remote, "DB", db), patch.object(remote, "FRAME_DIR", directory):
+                running = directory / "running.json"
+                running.write_text('{"launcher":true}')
+                self.assertFalse(remote.replace_volume())
+                with remote.sqlite3.connect(db) as connection:
+                    connection.execute("CREATE TABLE kv(k,v)")
+                    connection.execute("INSERT INTO kv VALUES('prefs','{}')")
+                    connection.commit()
+                    self.assertFalse(remote.replace_volume())
+                    connection.execute("UPDATE kv SET v=?", ('{"replaceVolumeSlider":true}',))
+                connection.close()
+                self.assertTrue(remote.replace_volume())
+                running.write_text('{"launcher":false}')
+                self.assertFalse(remote.replace_volume())
+                running.write_text('{"launcher":true}')
+                (directory / "volume-failed").touch()
+                self.assertFalse(remote.replace_volume())
+
+
+class NoticeKeys(unittest.TestCase):
+    def test_notice_owns_only_its_controls(self):
+        with TemporaryDirectory() as root:
+            directory = Path(root)
+            commands = directory / "commands"
+            commands.mkdir()
+            marker = directory / "notice-active"
+            self.assertFalse(remote.notice_key(remote.HOME, directory))
+            marker.write_text("abc:text")
+            self.assertFalse(remote.notice_key(remote.HOME, directory))
+            self.assertTrue(remote.notice_key(remote.BACK, directory))
+            marker.write_text("abc:door")
+            self.assertTrue(remote.notice_key(remote.HOME, directory, probe=True))
+            self.assertEqual(len(list(commands.iterdir())), 1)
+            self.assertTrue(remote.notice_key(remote.HOME, directory))
+            self.assertFalse(remote.notice_key(105, directory))
+            marker.write_text("abc:full")
+            self.assertTrue(remote.notice_key(105, directory))
+            self.assertTrue(remote.notice_key(remote.HOME, directory))
+            self.assertTrue(remote.notice_key(remote.BACK, directory))
+            with patch.object(remote.time, "time", return_value=marker.stat().st_mtime + 3):
+                self.assertFalse(remote.notice_key(remote.HOME, directory))
 
 
 class HomeGestures(unittest.TestCase):

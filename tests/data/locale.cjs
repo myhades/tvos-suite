@@ -55,9 +55,17 @@ for (const count of [1, 4, 10]) assert.equal(locale.context(locale.options({post
 console.log('PASS: reject old US cache and ignore late replies from previous locale');
 
 h.tmdbItems = {unavailable: ['cached'], empty: ['old'], netflix: ['old']};
+// Only eligible discovery providers within their own retention window survive.
+h.Cat.tmdbApps = () => ['unavailable','empty','netflix'].map(id => ({id}));
+h.TopShelf = {usesDiscovery: () => true};
+h.shelfOverrides = {};
+h.shelfLibrary = {feeds:{}, retention:86400000};
+const savedAt = Date.now()-1000;
+h.tmdbDates = {unavailable:savedAt, empty:savedAt-86400000, netflix:savedAt};
 h.refreshTmdb();
 callbacks.at(-1)({netflix: ['fresh']}, ['unavailable']);
 assert.deepEqual(Array.from(h.tmdbItems.unavailable), ['cached']);
+assert.equal(h.tmdbDates.unavailable, savedAt);
 assert.deepEqual(Array.from(h.tmdbItems.netflix), ['fresh']);
 assert.equal(h.tmdbItems.empty, undefined);
 

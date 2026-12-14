@@ -134,9 +134,10 @@ c.companionSettings={enabled:true,paired:true,connected:true};
 for(const asHome of [false,true]){
     c.asHome=asHome;
     const system=c.pageFor('system').rows.slice(2);
-    assert.deepEqual(Array.from(system,r=>r.label),['Open System Settings','Open System Home']);
-    assert.equal(system[0].act,c.openTvSettings);assert.equal(system[1].act,c.openSystemHome);
-    assert(!system[1].note);
+    assert.deepEqual(Array.from(system,r=>r.label),['Reduce Tracking','Open System Settings','Open System Home']);
+    assert.equal(system[0].group,'Device');assert(system[0].note);
+    assert.equal(system[1].act,c.openTvSettings);assert.equal(system[2].act,c.openSystemHome);
+    assert(!system[2].note);
 }
 c.onTv=false;
 assert.deepEqual(Array.from(pages('top')),['preferences','accounts','av','saver','remote','apps']);

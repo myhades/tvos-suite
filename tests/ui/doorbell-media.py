@@ -34,6 +34,90 @@ class DoorbellMediaTest(unittest.TestCase):
             QTest.qWait(15)
         self.assertTrue(predicate())
 
+    def test_expand_snapshot_before_first_live_frame(self):
+        with TemporaryDirectory() as directory:
+            ui = (Path(__file__).resolve().parents[2] / "app/ui").as_uri()
+            still = Path(directory) / "still.jpg"
+            still.write_bytes(bytes(jpeg("red")))
+            wrapper = Path(directory) / "Snapshot.qml"
+            wrapper.write_text(f"""import QtQuick 2.9
+import "{ui}" as UI
+Item {{
+    width: 800; height: 450
+    UI.NativeNotice {{ id: card; x:305; y:50 }}
+    function ring() {{ card.present("doorbell","Test","{still.as_uri()}","","abc","",10,true); }}
+    function home() {{ card.toggleCamera(); }}
+}}""", encoding="utf-8")
+            view = QQuickView()
+            view.setSource(QUrl.fromLocalFile(str(wrapper)))
+            self.assertEqual(view.status(), view.Ready)
+            view.show()
+            try:
+                root = view.rootObject()
+                root.ring()
+                self.until(lambda: view.grabWindow().pixelColor(500, 140).red() > 225)
+                root.home()
+                QTest.qWait(900)
+                frame = view.grabWindow()
+                for y in (50, 180, 300):
+                    self.assertGreater(frame.pixelColor(120, y).red(), 225)
+                root.home()
+                QTest.qWait(750)
+                self.assertGreater(view.grabWindow().pixelColor(500, 140).red(), 225)
+            finally:
+                view.close()
+
+    def test_expand_keeps_stream_and_returns_after_expiry(self):
+        server = QWebSocketServer("notice-test", QWebSocketServer.NonSecureMode)
+        self.assertTrue(server.listen(QHostAddress.LocalHost, 0))
+        sockets = []
+        server.newConnection.connect(lambda: sockets.append(server.nextPendingConnection()))
+        with TemporaryDirectory() as directory:
+            ui = (Path(__file__).resolve().parents[2] / "app/ui").as_uri()
+            wrapper = Path(directory) / "Notice.qml"
+            wrapper.write_text(f"""import QtQuick 2.9
+import "{ui}" as UI
+Item {{
+    width: 800; height: 450
+    UI.NativeNotice {{ id: card; x:305; y:50 }}
+    readonly property bool full: card.expanded
+    readonly property bool showing: card.showing
+    function ring() {{
+        card.present("doorbell","Test","",{{url:"ws://127.0.0.1:{server.serverPort()}/live",
+                     transport:"jpeg-websocket"}},"abc","",2,true);
+    }}
+    function home() {{ card.toggleCamera(); }}
+    function back() {{ card.dismiss(); }}
+}}""", encoding="utf-8")
+            view = QQuickView()
+            view.setSource(QUrl.fromLocalFile(str(wrapper)))
+            self.assertEqual(view.status(), view.Ready)
+            view.show()
+            try:
+                root = view.rootObject()
+                root.ring()
+                self.until(lambda: sockets)
+                sockets[0].sendBinaryMessage(jpeg("lime"))
+                self.until(lambda: view.grabWindow().pixelColor(500, 140).green() > 225)
+                root.home()
+                QTest.qWait(2100)
+                self.assertTrue(root.property("full") and root.property("showing"))
+                sockets[0].sendBinaryMessage(jpeg("blue"))
+                self.until(lambda: view.grabWindow().pixelColor(120, 140).blue() > 225)
+                root.back()
+                self.until(lambda: not root.property("full"))
+                QTest.qWait(300)
+                self.assertTrue(root.property("showing"))
+                self.assertGreater(view.grabWindow().pixelColor(500, 140).blue(), 225)
+                self.assertEqual(len(sockets), 1)
+                root.back()
+                self.until(lambda: not root.property("showing"))
+            finally:
+                view.close()
+                for socket in sockets:
+                    socket.close()
+                server.close()
+
     def test_preloaded_thumbnail_preserves_horizontal_detail(self):
         with TemporaryDirectory() as directory:
             path = Path(directory)
