@@ -1,4 +1,4 @@
-"""Offline scene conditions from the local clock and the pack's calendar tags."""
+"""Scene conditions from the local clock and optional companion data."""
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -9,6 +9,13 @@ LUNAR_NEW_YEAR = json.loads(Path(__file__).with_name("snoopy-lunar-new-year.json
 
 # Fixed northern-hemisphere dates used by the upstream offline calendar.
 SEASONS = ((320, "spring"), (621, "summer"), (922, "fall"), (1221, "winter"))
+SOUTHERN = {"spring": "fall", "fall": "spring", "summer": "winter", "winter": "summer"}
+WEATHER = {
+    "sunny": "sunny", "clear-night": "clear", "cloudy": "cloudy", "partlycloudy": "cloudy",
+    "fog": "foggy", "hail": "icy", "lightning": "stormy", "lightning-rainy": "stormy",
+    "pouring": "rainy", "rainy": "rainy", "snowy": "snowy", "snowy-rainy": "snowy",
+    "windy": "windy", "windy-variant": "windy",
+}
 HOLIDAYS = {
     101: "newYearsDay", 214: "valentinesDay", 401: "aprilFoolsDay",
     422: "earthDay", 704: "fourthOfJuly", 720: "peanutsMoonlanding",
@@ -39,9 +46,11 @@ MOON_VISITORS = (None, "102_VI015", "102_VI016", "102_VI017", "101_VI004",
 
 
 @lru_cache(maxsize=4)
-def calendar(day):
+def calendar(day, south=False):
     month_day = day.month * 100 + day.day
     season = next((name for start, name in reversed(SEASONS) if month_day >= start), "winter")
+    if south:
+        season = SOUTHERN[season]
     events = {"anyDay", season}
     if event := HOLIDAYS.get(month_day):
         events.add(event)
@@ -78,12 +87,21 @@ class SceneContext:
     routines: frozenset
     hourly: frozenset
     moon_visitor: str | None
+    weather: frozenset = frozenset()
 
     @classmethod
-    def from_time(cls, now):
+    def from_time(cls, now, environment=None):
+        environment = environment if isinstance(environment, dict) else {}
         hour = now.hour + now.minute / 60
-        period = next(name for end, name in ((7, "lateNight"), (12, "morning"),
-                                              (19, "afternoon"), (24, "evening")) if hour < end)
+        daylight = environment.get("daylight")
+        if not isinstance(daylight, bool):
+            daylight = 7 <= hour < 19
+        if daylight:
+            period = "morning" if hour < 12 else "afternoon"
+        else:
+            period = "lateNight" if hour < 12 else "evening"
+        condition = WEATHER.get(str(environment.get("weather", "")))
+        weather = frozenset([condition]) if condition else frozenset()
         weekday = now.weekday() < 5
         routines = {name for name, (start, end) in ROUTINES.items() if start <= hour < end}
         if 8 <= hour < 11:
@@ -97,12 +115,12 @@ class SceneContext:
             hourly.add("onTheHour")
         if now.minute < 15:
             hourly.update({0: ("midnight",), 12: ("midday",)}.get(now.hour, ()))
-        season, events = calendar(now.date())
+        season, events = calendar(now.date(), environment.get("south") is True)
         # Same mean lunation approximation as the upstream offline resolver.
         lunation = (now.timestamp() - 947182440) / 86400 / 29.53058867
         phase = int((lunation % 1) * 8 + .5) % 8
         moon = MOON_VISITORS[phase] if period in ("evening", "lateNight") else None
-        return cls(now, season, period, events, frozenset(routines), frozenset(hourly), moon)
+        return cls(now, season, period, events, frozenset(routines), frozenset(hourly), moon, weather)
 
     @property
     def centerpiece(self):

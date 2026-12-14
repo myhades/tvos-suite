@@ -5,6 +5,11 @@ Item {
     property var saver
     property var library: saver ? saver.snoopy : null
     property string token: ""
+    readonly property string environment: saver ? saver.environment : "{}"
+    function syncEnvironment() {
+        if (token && library) library.request("/environment", {id:token, environment:JSON.parse(environment)});
+    }
+    onEnvironmentChanged: syncEnvironment()
     property bool ready: false
     property bool starting: false
     property bool checking: false
@@ -19,7 +24,8 @@ Item {
         if (!saver || !library || starting || token) return;
         starting = true;
         var source = library;
-        source.request("/start", {volume:saver.sceneVolume}, function(result) {
+        var initial = environment;
+        source.request("/start", {volume:saver.sceneVolume, environment:JSON.parse(initial)}, function(result) {
             starting = false;
             if (!result || !result.id) { if (player.saver) player.saver.stop(); return; }
             if (!player.saver || !player.saver.playing) {
@@ -27,6 +33,7 @@ Item {
                 return;
             }
             token = result.id;
+            if (environment !== initial) syncEnvironment();
             probe();
         });
     }

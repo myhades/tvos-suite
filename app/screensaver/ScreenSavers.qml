@@ -10,6 +10,7 @@ import "SaverMotion.js" as Motion
 Item {
     id: saver
     property var host
+    readonly property string environment: host && host.sceneEnvironment || "{}"
     property url directory
     property var download
     property bool foreground: true
