@@ -11,10 +11,23 @@ Item {
     property url imageSource
     property real corner: 42
     property real badgeOpacity: 1
+    // Keep the outgoing identity until both labels disappear. Dots stay visible.
+    property real turnBadgeOpacity: 1
+    property var outgoingBadges: null
+    readonly property real labelOpacity: badgeOpacity * turnBadgeOpacity
+    readonly property bool labelLive: outgoingBadges ? outgoingBadges.live : streaming
+    readonly property bool labelAge: outgoingBadges ? outgoingBadges.showAge : !streaming && hasStill && snapshotTime > 0
+    function currentBadges() {
+        return {name: cameraName, symbol: displaySymbol, live: streaming, showAge: labelAge, age: age.text};
+    }
     property bool bottomBadges: false
     property bool nameVisible: true
     property color matte: "transparent"
-    readonly property bool hasStill: feed.status === Image.Ready
+    property Item preparedStill
+    readonly property Item still: preparedStill || feed
+    readonly property bool hasStill: still.status === Image.Ready
+    readonly property bool needsBackdrop: (streaming || hasStill) &&
+        Math.abs(cameraPicture.imageAspect * height - width) > 1
     readonly property alias picture: cameraPicture
     property string cameraName: Ui.text("Front Door")
     property string cameraSymbol
@@ -43,8 +56,8 @@ Item {
     ShaderEffect {
         id: cameraPicture
         anchors.fill: parent
-        property variant source: frame.streaming ? frame.videoFeed.texture : feed
-        property bool available: frame.streaming || feed.status === Image.Ready
+        property variant source: frame.streaming ? frame.videoFeed.texture : frame.still
+        property bool available: frame.streaming || frame.hasStill
         property size px: Qt.size(width,height)
         property real corner: frame.corner
         property real outline: frame.selected ? 2.5 : 0
@@ -55,7 +68,9 @@ Item {
         property real turn: frame.turnDirection
         property real progress: frame.turnProgress
         property real partTravel: Motion.pageTravel
-        property real imageAspect: frame.streaming ? frame.videoFeed.item.frameAspect : feed.sourceSize.width/Math.max(1,feed.sourceSize.height)
+        // A preloaded snapshot requests width only. sourceSize.height can still be -1.
+        property real imageAspect: frame.streaming ? frame.videoFeed.item.frameAspect :
+            frame.still.implicitWidth / Math.max(1, frame.still.implicitHeight)
         property color matte: frame.matte
         fragmentShader: "varying highp vec2 qt_TexCoord0;
             uniform highp vec2 px; uniform highp float corner; uniform highp float outline; uniform highp float imageAspect;
@@ -81,35 +96,35 @@ Item {
             }"
     }
     HomeSymbol {
-        visible: !frame.streaming && feed.status !== Image.Ready && !frame.turnDirection
+        visible: !frame.streaming && !frame.hasStill && !frame.turnDirection
         anchors.centerIn: parent
         width: Math.min(78,frame.width*.105); height: width; symbol: frame.displaySymbol; ink: "#97a0a8"
     }
     CameraGlass {
         id: ageGlass
-        visible: !frame.streaming && frame.hasStill && frame.snapshotTime > 0 && opacity > 0
-        anchors.right: parent.right; anchors.rightMargin: 17; y: 17
-        height: 30; width: age.implicitWidth + 18; opacity: frame.badgeOpacity
+        visible: frame.labelAge && opacity > 0
+        anchors.right: parent.right; anchors.rightMargin: 17; y: frame.bottomBadges ? frame.height-height-16 : 17
+        height: 30; width: age.implicitWidth + 18; opacity: frame.labelOpacity
         picture: cameraPicture
         property double now: Date.now()
         onVisibleChanged: if (visible) now = Date.now()
         Timer { interval: 1000; repeat: true; running: ageGlass.visible; onTriggered: ageGlass.now = Date.now() }
         UiText {
             id: age; anchors.centerIn: parent; color: "#292b2e"; font.pixelSize: 20; font.weight: Font.Medium
-            text: CameraSource.snapshotAge(frame.snapshotTime, ageGlass.now, Ui.language)
+            text: frame.outgoingBadges ? frame.outgoingBadges.age : CameraSource.snapshotAge(frame.snapshotTime, ageGlass.now, Ui.language)
         }
     }
     Rectangle {
-        visible: frame.streaming && frame.badgeOpacity > 0
+        visible: frame.labelLive && opacity > 0
         anchors.right:parent.right; anchors.rightMargin:17; y:frame.bottomBadges ? frame.height-height-16 : 17
-        height:30; width:liveLabel.implicitWidth+19; radius:height/2; color:"#ff9f0a"; opacity:frame.badgeOpacity
+        height:30; width:liveLabel.implicitWidth+19; radius:height/2; color:"#ff9f0a"; opacity:frame.labelOpacity
         UiText { id:liveLabel; anchors.centerIn:parent; text:Ui.text("LIVE"); color:"white"; font.pixelSize:21; font.weight:Font.DemiBold }
     }
     CameraGlass {
         visible: frame.nameVisible && opacity > 0
         x: 17; y: frame.bottomBadges ? frame.height-height-16 : 17
         height: 30; width: Math.min(frame.width * .60, caption.implicitWidth + 42)
-        opacity: frame.badgeOpacity; picture: cameraPicture
+        opacity: frame.labelOpacity; picture: cameraPicture
         Rectangle {
             x: 4; anchors.verticalCenter: parent.verticalCenter
             width: 22; height: width; radius: width/2; color: "#4b5155"
@@ -120,11 +135,13 @@ Item {
                 anchors.horizontalCenterOffset: symbol === "video.doorbell.fill" ? 1.1 : symbol === "video.fill" ? .7 : 0
                 anchors.verticalCenterOffset: symbol === "web.camera.fill" ? .5 : 0
                 width: 13; height: 13
-                symbol: frame.displaySymbol; ink: "#dce0e2"
+                symbol: frame.outgoingBadges ? frame.outgoingBadges.symbol : frame.displaySymbol; ink: "#dce0e2"
             }
         }
         UiText { id: caption; x: 32; width: Math.max(0,parent.width - x - 10)
-            anchors.verticalCenter: parent.verticalCenter; text: frame.cameraName; elide: Text.ElideRight
+            anchors.verticalCenter: parent.verticalCenter
+            text: frame.outgoingBadges ? frame.outgoingBadges.name : frame.cameraName
+            elide: Text.ElideRight
             textFormat: Text.PlainText; font.pixelSize: 20; font.weight: Font.Medium; color: "#292b2e" }
     }
     CameraGlass {

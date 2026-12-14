@@ -7,9 +7,9 @@ Item {
     property Item center
     property string name
     readonly property var modules: ({
-        game: { row:5, iconX:145, iconY:63, textY:213, buttonY:324, description:'Place your controller in discovery mode.', button:'More Details' },
-        accessibility: { row:6, iconX:162, iconY:65, textY:226, buttonY:366, description:'Settings you enable in Accessibility Shortcut will appear here.', button:'Settings' },
-        restrictions: { row:7, iconX:158, iconY:56, textY:223, buttonY:363, description:'Set up content, purchase and other restrictions for this Apple TV.', button:'Settings' }
+        game: { row:5, iconX:145, iconY:63, textCenter:247, buttonY:323, description:'Place your controller in discovery mode.', button:'More Details' },
+        accessibility: { row:6, iconX:162, iconY:66, textCenter:274, buttonY:365, description:'Adjust vision and hearing options in Accessibility settings.', button:'Settings' },
+        restrictions: { row:7, iconX:159, iconY:56, textCenter:271, buttonY:362, description:'Set up parental controls to limit what can be watched on this TV.', button:'Settings' }
     })
     readonly property var item: modules[name]
     readonly property real p: center.detailFraction
@@ -56,7 +56,9 @@ Item {
         }
         CenterText {
             center:info.center; motion:info.motion
-            x:56; width:368; y:info.item ? info.item.textY : 0
+            anchors.horizontalCenter: parent.horizontalCenter
+            width:336; y:info.item ? Math.round(info.item.textCenter-height/2) : 0
+            lineHeightMode: Text.FixedHeight; lineHeight:30
             text:info.item ? Ui.text(info.item.description) : ''
             font.pixelSize:26; font.weight:Font.Medium; color:'white'
             wrapMode:Text.WordWrap; horizontalAlignment:Text.AlignHCenter
@@ -65,7 +67,9 @@ Item {
             x:24; y:info.item ? info.item.buttonY : 0
             width:432; height:80; layout:'center'
             center:info.center; motion:info.motion; label:info.item ? Ui.text(info.item.button) : ''
+            interactive: info.visible && !center.morphing && center.opened
             selected:info.visible && center.row===0; onPointed:center.row=0
+            onActivated:center.activate()
         }
     }
 }

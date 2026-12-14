@@ -19,6 +19,11 @@ Item {
     property Item scene
     property bool sampledBackground: false
     property Item cameraFeed
+    property Item cameraHost
+    readonly property var cameraDevices: cameraHost ? cameraHost.viewerCameras : []
+    function gridFeed(index) { return cameraHost ? cameraHost.cameraFeedAt(index) : null; }
+    property Item cameraBackground
+    readonly property bool gridActive: cameraView.gridBackdrop > 0 || cameraView.layout === "grid"
     property double snapshotTime: 0
     property bool hasHomeCamera: true
     property bool showHomeTab: true
@@ -26,6 +31,7 @@ Item {
     property bool canPinCamera: false
     property int pinCorner: 0
     property var cameraAccessories: []
+    readonly property string cameraRoom: cameraHost && cameraHost.companionCamera ? cameraHost.companionCamera.room || "" : ""
     signal accessoryRequested(string id)
     property int cameraChoices: 0
     property int cameraIndex: 0
@@ -43,6 +49,8 @@ Item {
     property url cameraImage
     signal pinRequested(var still)
     readonly property bool cameraExpanded: cameraView.expanded
+    readonly property bool cameraFullScreen: cameraView.layout==="full"
+    readonly property int sceneTop: hasHomeCamera ? 309 : 0
     function closeCamera() { cameraView.close(); }
     property var device
     property var media: ({})
@@ -50,11 +58,9 @@ Item {
     signal mediaAppRequested(string id)
     property string endTimeText
     signal powerRequested()
-    signal networkRequested()
+    signal destinationRequested(string destination)
     function outputGlyph(route) {
-        if (!route) return 'audio';
-        if (route.id==='tv_speaker') return 'tv-speakers';
-        return /bluetooth|(^|_)bt(_|$)/i.test(route.id) ? 'bluetooth-speaker' : 'speaker';
+        return route ? device.outputGlyph(route.id) : 'audio';
     }
     function durationLabel(minutes) {
         if (minutes===120) return Ui.text('2 Hours');
@@ -263,7 +269,7 @@ Item {
             var name=controls[row].icon;
             if (name==='power') { powerRequested(); return; }
             if (name==='moon') { quietRequested(); return; }
-            if (name==='ethernet') { networkRequested(); return; }
+            if (name==='ethernet' || name==='search') { destinationRequested(name); return; }
             if (name==='timer') {
                 if (device.minutes) enterPage('countdown');
                 else if (timerChoices.length) enterPage('timer');
@@ -281,6 +287,7 @@ Item {
         else if (page==='audio') device.chooseOutput(row);
         else if (page==='timer' && timerChoices[row]) device.setTimer(timerChoices[row]);
         else if (page==='countdown') cancelTimer();
+        else if (detailCard.visible) destinationRequested(page);
     }
     function navigate(key, back, okay, repeat, released) {
         if (released) {
@@ -595,7 +602,7 @@ Item {
     HomeCamera {
         id: cameraView; anchors.fill: parent; center: parent
         imageSource: (tileOpacity>0 || expanded) ? center.cameraImage : ""
-        property real focusScale: center.row===0 && center.page==="home" ? 1.035 : 1
+        focusScale: center.row===0 && center.page==="home" ? 1.035 : 1
         Behavior on focusScale { NumberAnimation { duration:150; easing.type:Easing.OutCubic } }
         tileWidth: stage.width*center.homeStageScale*stage.scale*focusScale
         readonly property real restingWidth: stage.width*center.homeStageScale*stage.scale

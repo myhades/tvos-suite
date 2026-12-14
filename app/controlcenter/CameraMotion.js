@@ -9,6 +9,39 @@ var contract = Curves.fromPoints([[0,0],[42,.112],[125,.511],[208,.784],[333,.95
 var enlargeGrid = Curves.fromPoints([[0,0],[42,.034],[125,.385],[208,.686],[333,.898],[500,.983],[542,.991],[667,.997],[833,1]]);
 var pin = Curves.fromPoints([[0,0],[42,.227],[125,.697],[208,.904],[333,.983],[375,.992],[458,.998],[542,1]]);
 
+// New Apple TV 4K After 2 Weeks, 15:33. LIVE badge contrast at 23.976 fps,
+// measured from the last still frame. Both top labels follow the same envelope.
+var badgeExit = Curves.fromPoints([[0,0],[42,.15],[83,.64],[125,1]]);
+var badgeEntry = Curves.fromPoints([[0,0],[42,.40],[83,.89],[125,1]]);
+var badgeReturn = 810;
+function badgeVisibility(ms, initial) {
+    if (ms < badgeExit.duration) return initial * (1 - Curves.progressAt(badgeExit, ms / badgeExit.duration));
+    return Curves.progressAt(badgeEntry, (ms - badgeReturn) / badgeEntry.duration);
+}
+
+// B1-B4-B5_Camera, 29.97 fps, last stationary frame at 14.15 s.
+var shrinkGrid = Curves.fromPoints([[0,0],[33,.07],[67,.16],[100,.45],[133,.65],[167,.78],[200,.86],[267,.95],[367,.989],[533,1]]);
+function gridRect(w,h,index,columns,focus) {
+    var pitch = columns === 3 ? .296 : .46;
+    var size = (columns === 3 ? .265 : .432) * (1 + .035 * focus);
+    var cx = .5 + (index % columns - (columns-1)/2) * pitch;
+    var cy = .5 + (Math.floor(index / columns) - (columns-1)/2) * (columns === 3 ? .303 : .47);
+    return Qt.rect(w*(cx-size/2), h*(cy-size/2), w*size, h*size);
+}
+
+// B1-B4-B5_Camera, 29.97 fps. Top of the focused card in the 1080p frame.
+// Use the last stationary frame as t=0. The spring peaks at y=791, rests at 805.
+function rowPath(samples, start, end) {
+    return Curves.fromPoints(samples.map(function(s) {
+        return [s[0], (s[1]-start)/(end-start)];
+    }));
+}
+var accessoriesUp = rowPath([[0,1085],[33,1062],[67,1007],[100,949],[133,879],
+    [167,860],[200,830],[234,803],[267,798],[300,792],[334,791],[367,791],
+    [400,794],[434,795],[467,799],[501,801],[534,802],[567,804],[634,805]],1085,805);
+var accessoriesDown = rowPath([[0,805],[33,817],[67,835],[100,885],[133,913],
+    [167,994],[200,1038],[234,1056],[267,1085]],805,1085);
+
 // Bottom right, top right, top left, bottom left.
 function pinRect(w, h, corner) {
     var left = corner >= 2;
