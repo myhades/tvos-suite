@@ -157,9 +157,11 @@ QtObject {
         if (id==='saver' || id.indexOf('saver:')===0) return saverPage(id);
         if (id==='remote') {
             var hints=['Siri Remote','LG Magic Remote'];
-            var remoteHint=host.prefs.buttonHint || hints[0];
+            var remoteHint=host.prefs.buttonHint || 'LG Magic Remote';
             var mappings=[{group:Ui.text('Appearance'),label:Ui.text('Button Hint'),value:remoteHint,
                 choices:hints,current:remoteHint,format:function(v){return v;},choose:function(v){host.setPref('buttonHint',v);}}];
+            mappings.push({label:Ui.text('Replace Volume Slider'),value:host.onOff(host.prefs.replaceVolumeSlider===true),
+                act:function(){host.setPref('replaceVolumeSlider',host.prefs.replaceVolumeSlider!==true);host.refreshSettings();}});
             ['home','settings'].forEach(function(button) {
                 var cfg=host.remoteButton(button);
                 mappings.push({group:Ui.text(button==='home' ? 'Home Button' : 'Settings Button'),
@@ -320,7 +322,10 @@ QtObject {
               readOnly: !host.companionSettingsReady || host.companionSaving, act: host.toggleCompanion },
             { label: Ui.text('Integration Settings'), page: 'companion-settings',
               value: Ui.text(config.paired ? 'Paired' : 'Not Paired'), hidden: !config.enabled },
-            { group: Ui.text('Device'), label: Ui.text('Open System Settings'), act: host.openTvSettings },
+            { group: Ui.text('Device'), label: Ui.text('Reduce Tracking'), value: host.onOff(host.privacyEnabled),
+              note: Ui.text('Limit ads, viewing activity tracking, and diagnostic uploads. Turning this off keeps your privacy settings.'),
+              busy: host.privacySaving, readOnly: host.privacySaving, act: host.togglePrivacy },
+            { label: Ui.text('Open System Settings'), act: host.openTvSettings },
             { label: Ui.text('Open System Home'), act: host.openSystemHome }
         ] };
     }
@@ -371,6 +376,9 @@ QtObject {
             companionIconRow(entity, icons)
         ];
         if (camera) {
+            rows.push({label: Ui.text('Room'), value: entity.room || Ui.text('Unnamed Room'),
+                input: {title: Ui.text('Room'), text: entity.room || '', limit: 64,
+                    save: function(value) { host.updateCompanionEntity(id, 'room', value.trim()); }}});
             var nearby = Ui.text('Nearby Accessories');
             if (!entity.accessories.length) rows.push({group: nearby, label: Ui.text('None'), plain: true, readOnly: true});
             entity.accessories.forEach(function(accessory, index) {

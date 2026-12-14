@@ -12,8 +12,8 @@ Item {
     property bool suspendFocus: false
     property real reveal: 0
     property string appearance: 'Automatic'
-    property int localHour: new Date().getHours()
-    readonly property bool light: appearance === 'Light' || (appearance === 'Automatic' && localHour >= 7 && localHour < 19)
+    property bool daylight: new Date().getHours() >= 7 && new Date().getHours() < 19
+    readonly property bool light: appearance === 'Light' || (appearance === 'Automatic' && daylight)
     readonly property real lightMix: appearanceFade.running ? appearanceFade.mix : (light ? 1 : 0)
     readonly property color baseColor: Qt.tint('#1c1c1c', Qt.rgba(178/255, 177/255, 179/255, lightMix))
     onLightChanged: if (opened && reveal > 0 && appearanceFade) appearanceFade.begin(light)
@@ -22,6 +22,7 @@ Item {
     readonly property color groupColor: Qt.tint(baseColor, light ? '#66000000' : '#4dffffff')
     readonly property color noteColor: Qt.tint(baseColor, light ? '#99000000' : '#82ffffff')
     readonly property color rowColor: Qt.tint(baseColor, light ? '#33ffffff' : '#19ffffff')
+    function labelSpacing(text) { return /[\u3400-\u9fff]/.test(text) ? 0.15 : 0.35; }
     readonly property color labelColor: light ? 'black' : 'white'
     readonly property color secondaryColor: Qt.tint(rowColor, light ? '#66000000' : '#4dffffff')
     readonly property color focusedSecondary: '#999999'
@@ -89,14 +90,14 @@ Item {
         currentPanel.selectRow(n);
     }
     function holdRow() {
-        if (opened && !transitioning && !currentPanel.selection.readOnly && !currentPanel.selection.hidden) heldIndex = index;
+        if (opened && !transitioning && !currentPanel.selection.plain && !currentPanel.selection.hidden) heldIndex = index;
     }
     function iconSourceFor(id) {
         var shown = appArt.shown;
         return shown.app && shown.app.id === id ? shown.iconSource : '';
     }
     function releaseRow() {
-        var activate = opened && heldIndex >= 0 && heldIndex === index;
+        var activate = opened && heldIndex >= 0 && heldIndex === index && !currentPanel.selection.readOnly;
         heldIndex = -1;
         return activate;
     }

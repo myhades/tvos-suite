@@ -1,9 +1,24 @@
 import QtQuick 2.9
 import "../ui"
+import "../design/materials/TileLighting.js" as Lighting
 Item {
     id: slot
     property var app: null
     readonly property string tile: app && app.tile || ''
+    layer.enabled: useTile && !!app.tileGradient
+    layer.effect: ShaderEffect {
+        property variant tex
+        fragmentShader: "
+            varying highp vec2 qt_TexCoord0;
+            uniform sampler2D tex;
+            uniform lowp float qt_Opacity;
+            void main() {
+                lowp vec4 col = texture2D(tex, qt_TexCoord0);
+                " + Lighting.gradientShader(slot.app && slot.app.tileGradient) + "
+                gl_FragColor = col * qt_Opacity;
+            }"
+    }
+    layer.samplerName: "tex"
     readonly property string icon: app && app.icon || ''
     readonly property bool useTile: !!tile && (planes.ready || banner.status !== Image.Error)
     readonly property bool useIcon: !useTile && !!icon && nativeIcon.status !== Image.Error
