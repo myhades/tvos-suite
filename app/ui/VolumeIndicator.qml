@@ -2,9 +2,9 @@ import QtQuick 2.9
 import "../design/materials/MaterialStyles.js" as Styles
 import "../design/materials/GlassLighting.js" as Lighting
 import "../design/materials/MenuBlur.js" as Blur
+import "../design/materials/Dither.js" as Dither
 import "../design/motion/Curves.js" as Curves
 import "../design/motion"
-import "../controlcenter"
 import "../design/materials"
 
 Item {
@@ -16,21 +16,26 @@ Item {
     property bool muted: false
     property int direction: 1
     property bool shown: false
-    // volume-cec.gif, 50 ms/frame. Up: frames 72–80, down: 184–192.
-    // Half-brightness crossings along the bar, measured from the starting cap.
-    // The front runs off the far end while the trailing edge catches up.
+    // volume-cec.gif, 50 ms samples, frames 72–80 and 185–193.
+    // Distances are measured from the starting cap, normalized to the track.
+    // The front crosses most of the track before the trailing edge accelerates.
+    readonly property var sweepFront: Curves.fromPoints([
+        [0,0],[25,.27],[75,.91],[125,1.21],[175,1.37],[425,1.4]
+    ])
     readonly property var sweepTail: Curves.fromPoints([
-        [0,0],[94,0],[155,.31],[205,.59],[252,.77],[296,.885],[340,.948],[380,.982],[425,1]
+        [0,0],[25,0],[75,.19],[125,.45],[175,.686],[225,.817],
+        [275,.914],[325,.958],[375,.99],[425,1]
     ])
     readonly property var sweepFade: Curves.fromPoints([
-        [0,0],[32,.81],[94,.96],[155,1],[205,.94],[252,.81],[296,.62],[340,.36],[380,.16],[425,0]
+        [0,0],[25,.39],[75,.50],[125,.54],[175,.47],[225,.41],
+        [275,.29],[325,.22],[375,.085],[425,0]
     ])
     readonly property real sweepTime: sweep.elapsed / sweepTail.duration
     property real pendingShade: 0
     property bool compact: false
     readonly property real narrow: compact ? Curves.progressAt(shrinkTiming, shrink.elapsed / shrinkTiming.duration) : 0
-    property real slideStart: 74
-    property real slideEnd: 74
+    property real slideStart: expandedWidth + rightInset
+    property real slideEnd: expandedWidth + rightInset
     readonly property real slideTime: slide.duration > 0 ? slide.elapsed / slide.duration : 1
     readonly property real slideProgress: slideEnd === 0 ? Curves.progressAt(entryTiming, slideTime) : slideTime * slideTime
     readonly property real slideOffset: slideStart + (slideEnd - slideStart) * slideProgress
@@ -48,15 +53,64 @@ Item {
         [0,0], [33,0.155], [67,0.343], [100,0.508], [133,0.641], [167,0.751],
         [200,0.829], [233,0.884], [267,0.917], [300,0.950], [367,0.983], [500,1]
     ])
-    // At the scale of a resting 250 x 150 Home tile.
-    readonly property real barWidth: 62 - 51.5 * narrow
-    readonly property real rightInset: 12
+    // The five-column reference has a 58 px gutter. Match its overlap
+    // on our 90 px gutter without tying the HUD to the current app or focus.
+    readonly property real expandedWidth: 102
+    readonly property real expandedHeight: 312
+    readonly property real compactWidth: 17
+    readonly property real barWidth: expandedWidth + (compactWidth - expandedWidth) * narrow
+    readonly property real rightInset: 22
 
+    readonly property real displayedLevel: fillMotion.value
+    // The reference moves ~21 px on a 340 px track. On a 1–2% step
+    // a rest-start spring spends the first frames below one visible pixel.
+    // Give small steps an initial slope, retaining the measured large-step tail.
+    MotionClock {
+        id: fillMotion
+        property real value: 0
+        property real velocity: 0
+        property real target: 0
+        property real offset: 0
+        property real coefficient: 0
+        property real rate: 0
+        function retarget(next, immediate) {
+            if (immediate) {
+                stop()
+                target = value = next
+                velocity = 0
+                return
+            }
+            if (target === next) return
+            target = next
+            offset = value - next
+            var distance = Math.abs(offset)
+            var small = Math.max(0, Math.min(1, (.0625 - distance) / .0425))
+            rate = (offset < 0 ? 17.64 : 15.7) + 4 * small
+            var direction = offset < 0 ? 1 : -1
+            var limit = distance * rate
+            // Preserve a faster repeat, discard opposing momentum and keep
+            // the critically damped response monotonic in either direction.
+            var launch = limit * .58 * small
+            velocity = direction * Math.min(limit, Math.max(launch, direction * velocity))
+            coefficient = velocity + rate * offset
+            play(500)
+        }
+        onElapsedChanged: {
+            var seconds = elapsed / 1000
+            var decay = Math.exp(-rate * seconds)
+            var remaining = (offset + coefficient * seconds) * decay
+            value = target + remaining
+            velocity = coefficient * decay - rate * remaining
+        }
+        onFinished: { value = target; velocity = 0 }
+    }
     // A receiver may acknowledge a relative command without reporting a level.
     function confirmLevel(value, silenced) {
-        if (isFinite(value) && value >= 0) level = Math.min(1, value);
-        muted = silenced;
-        if (muted) clearReceiver();
+        var unknown = level < 0
+        if (isFinite(value) && value >= 0) level = Math.min(1, value)
+        muted = silenced
+        if (muted) clearReceiver()
+        fillMotion.retarget(muted ? 0 : Math.max(0,level), !drawing || unknown)
     }
     function clearReceiver() {
         sweep.stop(); settle.stop(); shade.stop(); pendingShade = 0;
@@ -96,13 +150,13 @@ Item {
         scaleStart = barScale;
         slideStart = slideOffset;
         slideEnd = barWidth + rightInset;
-        // The narrow edge travels ~2, 9 and 22 design pixels in 33, 67 and 100 ms.
-        slide.play(Math.round(Math.sqrt(Math.max(0, slideEnd - slideStart) / 0.0022)));
+        // The narrow edge travels ~4, 16 and 37 design pixels in 33, 67 and 100 ms.
+        slide.play(Math.round(Math.sqrt(Math.max(0, slideEnd - slideStart) / 0.00365)));
         shown = false;
     }
     MotionClock { id: slide }
     MotionClock { id: shrink }
-    Timer { id: expiry; interval: 1400; onTriggered: hud.dismiss() }
+    Timer { id: expiry; interval: 2000; onTriggered: hud.dismiss() }
     MotionClock { id: sweep }
     // Frames 276–285: restore the confirmed fill once per burst, not per reply.
     Timer {
@@ -116,31 +170,33 @@ Item {
 
     Item {
         id: bar
-        width: hud.barWidth * hud.barScale; height: 192 * hud.barScale
+        width: hud.barWidth * hud.barScale; height: hud.expandedHeight * hud.barScale
         x: hud.width - width - hud.rightInset + hud.slideOffset
         anchors.verticalCenter: parent.verticalCenter
 
-        Shadow {
-            shapeW: bar.width; shapeH: bar.height; radius: bar.width/2
-            blur: 16; dy: 3; strength: .16
-        }
         ShaderEffect {
             id: material
             anchors.fill: parent
             property size px: Qt.size(width, height)
+            // Keep the crop stationary through entry and compacting. A
+            // changing texture allocation also shifts the subpixel sample grid.
             readonly property real bleed: 10
+            readonly property size extent: Qt.size(hud.expandedWidth + hud.rightInset + bleed,
+                                                   hud.expandedHeight + 2 * bleed)
+            readonly property vector2d origin: Qt.vector2d(bar.x - backdrop.captureRect.x,
+                                                          bar.y - backdrop.captureRect.y)
             readonly property real rim: Styles.volume.rim
+            readonly property real refraction: Styles.volume.refraction
+            readonly property real bevel: Styles.volume.bevel
             readonly property real spread: Styles.volume.blurScale
             readonly property vector3d tone: Styles.volume.tone
+            readonly property real trackLift: Styles.volume.trackLift
             readonly property real fillLift: Styles.volume.fillLift
-            property variant source: backdrop
+            property variant source: filtered
             property bool hasScene: !!hud.sceneSource
-            property real fill: hud.muted ? 0 : Math.max(0, hud.level)
-            Behavior on fill {
-                enabled: hud.drawing && (!hud.cec || hud.compact)
-                NumberAnimation { duration: 90; easing.type: Easing.OutCubic }
-            }
-            property real front: 1.36 * (1 - Math.pow(1-Math.min(1,sweep.elapsed/266),2.15))
+            property real fill: hud.displayedLevel
+            property real narrow: hud.narrow
+            property real front: Curves.progressAt(hud.sweepFront,hud.sweepTime)
             property real tail: Curves.progressAt(hud.sweepTail,hud.sweepTime)
             property real direction: hud.direction
             property real pulseAlpha: sweep.running ? Curves.progressAt(hud.sweepFade, hud.sweepTime) : 0
@@ -149,28 +205,56 @@ Item {
             GlassSample {
                 id: backdrop
                 sceneSource: hud.drawing ? hud.sceneSource : null
-                captureRect: Qt.rect(bar.x - material.bleed, bar.y - material.bleed,
-                                     bar.width + 2 * material.bleed, bar.height + 2 * material.bleed)
+                fullWidth: true
+                captureRect: Qt.rect(hud.width - material.extent.width, (hud.height-material.extent.height)/2,
+                                     material.extent.width, material.extent.height)
                 blurScale: material.spread
+            }
+            // Complete the vertical filter before refraction. This keeps the
+            // rim, highlight and reflection on the same antialiased texture.
+            ShaderEffectSource {
+                id: filtered
+                visible: false; smooth: true
+                textureSize: material.extent
+                sourceItem: hud.drawing && hud.sceneSource ? vertical : null
+            }
+            ShaderEffect {
+                id: vertical
+                visible: false
+                width: material.extent.width; height: material.extent.height
+                property variant source: backdrop
+                property real texel: material.spread / height
+                fragmentShader: "varying highp vec2 qt_TexCoord0;
+                    uniform sampler2D source;
+                    uniform highp float texel;
+                    uniform lowp float qt_Opacity;
+                    " + Blur.shader + "
+                    void main() {
+                        gl_FragColor = vec4(blurMenu(qt_TexCoord0, vec2(0.,texel)), 1.) * qt_Opacity;
+                    }"
             }
             fragmentShader: "
                 varying highp vec2 qt_TexCoord0;
                 uniform sampler2D source;
                 uniform highp vec2 px;
-                uniform highp float bleed;
-                uniform highp float spread;
+                uniform highp vec2 extent;
+                uniform highp vec2 origin;
                 uniform lowp float rim;
+                uniform mediump float refraction;
+                uniform mediump float bevel;
                 uniform highp float fill;
+                uniform highp float narrow;
                 uniform highp float front;
                 uniform highp float tail;
                 uniform highp float direction;
                 uniform highp float pulseAlpha;
                 uniform highp float shadeAmount;
                 uniform mediump vec3 tone;
+                uniform mediump float trackLift;
                 uniform lowp float fillLift;
                 uniform lowp float qt_Opacity;
                 uniform bool hasScene;
-                " + Lighting.shader + Lighting.panelTone + Blur.shader + "
+                " + Lighting.shader + Lighting.panelTone + Dither.shader + "
                 void main() {
                     highp vec2 p = qt_TexCoord0 * px;
                     highp vec2 delta = p - 0.5 * px;
@@ -182,39 +266,109 @@ Item {
                     mediump vec3 body = vec3(0.15);
                     mediump vec3 art = body;
                     highp vec2 n = glassNormal(q, sign(delta));
+                    // The lens folds the background over the inside of the lip.
+                    // Derive the lens and reflection from the changing capsule radius.
+                    highp float t = clamp(depth / (radius * bevel), 0.0, 1.0);
+                    highp float bend = radius * min(1.13, refraction * (1.0-t)*(1.0-t)*(1.0-.33*t));
+                    highp vec2 uv = (p + origin - n * bend) / extent;
+                    highp float unit = clamp(radius / 39.0, .8, 1.4);
+                    highp float d = depth / unit;
+                    mediump vec3 reflection = vec3(0.);
+                    mediump vec3 edgeArt = vec3(0.);
+                    mediump float glint = 0.;
+                    mediump float chroma = 0.;
                     if (hasScene) {
-                        highp vec2 extent = px + 2.0 * bleed;
-                        highp float bevel = min(radius, 9.0);
-                        highp float bend = glassBend(depth, bevel, min(radius*.52,12.0));
-                        highp vec2 uv = (p + bleed - n * bend) / extent;
-                        art = blurMenu(uv, vec2(0.0, spread / extent.y));
-                        body = transmitPanel(art, tone);
+                        art = texture2D(source,uv).rgb;
+                        // At the steepest part of the fold a screen pixel spans
+                        // several background pixels. Integrate along its normal.
+                        if (t < .65) {
+                            highp vec2 offset = n * (1.-t) * (1.45-1.6*t) / extent;
+                            art = .5*art + .25*(texture2D(source,uv-offset).rgb + texture2D(source,uv+offset).rgb);
+                        }
+                        chroma = max(max(art.r,art.g),art.b) - min(min(art.r,art.g),art.b);
+                        body = transmitPanel(art, tone) + (.09 + .31*panelLuma(art)) * chroma;
+                        if (t < 1.0) {
+                            mediump vec3 outer = texture2D(source,uv + n * 5.0 * unit / extent).rgb;
+                            mediump vec3 inner = texture2D(source,uv - n * 5.0 * unit / extent).rgb;
+                            glint = max(0.,panelLuma(outer-inner)) * (1.-smoothstep(.35,.8,t));
+                            edgeArt = texture2D(source,(p+origin)/extent).rgb;
+                            reflection = texture2D(source,(p + origin - n*radius*1.6)/extent).rgb;
+                        }
                     }
-                    highp float amount = smoothstep(-0.5, 0.5, p.y - (1.0 - fill) * px.y);
-                    // Retain separation on white artwork without flattening dark scenes.
                     mediump float light = smoothstep(.35,.95,panelLuma(art));
-                    mediump vec3 track = glassRim(body*(1.0-.18*light),art,n,depth,1.45,rim);
-                    mediump vec3 filled = vec3(fillLift) + .25*body + .08*light;
-                    filled += .055*rimCoverage(depth,1.0)*(1.0-filled);
+                    // Preserve dark tracks and let brighter artwork through both widths.
+                    mediump vec3 emptyTrack = body*(1.0-.09*light);
+                    // Lift neutral highlights without washing out saturated artwork or the fill.
+                    emptyTrack += trackLift * smoothstep(.34,.83,panelLuma(art)) * (1.-chroma);
+                    emptyTrack = mix(emptyTrack, vec3(1.), .044*chroma);
+                    mediump vec3 track = emptyTrack;
+                    track += (1.0-track)*glint*.57;
+                    // Soft top arc, a stronger vertical reflection on the right,
+                    // and a dark shoulder where bright artwork crosses the left lip.
+                    highp float side = max(n.x,0.)*max(n.x,0.);
+                    highp float crown = max(-n.y,0.);
+                    highp float top = pow(crown,8.0);
+                    highp float lip = exp(-1.25*(d-1.05)*(d-1.05));
+                    highp float shoulder = 1.-smoothstep(.0,4.0,d);
+                    // Peak at the right tangent, then fall back to a quieter rail.
+                    highp float tangent = (p.y-radius)/radius;
+                    highp float hotspot = exp(-8.0*tangent*tangent);
+                    mediump float strength = .15*top + side*side*side*(.29+.405*hotspot-.02*qt_TexCoord0.y);
+                    track += rim*(.8*lip+.2*shoulder)*strength*(1.-track);
+                    track += .055*side*side*lip*(reflection-panelLuma(reflection));
+                    track += (1.-side)*shoulder*(edgeArt-panelLuma(edgeArt))*.42;
+                    track += (1.-side)*lip*.20*edgeArt;
+                    track += (1.-side)*.31*max(0.,1.-d)*edgeArt;
+                    // Once narrow, the empty track has no lit vertical rail.
+                    // A soft reflection follows the cap, strongest just left of centre.
+                    highp float slim = smoothstep(.40,1.0,narrow);
+                    highp float arc = max(0.,dot(n,vec2(-.32,-.9474)));
+                    highp float cap = exp(-.72*(depth-1.6)*(depth-1.6))*arc*arc*arc;
+                    mediump vec3 slimTrack = emptyTrack;
+                    slimTrack += (1.-slimTrack)*(.10*cap + .004*lip);
+                    track = mix(track,slimTrack,slim);
+                    highp float amount = smoothstep(-0.5, 0.5, p.y - (1.0 - fill) * px.y);
+                    mediump vec3 filled = vec3(fillLift) + .25*clamp(body,0.,1.) + .08*light;
+                    // Colored light still transmits through the pale fill at the waterline.
+                    filled += .12*max(art-panelLuma(art)*.55, vec3(0.))*smoothstep(.15,.55,length(art-panelLuma(art)));
+                    highp float rails = exp(-.62*(depth-1.25)*(depth-1.25))*abs(n.x);
+                    filled += mix(.18*lip*side, (.145+.017*n.x)*rails, slim)*(1.0-filled);
+                    // Keep the inner bevel consistent across backgrounds and widths.
+                    highp float seam = exp(-1.55*(depth-.76)*(depth-.76));
+                    highp float roll = 1.-smoothstep(.0, min(radius*.65,6.), depth);
+                    filled *= 1.-.115*seam-.055*roll;
+                    filled += .085*exp(-1.4*(depth-2.25)*(depth-2.25))*(.4+.6*side);
                     filled = mix(filled, track, .55*shadeAmount);
                     mediump vec3 lit = mix(track,filled,amount);
                     highp float y = direction > 0.0 ? 1.0-qt_TexCoord0.y : qt_TexCoord0.y;
-                    highp float soft = mix(.038, direction > 0.0 ? .50 : .26, 1.0-tail);
-                    highp float trail = smoothstep(tail-soft,tail+soft,y);
-                    highp float lead = 1.0-smoothstep(front-.24,front+.24,y);
-                    highp float streak = mix(1.0,trail,smoothstep(.0,.24,tail))*lead*pulseAlpha;
-                    lit += 0.50 * streak * (1.0 - clamp(lit, 0.0, 1.0));
-                    gl_FragColor = vec4(clamp(lit, 0.0, 1.0) * alpha, alpha);
+                    if (pulseAlpha > 0.) {
+                        // A broad light gradient contracts into the destination
+                        // cap. The leading edge has already passed it by then.
+                        highp float soft = mix(.064,.49,1.-tail);
+                        highp float trail = smoothstep(tail-soft,tail+soft,y);
+                        highp float lead = 1.-smoothstep(front-.24,front+.24,y);
+                        highp float streak = mix(1.,trail,smoothstep(.0,.16,tail))*lead;
+                        // Boost only the crest, preserving the soft ends and fade-out.
+                        highp float glow = pulseAlpha * streak;
+                        glow += .17 * smoothstep(.18,.54,glow);
+                        lit += glow * (1.-clamp(lit,0.,1.));
+                    }
+                    gl_FragColor = ditherSdr(vec4(clamp(lit, 0.0, 1.0) * alpha, alpha));
                 }"
         }
-        HomeSymbol {
-            width: 24; height: 22
+        SymbolIcon {
+            // The speaker occupies 20 x 27. Use the same optical height
+            // for the TV + speaker and cap the wider Bluetooth silhouette.
+            width: glyph === "bluetooth-speaker" ? 40 : 36
+            height: 27
+            weight: glyph === "tv-speakers" ? "semibold" : "regular"
+            mipBias: -.45
             anchors.centerIn: parent
             anchors.verticalCenterOffset: (parent.height - parent.width) / 2
-            scale: parent.width / 62
+            scale: parent.width / 78
             opacity: 1 - hud.narrow
             glyph: hud.muted ? "volume-muted" : hud.outputGlyph
-            ink: !hud.muted && hud.level > .18 ? "#484848" : "#fafafa"
+            ink: !hud.muted && hud.displayedLevel > .18 ? "#484848" : "#fafafa"
         }
     }
 }

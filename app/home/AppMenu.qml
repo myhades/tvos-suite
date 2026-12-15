@@ -2,6 +2,7 @@ import QtQuick 2.9
 import "../design/materials/MaterialStyles.js" as Styles
 import "../design/materials"
 import "../ui"
+import "../ui/Symbols.js" as Symbols
 import "../design/motion"
 import "HomeMotion.js" as Motion
 import "../design/materials/MenuBlur.js" as MenuBlur
@@ -194,36 +195,15 @@ Item {
                             spacing: 12
                             // Reserve the parent menu icon column for Move to.
                             Item { visible: rowItem.info.id === 'move'; width: 40; height: 1 }
-                            Glyph {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 40; height: 40
-                                visible: !!rowItem.info.glyph && rowItem.info.glyph !== 'edit' && rowItem.info.glyph !== 'delete'
-                                name: rowItem.info.glyph ? 'menu-' + rowItem.info.glyph : ''
-                                color: rowItem.info.red ? (rowItem.focused ? 'white' : '#ff2039') : rowItem.focused ? '#1c1c1e' : 'white'
-                            }
                             Item {
-                                visible: rowItem.info.glyph === 'edit' || rowItem.info.glyph === 'delete' || rowItem.info.id === 'new'
+                                visible: !!rowItem.info.glyph || rowItem.info.id === 'new'
                                 width: 40; height: 40; anchors.verticalCenter: parent.verticalCenter
-                                readonly property bool remove: rowItem.info.glyph === 'delete'
-                                readonly property bool circle: remove || rowItem.info.id === 'new'
-                                readonly property color ink: remove ? (rowItem.focused ? 'white' : '#ff2039') : rowItem.focused ? '#1c1c1e' : 'white'
-                                Rectangle {
-                                    anchors.centerIn: parent; width: parent.circle ? 29 : 34; height: parent.circle ? 29 : 23
-                                    color: 'transparent'; radius: parent.circle ? 15 : 4
-                                    border.width: 3; border.color: parent.ink
-                                }
-                                Rectangle {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    y: parent.circle ? 19 : 34; width: parent.circle ? 14 : 19; height: 3; radius: 1
-                                    color: parent.ink
-                                }
-                                Rectangle {
-                                    anchors.centerIn: parent; width: 3; height: 14; radius: 1
-                                    visible: rowItem.info.id === 'new'; color: parent.ink
-                                }
-                                Rectangle {
-                                    anchors.centerIn: parent; width: 24; height: 13; radius: 1
-                                    visible: rowItem.info.glyph === 'edit'; color: parent.ink
+                                SymbolIcon {
+                                    anchors.centerIn: parent
+                                    profile: "menu"
+                                    width: symbol === 'tv.inset.filled' ? 36 : 29; height: width
+                                    symbol: Symbols.menu[rowItem.info.glyph || rowItem.info.id] || ''
+                                    ink: rowItem.info.red ? (rowItem.focused ? 'white' : '#ff2039') : rowItem.focused ? '#1c1c1e' : 'white'
                                 }
                             }
                             UiText {
@@ -234,24 +214,13 @@ Item {
                                 color: rowItem.info.red ? (rowItem.focused ? 'white' : '#ff2039') : rowItem.focused ? '#1c1c1e' : 'white'
                             }
                         }
-                        Item {
-                            id: disclosure
+                        SymbolIcon {
                             anchors.right: parent.right; anchors.rightMargin: 13
                             anchors.verticalCenter: parent.verticalCenter
-                            anchors.verticalCenterOffset: 0.5
-                            width: 12; height: 22
+                            width: 13; height: 22
                             visible: rowItem.info.id === 'move'
-                            Repeater {
-                                model: disclosure.visible ? 2 : 0
-                                Rectangle {
-                                    anchors.centerIn: parent
-                                    anchors.verticalCenterOffset: index === 0 ? -4.5 : 4.5
-                                    width: 15.6; height: 2.9; radius: height / 2
-                                    rotation: index === 0 ? 45 : -45
-                                    antialiasing: true
-                                    color: rowItem.focused ? '#030303' : '#f4f4f4'
-                                }
-                            }
+                            profile: "menu"; symbol: "chevron.right"
+                            ink: rowItem.focused ? '#030303' : '#f4f4f4'
                         }
                     }
                     MouseArea {

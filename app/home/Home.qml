@@ -633,6 +633,11 @@ Item {
         return {tile: tile, bounds: tileBounds(tile, true)};
     }
     readonly property bool waitingForReturnFrame: appMotion.waitingForReturnFrame
+    function prepareReturn(owner, image) {
+        var url = handoff.returnImage(owner, image);
+        if (appMotion.covered) appMotion.recentImage = url;
+        return url;
+    }
     function returnFramePresented() { appMotion.returnFramePresented(); }
     property double activatedFromAppAt: 0
     readonly property bool returningFromHandoff: appMotion.parallelLaunch && appMotion.covered &&
@@ -664,7 +669,7 @@ Item {
             (controlCenter.opened && controlCenter.item.cameraFullScreen && companionCamera && companionCamera.id===id));
     }
     function previewTextNotice(title, content) {
-        passive.presentCompanion({title: title, content: content, icon: "house.fill", duration: 10}, true);
+        passive.presentCompanion({title: title, content: content, duration: 10}, true);
     }
     function showNotification(kind, label, picture) {
         if (kind === 'doorbell') {
@@ -675,7 +680,7 @@ Item {
     }
     Loader {
         id: localOverlay
-        active: !home.away && !home.externalCenter && (controlCenter.active || passive.glassActive)
+        active: !home.away && !home.externalCenter && (controlCenter.active || passive.noticeActive)
         sourceComponent: LocalOverlayScene {
             scene: underlying
             fieldColumns: home.previewReturn && home.shellWindow ? home.shellWindow.sampleColumns : Region.columns
@@ -699,6 +704,7 @@ Item {
         centerSurface: home.externalCenter ? home.shellWindow.controls : null
         backdropPending: home.externalCenter ? home.shellWindow.samplePending : home.away && home.floatingHudPending
         localScene: localOverlay.item
+        volumeScene: underlying
         sampledScene: home.externalCenter ? home.shellWindow.liveScene : home.floatingHudScene
         away: home.away
         cameraPinned: home.cameraPinned
@@ -706,6 +712,29 @@ Item {
     }
 
     // ---- webOS ----
+    signal previewReloadRequested()
+    readonly property bool reloadingLauncher: reloadTimeout.running
+    Timer {
+        id: reloadTimeout; interval: 8000
+        onTriggered: {
+            if (settings.open) home.refreshSettings();
+            home.reportFailure(Ui.text('Unable to Reload Launcher'), {errorText:'timeout'});
+        }
+    }
+    function reloadLauncher() {
+        if (reloadingLauncher) return;
+        if (previewReturn || !onTv) { previewReloadRequested(); return; }
+        reloadTimeout.start();
+        refreshSettings();
+        call('luna://com.webos.settingsservice/setSystemSettings', {
+            app_id: appId, category: 'tvos-suite', settings: {powerRequest: 'reload:' + Date.now()}
+        }, function(result) {
+            if (result && result.returnValue) return;
+            reloadTimeout.stop();
+            if (settings.open) home.refreshSettings();
+            home.reportFailure(Ui.text('Unable to Reload Launcher'), result);
+        });
+    }
     function requestStandby() {
         if (!onTv || previewReturn) return;
         call('luna://com.webos.settingsservice/setSystemSettings', {
@@ -1548,6 +1577,13 @@ Item {
         settingsView.present(level.page, pg, level.index, direction || 0, level.scrollOffset);
     }
     readonly property alias deviceStatus: device
+    readonly property string audioSettingsPage: settings.open && settings.stack.length ? settings.stack[settings.stack.length-1].page || '' : ''
+    property bool selectingAirPlay: false
+    readonly property bool inAudioPicker: audioSettingsPage==='audioOutput' || audioSettingsPage==='airplaySpeakers'
+    onInAudioPickerChanged: if (!inAudioPicker) selectingAirPlay=false
+    function refreshOutputPage() {
+        if (inAudioPicker) refreshSettings();
+    }
     readonly property bool networkPageOpen: settings.open && settings.stack.length>0 &&
                                              settings.stack[settings.stack.length-1].page==='network'
     DeviceStatus {
@@ -1555,8 +1591,15 @@ Item {
         transport: home.luna
         watchingNetwork: controlCenter.opened || home.networkPageOpen
         previewAudio: !!home.previewReturn
-        watchingAudio: controlCenter.opened
-        audioPickerOpen: controlCenter.opened && controlCenter.item.page==='audio'
+        watchingAudio: controlCenter.opened || home.audioSettingsPage==='av' || home.inAudioPicker
+        audioPickerOpen: home.inAudioPicker || (controlCenter.opened && controlCenter.item.page==='audio')
+        onOutputsChanged: Qt.callLater(home.refreshOutputPage)
+        onActiveOutputChanged: Qt.callLater(home.refreshOutputPage)
+        onLocalEnabledChanged: Qt.callLater(home.refreshOutputPage)
+        onRemoteOutputsChanged: Qt.callLater(home.refreshOutputPage)
+        onConnectingOutputsChanged: Qt.callLater(home.refreshOutputPage)
+        onPendingOutputChanged: Qt.callLater(home.refreshOutputPage)
+        onReadingAudioChanged: if (!outputs.length) Qt.callLater(home.refreshOutputPage)
         onAudioFailed: {
             controlCenter.dismiss();
             home.reportFailure(Ui.text('Unable to Change Audio Output'),result);
@@ -1698,7 +1741,9 @@ Item {
         }
         if (recentTasks.visible && p.activateType === 'home') { recentTasks.toHome(); return; }
         if (p.activateType === 'controlCenter') { away=false; toggleControlCenter(); return; }
-        if (externalCenter) shellWindow.hide();
+        // Keep the live glass and video surfaces on their own window until
+        // ControlCenterHost.finishDismissal unloads them, then hide it.
+        if (externalCenter && !controlCenter.blocking) shellWindow.hide();
         if (p.activateType === 'network') { openNetworkSettings(true); return; }
         if (controlCenter.blocking) controlCenter.dismiss();
         renameAfterMenu = '';
@@ -1713,7 +1758,7 @@ Item {
         if (!returningToMember) folderGrid.shown = false;
         if (nameDialog.visible) nameDialog.finish(false);
         launchParams = p;
-        if (wasAway) handoff.returnCard();
+        if (wasAway) handoff.returnCard(p.origin, p.returnFrame);
         away = false;
         if (editing) finishEditing();
         visualEdit = false;
@@ -1722,7 +1767,7 @@ Item {
             if (!wasAway && !p.focus && appMotion.destination === settingsView) { closeSettings(); return; }
             closeSettings(true);
         }
-        if (appMotion.phase === 'closing' && appMotion.originTile) return;
+        if (appMotion.phase === 'closing') return;
         var f = launchFocus(p);
         if (!returningToMember) openAt(f >= 0 ? f : wasAway ? selected : 0);
     }
@@ -2152,6 +2197,7 @@ Item {
     RecentTasks {
         id: recentTasks; anchors.fill: parent; z: 95; homeId: home.appId
         scale: saver.origin === 'surface' ? saver.backdropZoom : 1
+        onDismissRequested: handoff.dismissTask(entry)
         onResumeRequested: handoff.resumeTask(entry)
         onExpansionFinished: handoff.finishTaskExpansion(entry)
         homeScene: menuScene
@@ -2742,12 +2788,12 @@ Item {
                         scale: 0.78 + 0.22 * opacity
                         playing: !!home.media.playing && home.statusShown && !home.away
                     }
-                    Image {
+                    SymbolIcon {
                         anchors.verticalCenter: parent.verticalCenter
                         x: clock.width + 22 + status.indicatorSlot * status.mediaReveal
                         width: 25; height: 25
                         opacity:status.quietReveal; visible:opacity>0; scale:.8+.2*opacity
-                        source:'../../assets/ui/control-center/moon-fill.png'; fillMode:Image.PreserveAspectFit; mipmap:true
+                        profile:"status"; glyph:'moon-fill'
                     }
                 }
                 Rectangle {
@@ -3408,7 +3454,10 @@ Item {
     // Start-up.
     Component.onCompleted: {
         if (nativeCameraControls) Store.set("cameraRemoteMode",cameraRemoteMode);
-        handoff.lastReturnVisit = handoff.frameRecord('foreground').visit || 0;
+        var launchKind = (launchParams || {}).activateType;
+        var backgroundStart = launchKind === 'shellWarm' || launchKind === 'shellCenter' || launchKind === 'shellSaver';
+        if (backgroundStart) arrival.settle();
+        else handoff.lastReturnVisit = handoff.frameRecord('foreground').visit || 0;
         readIconPack();
         loadProfile();
         loadTmdbKey();

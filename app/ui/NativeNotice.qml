@@ -1,7 +1,8 @@
 import QtQuick 2.9
+import "NoticeTypography.js" as Typography
 import "../design/materials"
 import "../controlcenter"
-import "../data/HomeAppearance.js" as Appearance
+import "SymbolVariants.js" as Symbols
 
 Item {
     id: notice
@@ -10,12 +11,17 @@ Item {
     property string title: ''
     readonly property bool titled: companion && title.length > 0
     property string glyph: ''
-    readonly property string companionSymbol: Appearance.noticeSymbol(glyph)
+    readonly property string companionSymbol: Symbols.names.indexOf(glyph) >= 0 ? glyph : ""
+    property bool multiline: false
+    readonly property bool hasBody: companion && location.length > 0
     readonly property int minimumHeight: 66
     readonly property int minimumCompanionWidth: Math.round(minimumHeight * 4.5)
     readonly property int maximumCompanionWidth: 600
-    TextMetrics { id: naturalMessage; font: message.font; text: notice.companion ? notice.location : "" }
-    TextMetrics { id: naturalTitle; font: heading.font; text: heading.text }
+    readonly property int iconInset: companion ? 23 : 18
+    readonly property int copyInsets: iconInset + 43 + 12 + 22
+    // The title fades out 20 px before the body's trailing edge.
+    readonly property int titleInset: 20
+    MarqueeMotion { id: copyMotion; distance: Math.max(heading.travel, singleBody.travel) }
     property bool backdropPending: false
     property Item sceneSource
     property Item photo
@@ -92,7 +98,7 @@ Item {
     property var pending: null
     property real reveal: 0
 
-    function present(type, label, picture, video, id, icon, seconds, homeAssistantEvent, entityId, headingText) {
+    function present(type, label, picture, video, id, icon, seconds, homeAssistantEvent, entityId, headingText, wrapBody) {
         if (type !== 'screenshot' && type !== 'doorbell' && type !== 'companion') return;
         if (homeAssistantEvent && doNotDisturb) return;
         var camera = "";
@@ -116,7 +122,7 @@ Item {
         if (pending && pending.photo) pending.photo.destroy();
         var nextPhoto = type === 'doorbell' && picture ? thumbnail.createObject(notice, {source: picture}) : null;
         pending = {kind: type, entityId: entityId || "", id: id || "", camera: camera, location: label || '', photo: nextPhoto, stream: video || '',
-                   title: (headingText || "").trim(), icon: icon || '', seconds: seconds || 10, fromHomeAssistant: !!homeAssistantEvent};
+                   title: (headingText || "").trim(), multiline: !!wrapBody, icon: (icon || "").trim(), seconds: seconds || 10, fromHomeAssistant: !!homeAssistantEvent};
         if (expanded) return;
         if (phase === 'idle' || phase === 'waiting') {
             phase = 'waiting';
@@ -149,6 +155,8 @@ Item {
         fromHomeAssistant = next.fromHomeAssistant;
         location = next.location;
         title = next.title;
+        multiline = next.multiline;
+        copyMotion.reset();
         glyph = next.icon;
         stream = next.stream;
         var previousPhoto = photo;
@@ -179,8 +187,11 @@ Item {
     readonly property bool companion: kind === 'companion'
     width: door ? 444 : companion
         ? Math.max(minimumCompanionWidth, Math.min(maximumCompanionWidth,
-                   Math.ceil(Math.max(naturalMessage.advanceWidth, naturalTitle.advanceWidth)) + 95)) : 320
-    height: door ? width * 9 / 16 + 72 : companion ? Math.max(minimumHeight, copyBlock.implicitHeight + 24) : minimumHeight
+                   Math.ceil(Math.max(hasBody ? singleBody.implicitWidth : 0, titled ? heading.implicitWidth + titleInset : 0)) + copyInsets)) : 320
+    readonly property int extraLines: multiline && hasBody ? Math.max(0, message.lineCount - 1) : 0
+    readonly property real copyPadding: 24 + Math.min(12, 6 * extraLines)
+    height: door ? width * 9 / 16 + 72 : companion
+        ? Math.max(minimumHeight, copyBlock.implicitHeight + copyPadding) : minimumHeight
     visible: reveal > 0
     scale: 0.80 + 0.20 * reveal
     opacity: reveal
@@ -215,6 +226,7 @@ Item {
         anchors.fill: parent
         active: !notice.door && notice.visible
         sourceComponent: NotificationGlass {
+            foreground: noticeContent
             radius: height / 2
             visible: !!sceneSource || !notice.backdropPending
             sceneSource: notice.sceneSource
@@ -224,57 +236,71 @@ Item {
         }
     }
     Row {
-        visible: !notice.door; x:18; height:notice.height; spacing:12
-        Image { visible: !notice.companion; anchors.verticalCenter:parent.verticalCenter; width:43; height:43; source:'../../assets/ui/notice-screenshot.png'; fillMode:Image.PreserveAspectFit; smooth:true; mipmap:true }
+        id: noticeContent
+        visible: !notice.door; x:notice.iconInset; height:notice.height; spacing:12
+        SymbolIcon { visible: !notice.companion; anchors.verticalCenter:parent.verticalCenter; glyph:"notice-screenshot" }
         Item {
             visible: notice.companion
             anchors.verticalCenter: parent.verticalCenter
             width: 43; height: 43
-            HomeSymbol {
+            SymbolIcon {
+                id: requestedIcon
                 anchors.centerIn: parent
-                width: 31; height: 31
-                visible: !!notice.companionSymbol
+                width: 35; height: width
+                profile: "notice"; mode: "mono"
                 symbol: notice.companionSymbol
             }
-            UiText {
+            SymbolIcon {
                 anchors.centerIn: parent
-                visible: !notice.companionSymbol
-                text: notice.glyph
-                textFormat: Text.PlainText
-                color: "white"
-                font.pixelSize: 29
-                layer.enabled: visible
-                layer.effect: ShaderEffect {
-                    property variant source
-                    fragmentShader: "varying highp vec2 qt_TexCoord0; uniform sampler2D source; uniform lowp float qt_Opacity;
-                        void main(){gl_FragColor=vec4(texture2D(source,qt_TexCoord0).a)*qt_Opacity;}"
-                }
+                anchors.alignWhenCentered: false
+                anchors.verticalCenterOffset: -2
+                visible: !requestedIcon.ready
+                width: 43; height: width
+                glyph: "home-tab"
             }
         }
         Column {
             id: copyBlock
+            // At 22 px Han glyphs leave less whitespace inside the same line box.
+            spacing: notice.titled && notice.hasBody && (heading.han || singleBody.han) ? 2 : 0
             anchors.verticalCenter: parent.verticalCenter
-            width: notice.width - 95
-            UiText {
+            width: notice.width - notice.copyInsets
+            MarqueeText {
                 id: heading
                 visible: notice.titled
+                width: parent.width - notice.titleInset
+                text: notice.titled ? notice.title.replace(/[\r\n]+/g, " ") : ""
+                highlighted: notice.titled && notice.visible
+                motion: copyMotion
+                readonly property bool han: Typography.containsHan(text)
+                color: "white"; font.pixelSize: 22
+                font.weight: han ? Font.DemiBold : Font.Bold
+                font.letterSpacing: han ? .15 : .7
+            }
+            MarqueeText {
+                id: singleBody
+                visible: notice.hasBody && !notice.multiline
                 width: parent.width
-                text: notice.titled ? notice.title : ""
-                textFormat: Text.PlainText
-                color: "white"; font.pixelSize: 23; font.weight: Font.DemiBold
-                maximumLineCount: 1
-                elide: Text.ElideRight
+                text: notice.companion ? notice.location.replace(/[\r\n]+/g, " ") : ""
+                highlighted: visible && notice.visible
+                motion: copyMotion
+                readonly property bool han: Typography.containsHan(text)
+                color: Typography.bodyColor; font.pixelSize: Typography.bodySize
+                font.weight: Typography.bodyWeight(text)
+                font.letterSpacing: Typography.bodySpacing(text)
             }
             UiText {
                 id: message
+                visible: !notice.companion || (notice.hasBody && notice.multiline)
                 width: parent.width
-                text: notice.companion ? notice.location : Ui.text('Screenshot Taken')
+                text: notice.companion ? (notice.multiline ? notice.location : "") : Ui.text('Screenshot Taken')
                 textFormat: Text.PlainText
-                color: notice.titled ? "#c7ffffff" : "white"
-                font.pixelSize: 23
-                font.weight: notice.titled ? Font.Normal : Font.DemiBold
+                color: notice.companion ? singleBody.color : "white"
+                font.pixelSize: notice.companion ? singleBody.font.pixelSize : 23
+                font.weight: notice.companion ? singleBody.font.weight : Font.DemiBold
+                font.letterSpacing: notice.companion ? singleBody.font.letterSpacing : 0
                 wrapMode: notice.companion ? Text.Wrap : Text.NoWrap
-                maximumLineCount: notice.titled ? 3 : notice.companion ? 4 : 1
+                maximumLineCount: notice.companion ? 32 : 1
                 elide: Text.ElideRight
             }
         }

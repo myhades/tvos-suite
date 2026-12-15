@@ -12,19 +12,6 @@ QtObject {
         ? sfRegular.name + (Ui.language === "zh-Hant" ? ", Shelf UI TC" : ", Shelf UI SC")
         : ""
 
-    // Codepoints in the bundled SF Pro Display font.
-    readonly property var symbols: ({
-        'checkmark': 0x100185,
-        'menu-system': 0x10035F, // gear
-        'menu-quit': 0x100050    // xmark.circle
-    })
-    function symbol(name) {
-        var cp = symbols[name];
-        if (!cp) return '';
-        cp -= 0x10000;   // UTF-16 surrogate pair
-        return String.fromCharCode(0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF));
-    }
-
     property list<QtObject> loaders: [
         FontLoader { source: '../../assets/fonts/ShelfUI-Regular.ttc' },
         FontLoader { source: '../../assets/fonts/ShelfUI-Medium.ttc' },

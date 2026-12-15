@@ -1,5 +1,6 @@
 import QtQuick 2.9
 import "../ui"
+import "../data/Store.js" as Store
 import "../data/Catalog.js" as Cat
 
 // Owns foreground history and the handoff between the switcher and app cover.
@@ -73,7 +74,11 @@ QtObject {
         }
     }
 
-    function returnCard() {
+    function returnImage(owner, image) {
+        if (!owner || !/^[a-zA-Z0-9_.-]+$/.test(owner)) return '';
+        return image === owner+'-0.jpg' || image === owner+'-1.jpg' ? frameDirectory+image : '';
+    }
+    function returnCard(origin, image) {
         if (transition.phase === 'closing' || transition.phase === 'opening') return;
         var record = frameRecord('foreground');
         var fresh = record.visit && record.visit !== lastReturnVisit;
@@ -83,8 +88,11 @@ QtObject {
             if (!entry || entry.id !== record.id)
                 entry = home.appById[record.id] || { id: record.id };
         }
+        if (origin && (!entry || entry.id !== origin))
+            entry = home.appById[origin] || {id: origin};
         if (!entry || home.nonCardTarget(entry.id)) return;
-        transition.returnExternal(entry, knownFrame(entry.id), nativeFrames);
+        var frame = image === undefined ? knownFrame(entry.id) : returnImage(entry.id, image);
+        transition.returnExternal(entry, frame, nativeFrames);
     }
 
     function taskInfo(id) {
@@ -96,11 +104,49 @@ QtObject {
                  art:app || {icon:metadata.tileIcon ? Cat.dataUrl(metadata.tileIcon) : '', color:metadata.iconColor},
                  image:home.previewReturn ? (preview.active || preview.launch || '') : knownFrame(id) };
     }
+    // webOS keeps closed cards in its history. Hide only that visit, so
+    // relaunching the same app brings it straight back into the switcher.
+    function visibleHistory(history, origin) {
+        var hidden=Store.get('dismissedTasks', {}), changed=false
+        var rows=(history.apps || []).filter(function(id) {
+            if (!Object.prototype.hasOwnProperty.call(hidden,id)) return true
+            var visit=(history.visits || {})[id] || 0
+            if (id!==origin && (!visit || visit===hidden[id])) return false
+            delete hidden[id]; changed=true
+            return true
+        })
+        if (changed) Store.set('dismissedTasks',hidden)
+        return rows
+    }
+    function dismissTask(entry) {
+        if (!entry || entry.id===home.appId) return
+        var id=entry.id
+        if (entry.settings) settingsVisited=false
+        if (home.previewReturn) {
+            previewTasks=previewTasks.filter(function(v){ return v!==id })
+            return
+        }
+        if (entry.settings) return
+        var hidden=Store.get('dismissedTasks', {})
+        var visit=(frameRecord('tasks').visits || {})[id] || 0
+        hidden[id]=visit
+        Store.set('dismissedTasks',hidden)
+        var running=frameRecord('running').apps
+        if (running && running.indexOf(id)<0) return
+        home.call('luna://com.webos.applicationManager/closeByAppId',{id:id},function(reply) {
+            if (reply && reply.returnValue) return
+            var current=Store.get('dismissedTasks', {})
+            if (current[id]!==visit || (frameRecord('running').apps || []).indexOf(id)<0) return
+            delete current[id]
+            Store.set('dismissedTasks',current)
+            home.reportFailure(Ui.text('Unable to Quit “%1”',entry.name),reply)
+        })
+    }
     function openRecentTasks(origin) {
         if (switcher.visible) { switcher.back(); return; }
         home.dismissCenterForTasks();
         var history = frameRecord('tasks');
-        var ids = (home.previewReturn ? previewTasks : (history.apps || [])).slice();
+        var ids = home.previewReturn ? previewTasks.slice() : visibleHistory(history,origin);
         if (home.settingsOpenNow() && (!origin || origin === home.appId)) origin = Cat.SETTINGS_ID;
         if (settingsVisited && !home.previewReturn) {
             var visits = history.visits || {}, index = 0;

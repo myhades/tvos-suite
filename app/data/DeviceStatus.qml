@@ -10,9 +10,49 @@ QtObject {
     property bool watchingTimer: false
     property var outputs: []
     property string activeOutput: ''
+    property var remoteOutputs: []
+    property bool localEnabled: true
+    readonly property var localRoutes: outputs.filter(function(r){return !device.isAirPlay(r.id);})
+    readonly property var speakers: outputs.filter(function(r){return device.isAirPlay(r.id);})
+    readonly property var pickerRoutes: localRoutes.filter(function(r){return r.id===device.activeOutput;}).concat(speakers)
+    readonly property var centerRoutes: localRoutes.concat(speakers)
+    function isAirPlay(id) { return id.indexOf("airplay_")===0; }
+    function outputChecked(id) {
+        return (localEnabled && id===activeOutput) || remoteOutputs.indexOf(id)>=0;
+    }
     function outputGlyph(id) {
+        if (isAirPlay(id)) {
+            for (var i=0;i<speakers.length;i++) if (speakers[i].id===id) return speakers[i].glyph || "speaker";
+        }
         if (/^(tv_speaker|internal_speaker|tv)$/i.test(id)) return "tv-speakers";
         return /bluetooth|(^|_)bt(_|$)/i.test(id) ? "bluetooth-speaker" : "speaker";
+    }
+    property var connectingOutputs: []
+    readonly property string pendingOutput: switchingAudio ? audioRequest.split(':')[1] || '' : ''
+    function outputPending(id) {
+        return connectingOutputs.indexOf(id)>=0 || (!isAirPlay(id) && pendingOutput===id);
+    }
+    property Timer previewConnection: Timer {
+        property var deadlines: ({})
+        interval: 50; repeat: true
+        onTriggered: {
+            var now=Date.now();
+            var done=device.connectingOutputs.filter(function(id){return now>=previewConnection.deadlines[id];});
+            if (!done.length) return;
+            device.remoteOutputs=device.remoteOutputs.concat(done);
+            device.connectingOutputs=device.connectingOutputs.filter(function(id){return done.indexOf(id)<0;});
+            if (!device.connectingOutputs.length) stop();
+        }
+    }
+    property Timer connectionPoll: Timer {
+        interval: 300; repeat: true
+        running: !device.previewAudio && device.connectingOutputs.length>0
+        onTriggered: if (!device.readingAudio) device.requestAudio('read')
+    }
+    function outputLabel() {
+        var names=outputs.filter(function(r){return device.outputChecked(r.id);}).map(function(r){return r.label;});
+        if (names.length) return names.join(' + ');
+        return Ui.text(readingAudio ? 'Loading…' : 'Unavailable');
     }
     property bool readingAudio: false
     property bool switchingAudio: false
@@ -23,18 +63,51 @@ QtObject {
     property bool previewAudio: false
     function refreshAudio() {
         if (!watchingAudio || readingAudio || switchingAudio) return;
-        if (previewAudio) { activeOutput='tv_speaker'; outputs=[{id:activeOutput,label:Ui.text('TV Speakers')}]; return; }
-        requestAudio('read');
+        if (previewAudio) {
+            if (!activeOutput) activeOutput='tv_speaker';
+            if (!outputs.length) outputs=[{id:'tv_speaker',label:Ui.text('TV Speakers')},{id:'external_arc',label:'HDMI ARC'},
+                {id:'airplay_dining',label:Ui.text('Dining Room'),glyph:'homepodMiniPair'},
+                {id:'airplay_homepod',label:'HomePod',glyph:'homepod'},
+                {id:'airplay_mac',label:'MacBook Air',glyph:'laptop'}];
+            return;
+        }
+        requestAudio(audioPickerOpen ? 'discover' : 'read');
     }
     function chooseOutput(index) {
-        var route=outputs[index];
-        if (!route || switchingAudio || route.id===activeOutput || previewAudio) return;
-        requestAudio(route.id);
+        var route=centerRoutes[index];
+        if (route) chooseOutputId(route.id);
+    }
+    function chooseOutputId(id) {
+        var cancel=connectingOutputs.indexOf(id)>=0;
+        if ((!cancel && switchingAudio) || (id===activeOutput && !remoteOutputs.length) ||
+                !outputs.some(function(r){return r.id===id;})) return;
+        if (isAirPlay(id)) {
+            var join=!cancel && remoteOutputs.indexOf(id)<0;
+            if (join) connectingOutputs=connectingOutputs.concat([id]);
+            else if (cancel) connectingOutputs=connectingOutputs.filter(function(v){return v!==id;});
+            if (!previewAudio) {
+                requestAudio((join ? 'join_' : 'leave_')+id);
+            } else if (join) {
+                previewConnection.deadlines[id]=Date.now()+1500;
+                if (!previewConnection.running) previewConnection.start();
+            } else {
+                if (!connectingOutputs.length) previewConnection.stop();
+                remoteOutputs=remoteOutputs.filter(function(v){return v!==id;});
+                if (!remoteOutputs.length) localEnabled=true;
+            }
+            return;
+        }
+        if (previewAudio) {
+            if (activeOutput===id) localEnabled=!localEnabled;
+            else { activeOutput=id; localEnabled=true; }
+            return;
+        }
+        requestAudio(id);
     }
     function requestAudio(route) {
         if (!transport) return;
         var token=Date.now()+':'+route+':'+Math.floor(Math.random()*1000000);
-        audioRequest=token; switchingAudio=route!=='read'; readingAudio=true;
+        audioRequest=token; switchingAudio=route!=='read' && route!=='discover'; readingAudio=true;
         audioResult.stop();
         transport.call(settingsUri+'setSystemSettings',{app_id:'com.myhades.tvossuite',category:'tvos-suite',settings:{audioRequest:token}},function(r){
             if (device.audioRequest!==token) return;
@@ -44,16 +117,25 @@ QtObject {
     }
     function endAudio(data) {
         var wasChanging=switchingAudio;
+        var waiting=connectingOutputs;
         audioResult.stop(); readingAudio=false; switchingAudio=false; audioRequest='';
         if (data) {
+            var pending=data.connecting || [];
+            if (JSON.stringify(pending)!==JSON.stringify(waiting)) connectingOutputs=pending;
             activeOutput=data.active || '';
-            outputs=Object.keys(data.routes || {}).map(function(id){
+            if (JSON.stringify(remoteOutputs)!==JSON.stringify(data.remote || [])) remoteOutputs=data.remote || [];
+            localEnabled=data.local!==false;
+            var next=Object.keys(data.routes || {}).map(function(id){
                 var name=data.routes[id], label=({'tv_speaker':Ui.text('TV Speakers'),'external_arc':name ? name+' (HDMI ARC)' : 'HDMI ARC',
                     'bt_soundbar':name || 'Bluetooth','headphone':Ui.text('Headphones'),'external_optical':Ui.text('Optical')})[id];
-                return {id:id,label:label || name || id};
+                return {id:id,label:label || name || id,glyph:(data.glyphs || {})[id] || ''};
             });
+            if (JSON.stringify(next)!==JSON.stringify(outputs)) outputs=next;
         }
-        if (wasChanging && (!data || data.error)) audioFailed({});
+        if (!data) connectingOutputs=[];
+        if ((wasChanging && (!data || data.error)) || waiting.some(function(id) {
+            return !device.outputPending(id) && !device.outputChecked(id);
+        })) audioFailed({});
     }
     property Timer audioResult: Timer {
         property double deadline
@@ -72,7 +154,7 @@ QtObject {
             req.open('GET','file:///var/lib/tvos-suite/audio-outputs.json'); req.send();
         }
     }
-    onAudioPickerOpenChanged: if (audioPickerOpen && !outputs.length) refreshAudio()
+    onAudioPickerOpenChanged: if (audioPickerOpen) refreshAudio()
     onWatchingAudioChanged: if (watchingAudio) refreshAudio()
     property var network: ({ known:false })
     property int networkRequest: 0
@@ -159,7 +241,7 @@ QtObject {
     onWatchingNetworkChanged: if (watchingNetwork) refreshNetwork()
     onWatchingTimerChanged: if (watchingTimer && transport) { readChoices(); refreshTimer(); }
     property Timer poll: Timer {
-        interval:5000; running:device.watchingNetwork || device.watchingTimer; repeat:true
+        interval:5000; running:device.watchingNetwork || device.watchingTimer || device.audioPickerOpen; repeat:true
         onTriggered: {
             if (device.audioPickerOpen) device.refreshAudio();
             if (device.watchingNetwork) device.refreshNetwork();

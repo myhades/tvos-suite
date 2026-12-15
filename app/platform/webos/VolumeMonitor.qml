@@ -16,8 +16,18 @@ Item {
     property string lastKey: ""
     property double lastKeyAt: 0
     readonly property bool receiver: /(^|_)(arc|earc|hdmi|cec)($|_)/i.test(route) && !/airplay/i.test(route)
-    onRouteChanged: feedback.stop()
-    onReplacingChanged: if (!replacing) feedback.stop()
+    property real arcLevel: -1
+    property bool externalControl: false
+    readonly property bool useArcLevel: externalControl && receiver
+    function readArc() {
+        if (!levels.count) return;
+        var name = levels.get(0, "fileName") || "";
+        var value = Number(name.split(".")[0]);
+        arcLevel = name && value >= 0 && value <= 100 ? value / 100 : -1;
+        if (!useArcLevel) return;
+        level = arcLevel;
+        if (replacing) updateLevel(level, muted);
+    }
     function report(data) {
         if (!data || !data.returnValue) return;
         var status=data.volumeStatus || data;
@@ -28,10 +38,13 @@ Item {
         var absolute=typeof value==="number" && value>=0 && value<=100 ? value/100 : -1;
         var silent=typeof status.muteStatus==="boolean" ? status.muteStatus : !!status.muted;
         var sameRoute=initialized && (!routeId || !route || routeId===route);
+        if (typeof status.externalDeviceControl === "boolean" && typeof status.volumeSyncable === "boolean")
+            externalControl = status.externalDeviceControl && !status.volumeSyncable;
+        else if (!sameRoute) externalControl = false;
         if (sameRoute && absolute < 0) absolute = level;
         if (sameRoute && typeof status.muteStatus !== "boolean" && typeof status.muted !== "boolean") silent = muted;
         if (routeId) reportedRoute=routeId;
-        level=absolute; muted=silent; initialized=true;
+        level=useArcLevel ? arcLevel : absolute; muted=silent; initialized=true;
         // A report may arrive before the key marker, or several times after it.
         // It must never count as a second press or restart the HUD timeout.
         if (replacing && (sameRoute || Date.now()-lastKeyAt<1400)) monitor.updateLevel(level,muted);
@@ -39,32 +52,19 @@ Item {
     signal updateLevel(real value, bool muted)
     Service {
         id: audio; appId: monitor.applicationId
-        Component.onCompleted: call('luna://com.webos.audio','/getVolume','{"subscribe":true}')
+        Component.onCompleted: call('luna://com.webos.service.audio','/master/getVolume','{"subscribe":true}')
         onResponse: { try { monitor.report(JSON.parse(payload)); } catch(e) {} }
     }
-    // CEC acknowledgements can precede the new receiver level. Bound the
-    // readback window to the visible HUD and keep at most one read in flight.
-    Service {
-        id: readback; appId: monitor.applicationId
-        property double sent: 0
-        property string requestedRoute
-        onResponse: {
-            sent=0;
-            if (requestedRoute===monitor.route && monitor.replacing) {
-                try { monitor.report(JSON.parse(payload)); } catch(e) {}
-            }
-        }
+    FolderListModel {
+        id: levels; folder: keys.folder
+        nameFilters: ["*.arc-level"]; showDirs: false
+        onCountChanged: Qt.callLater(monitor.readArc)
+        onStatusChanged: if (status === FolderListModel.Ready) Qt.callLater(monitor.readArc)
     }
-    Timer {
-        id: feedback; interval: 125; repeat: true
-        onTriggered: {
-            var now=Date.now();
-            if (!monitor.replacing || !monitor.receiver || now-monitor.lastKeyAt>=1350) { stop(); return; }
-            if (readback.sent && now-readback.sent<1000) return;
-            readback.sent=now;
-            readback.requestedRoute=monitor.route;
-            readback.call("luna://com.webos.audio","/getVolume","{}");
-        }
+    Connections {
+        target: levels
+        onRowsInserted: Qt.callLater(monitor.readArc)
+        onDataChanged: Qt.callLater(monitor.readArc)
     }
     FolderListModel {
         id: keys; folder:"file:///tmp/tvos-suite-app-frames/commands"
@@ -85,7 +85,6 @@ Item {
     function press(direction) {
         if (!replacing) return;
         lastKeyAt=Date.now();
-        if (receiver && !feedback.running) feedback.start();
         changed(level,direction,receiver,muted,receiver);
     }
 }

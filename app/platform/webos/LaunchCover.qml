@@ -14,12 +14,35 @@ WebOSWindow {
     signal released(bool mapped)
 
     width: 1920; height: 1080
-    visible: engaged
-    color: 'transparent'
+    // Only the still moves above the outgoing app. Keep the live stage
+    // attached to the main card so it can render the first return frame.
+    property bool holdingReturn: false
+    visible: engaged || holdingReturn
+    Image {
+        id: still
+        anchors.fill: parent
+        visible: cover.holdingReturn
+        cache: false
+        fillMode: Image.PreserveAspectCrop
+    }
+    function holdReturn(url) {
+        if (engaged || holdingReturn) return;
+        still.source = url;
+        holdingReturn = true;
+        returnLimit.restart();
+    }
+    function dropReturn() {
+        returnLimit.stop();
+        holdingReturn = false;
+        still.source = "";
+    }
+    Timer { id: returnLimit; interval: 1800; onTriggered: cover.dropReturn() }
+    color: holdingReturn ? 'black' : 'transparent'
     windowType: '_WEBOS_WINDOW_TYPE_FLOATING'
     flags: Qt.Window | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
 
     function begin(id) {
+        dropReturn();
         generation++
         targetId = id
         targetMapped = querying = false

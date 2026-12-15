@@ -29,21 +29,29 @@ AppTransitionSession {
         if (phase === 'failed' && noticeLoader.item && noticeLoader.item.shown) noticeLoader.item.dismiss(true);
     }
     Loader {
+        id: backdrop
         parent: motion.homeBackdropLayer
-        anchors.fill: parent
-        active: motion.moving && motion.targeted
+        // While the frozen, opaque backdrop covers Home, avoid drawing the
+        // live poster wall underneath every frame. Keep the card and status
+        // at native resolution. Restore live Home before the blur fades out.
+        readonly property real frost: motion.phase === "opening" ? Motion.sample(Motion.launchBackdrop, motion.elapsed)
+                                                  : 1 - Motion.sample(Motion.returnBackdrop, motion.elapsed)
+        readonly property int downsample: motion.phase === "closing" ? 2 : 1
+        width: motion.width / downsample; height: motion.height / downsample
+        transformOrigin: Item.TopLeft
+        scale: downsample
+        active: motion.moving && motion.targeted && (motion.phase !== "closing" || frost > 0)
         sourceComponent: FastBlur {
+            id: blur
             source: ShaderEffectSource {
-                width: motion.width; height: motion.height
+                width: blur.width; height: blur.height
                 sourceItem: motion.homeScene
                 textureSize: Qt.size(960, 540)
+                hideSource: motion.phase === "closing" && backdrop.frost >= .12
                 visible: false; live: false; smooth: true
             }
-            readonly property real frost: motion.phase === "opening" ? Motion.sample(Motion.launchBackdrop, motion.elapsed)
-                                                  : 1 - Motion.sample(Motion.returnBackdrop, motion.elapsed)
-            radius: 44 * frost
-            // Bypass the downsample when the blur has a sub-pixel footprint.
-            opacity: Motion.blend(0, .075, frost)
+            radius: 44 * backdrop.frost / backdrop.downsample
+            opacity: Motion.blend(0, .10, backdrop.frost)
         }
     }
     Loader {
