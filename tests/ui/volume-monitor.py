@@ -44,20 +44,25 @@ Item {
     QTest.qWait(180)
     assert monitor.property("reads") == 0
     assert steps == [(.30, 1, False, False, False)] and levels[-1][0] == .31
-    report("external_arc", 25)
+    # CEC levels arrive independently from the master's absolute reports.
+    monitor.setProperty("arcLevel", .25)
+    monitor.report(dict(returnValue=True, volumeStatus=dict(
+        soundOutput="external_arc", externalDeviceControl=True,
+        volumeSyncable=False, volume=70)))
     monitor.press(-1)
     monitor.press(-1)
-    report("external_arc", 24)
-    QTest.qWait(340)
-    assert monitor.property("reads") >= 2
+    report("external_arc", 69)
     assert steps[-1] == (.25, -1, True, False, True)
+    assert levels[-1][0] == .25
+    monitor.setProperty("arcLevel", .23)
+    report("external_arc", 69)
     assert len(steps) == 3 and levels[-1][0] == .23
-    QTest.qWait(1200)
-    count = monitor.property("reads")
-    QTest.qWait(300)
-    assert monitor.property("reads") == count
-    monitor.press(1)
-    report("tv_speaker", 17)
-    QTest.qWait(200)
-    assert monitor.property("reads") == count
-    print("PASS: toggle, absolute, CEC, delayed confirmations, bounded reads, route change")
+    report("tv_speaker", 9)
+    monitor.press(-1)
+    monitor.report(dict(returnValue=True, volumeStatus=dict(
+        soundOutput="tv_speaker", volume=8, uiDisplay=False)))
+    assert steps[-1] == (.09, -1, False, False, False)
+    assert levels[-1][0] == .08 and len(steps) == 4
+    QTest.qWait(340)
+    assert monitor.property("reads") == 0
+    print("PASS: toggle, absolute, CEC subscription, route change, silent step")

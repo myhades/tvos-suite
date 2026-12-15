@@ -50,11 +50,32 @@ assert.deepEqual(Array.from(pages('top')),['preferences','accounts','av','saver'
 assert(c.pageFor('top').rows.every(r=>!r.note));
 assert.deepEqual(Array.from(c.pageFor('accounts').rows,r=>[r.group,r.label,!!(r.page||r.act||r.choices||r.input)]),
     [['Default','Add Default Profile',false],['Other','Add New Profile',false]]);
-const clicks=()=>c.pageFor('av').rows[0];
+const clicks=()=>c.pageFor('av').rows[1];
 c.setPref=(name,value)=>{c.prefs[name]=value;};c.refreshSettings=()=>{};
-assert.equal(c.pageFor('av').rows.length,2);
-assert.equal(clicks().group,'Audio');
-const effects=()=>c.pageFor('av').rows[1];
+assert.equal(c.pageFor('av').rows.length,3);
+const output=c.pageFor('av').rows[0];
+assert.equal(output.group,'Audio');
+assert.equal(output.label,'Audio Output');
+c.deviceStatus={activeOutput:'tv',outputs:[{id:'tv',label:'TV Speakers'},{id:'arc',label:'HDMI ARC'}],
+    outputGlyph:id=>id,outputLabel(){return this.activeOutput;},chooseOutputId(id){this.activeOutput=id;}};
+c.deviceStatus.localRoutes=c.deviceStatus.outputs;
+c.deviceStatus.speakers=[{id:'airplay_test',label:'Dining Room'}];
+c.deviceStatus.localEnabled=true;
+c.deviceStatus.outputPending=()=>false;
+c.deviceStatus.pickerRoutes=[c.deviceStatus.outputs[0],...c.deviceStatus.speakers];
+c.deviceStatus.outputChecked=id=>id===c.deviceStatus.activeOutput;
+assert.equal(output.value(),'tv');
+const outputRows=()=>c.pageFor(output.page).rows;
+assert(outputRows()[0].checked);
+assert(outputRows()[3].hidden);
+outputRows()[2].act();
+assert(outputRows()[2].checked && !outputRows()[3].hidden);
+assert.equal(c.pageFor(outputRows()[3].page).rows[1].label,'Dining Room');
+assert.equal(output.value(),'tv');
+outputRows()[1].act();
+assert.equal(output.value(),'arc');
+assert(outputRows()[1].checked && !outputRows()[0].checked);
+const effects=()=>c.pageFor('av').rows[2];
 assert.equal(effects().label,'Sound Effects and Music');effects().act();assert.equal(effects().value,'Off');
 assert.equal(clicks().value,'On');
 assert.equal(clicks().label,'Navigation Clicks');assert.equal(clicks().value,'On');
@@ -134,7 +155,8 @@ c.companionSettings={enabled:true,paired:true,connected:true};
 for(const asHome of [false,true]){
     c.asHome=asHome;
     const system=c.pageFor('system').rows.slice(2);
-    assert.deepEqual(Array.from(system,r=>r.label),['Reduce Tracking','Open System Settings','Open System Home']);
+    assert.deepEqual(Array.from(system,r=>r.label),['Reduce Tracking','Open System Settings','Open System Home','Reload Launcher']);
+    assert.equal(system[3].group,'Launcher');assert.equal(system[3].act,c.reloadLauncher);
     assert.equal(system[0].group,'Device');assert(system[0].note);
     assert.equal(system[1].act,c.openTvSettings);assert.equal(system[2].act,c.openSystemHome);
     assert(!system[2].note);

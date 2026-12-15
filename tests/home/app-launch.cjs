@@ -270,10 +270,11 @@ const tasks=vm.createContext({
     Cat:c.Cat, Ui:{text:t=>t}, transition:{drawsCard:false},
     home:{appId:'launcher',settingsOpenNow:()=>opened,closeSettings(){opened=false;},
           dismissCenterForTasks(){},nonCardTarget:()=>false,forceActiveFocus(){}},
-    frameRecord:key=>records[key],
+    Store:{get:()=>hiddenTasks,set:()=>{}}, frameRecord:key=>records[key],
     switcher:{present(rows,from){taskRows=rows;origin=from;}}
 });
-vm.runInContext(['rememberSettings','openRecentTasks'].map(n=>fn(n,handoffSource)).join('\n'),tasks);
+const hiddenTasks={};
+vm.runInContext(['rememberSettings','openRecentTasks','visibleHistory','dismissTask'].map(n=>fn(n,handoffSource)).join('\n'),tasks);
 tasks.taskInfo=id=>({id});
 tasks.rememberSettings();
 tasks.openRecentTasks('');
@@ -283,3 +284,39 @@ tasks.openRecentTasks('kodi');
 assert.deepEqual(Array.from(taskRows,r=>r.id),['launcher','kodi','netflix','settings','music']);
 assert.equal(vm.runInContext('('+fn('taskInfo',handoffSource)+')("settings").name',tasks),'Launcher Settings');
 console.log('PASS: separate launcher settings task and external activation order');
+
+// Home may carry an explicit empty image after a protected or timed-out
+// capture. That must never resolve to the previous visit's recent image.
+{
+    const received = [];
+    const ret = vm.createContext({
+        frameDirectory: 'file:///frames/', nativeFrames: true,
+        lastReturnVisit: 0, frameRecord: () => ({visit: 21, id: 'kodi'}),
+        knownFrame: () => 'old.jpg',
+        home: {appById: {}, nonCardTarget: () => false},
+        transition: {phase:'covered', covered:true, app:{id:'other'},
+            returnExternal:(entry,image) => received.push([entry.id,image])}
+    });
+    vm.runInContext(['returnImage','returnCard'].map(n=>fn(n,handoffSource)).join('\n'),ret);
+    ret.returnCard('kodi','kodi-1.jpg');
+    ret.returnCard('kodi','other-1.jpg');
+    ret.returnCard('kodi','');
+    assert.deepEqual(received,[['kodi','file:///frames/kodi-1.jpg'],['kodi',''],['kodi','']]);
+    assert.equal(ret.returnImage('../kodi','../kodi-0.jpg'),'');
+}
+console.log('PASS: no stale artwork after missing or mismatched return capture');
+
+records.running={apps:['kodi']};
+let closed=[];
+tasks.home.call=(uri,body,cb)=>{assert.match(uri,/closeByAppId$/);closed.push(body.id);cb({returnValue:true})};
+tasks.dismissTask({id:'launcher'});
+tasks.dismissTask({id:'settings',settings:true});
+tasks.dismissTask({id:'kodi'});
+tasks.dismissTask({id:'music'});
+tasks.openRecentTasks('');
+assert.deepEqual(closed,['kodi']);
+assert.deepEqual(Array.from(taskRows,r=>r.id),['launcher','netflix']);
+records.tasks.visits.kodi++;
+tasks.openRecentTasks('');
+assert.deepEqual(Array.from(taskRows,r=>r.id),['launcher','kodi','netflix']);
+console.log('PASS: dismiss, protect Home, skip stopped tasks, restore on new visit');

@@ -53,6 +53,8 @@ Item {{
             self.assertEqual(view.status(), view.Ready)
             view.show()
             try:
+                # Wait for the native surface before the first grabWindow on Windows.
+                self.assertTrue(QTest.qWaitForWindowExposed(view))
                 root = view.rootObject()
                 root.ring()
                 self.until(lambda: view.grabWindow().pixelColor(500, 140).red() > 225)
