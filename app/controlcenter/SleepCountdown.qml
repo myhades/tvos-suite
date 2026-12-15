@@ -48,7 +48,7 @@ Item {
                 anchors.horizontalCenter:parent.horizontalCenter; anchors.verticalCenter:parent.verticalCenter
                 anchors.verticalCenterOffset:45; spacing:8
                 visible:!!card.center.device.deadline || (card.cancelling && !!card.center.lastEndTime)
-                CenterGlyph { glyph:'power'; width:30; height:30; opacity:.7 }
+                SymbolIcon { glyph:'power'; width:30; height:30; opacity:.7 }
                 CenterText { center:card.center; motion:card.p; font.pixelSize:26; text:card.cancelling ? card.center.lastEndTime : card.center.endTimeText }
             }
         }

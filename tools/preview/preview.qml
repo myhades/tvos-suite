@@ -243,6 +243,7 @@ Window {
                 previewFrames: win.snapshot && win.snapshot.appFrames || ({})
                 previewTasks: win.snapshot && win.snapshot.recentApps || []
                 previewReturn: win.returnFromDemo
+                onPreviewReloadRequested: previewHost.reload(home.apps[home.selected] ? home.apps[home.selected].id : '')
                 watchInventory: false
                 loadPreviewIcons: win.snapshot ? function () { return previewHost.readIcons(); } : null
                 installed: win.snapshot ? win.snapshot.installed : null

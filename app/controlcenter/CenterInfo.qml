@@ -31,7 +31,7 @@ Item {
         radius:Math.min(width/2,height/2,48+23*cornerProgress)
         focusAmount:Math.max(0,1-info.p*2.2)
     }
-    CenterGlyph {
+    SymbolIcon {
         id: originalMark
         anchors.centerIn:parent
         glyph: info.visible ? info.name : ''
@@ -46,7 +46,7 @@ Item {
         anchors.centerIn:parent
         scale:info.width/480
         opacity:info.detailInk
-        CenterGlyph {
+        SymbolIcon {
             id: mark
             x:info.item ? info.item.iconX : 0; y:info.item ? info.item.iconY : 0
             glyph:info.visible ? info.name+'-large' : ''

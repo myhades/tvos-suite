@@ -56,11 +56,13 @@ Row {
                 rimVisibility: 0.65 * (1 - button.focusAmount)
                 focusAmount: button.focusAmount
             }
-            HomeSymbol {
+            SymbolIcon {
                 anchors.centerIn: parent
                 visible: button.action.corner === undefined
-                width: button.width * (button.action.glyph === "camera-pip" ? .525 : .475)
-                height: button.width * .475
+                profile: "camera"
+                readonly property bool pipAction: glyph === "camera-pip" || symbol === "pip.exit"
+                width: button.width * (pipAction ? .60 : glyph === "camera-grid" ? .525 : .40)
+                height: button.width * (pipAction ? .49 : glyph === "camera-grid" ? .43 : .40)
                 glyph: button.action.glyph || ""
                 symbol: button.action.symbol || ""
                 ink: button.selected ? "#101010" : "white"

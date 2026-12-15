@@ -46,12 +46,13 @@ Item {
             Accessible.name: panel.paired ? modelData.title : Ui.text(modelData.title)
             onPointed: if (panel.current) panel.center.row=homeRow
             onActivated: if (panel.current) { panel.center.row=homeRow; panel.center.activate(); }
-            HomeSymbol { x: 17; anchors.verticalCenter: parent.verticalCenter; width: 34; height: 36
+            SymbolIcon { x: 15; anchors.verticalCenter: parent.verticalCenter; width: 38; height: 36
                 glyph: modelData.glyph || "scene-home"; symbol: modelData.symbol || ""
                 ink: parent.selected ? Qt.darker(modelData.tint || "#ffd067", 1.5) : modelData.tint || "#ffd067"
                 visible: feedback.index !== parent.sceneIndex }
-            UiText { x: 17; width: 34; height: parent.height; visible: feedback.index===parent.sceneIndex; text: Style.symbol("checkmark")
-                color: parent.selected ? "#222222" : "white"; font.pixelSize: 25; verticalAlignment: Text.AlignVCenter }
+            SymbolIcon { x: 17; width: 34; height: 23; anchors.verticalCenter: parent.verticalCenter
+                visible: feedback.index===parent.sceneIndex; profile: "scene"; symbol: "checkmark"
+                ink: parent.selected ? "#222222" : "white" }
             UiText { x: 65; width: parent.width-x-9; height: parent.height; text: panel.paired ? modelData.title : Ui.text(modelData.title)
                 font.pixelSize: 22; font.weight: Font.Medium; color: parent.selected ? "#242424" : "white"
                 verticalAlignment: Text.AlignVCenter; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight }

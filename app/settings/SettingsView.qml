@@ -16,7 +16,9 @@ Item {
     readonly property bool light: appearance === 'Light' || (appearance === 'Automatic' && daylight)
     readonly property real lightMix: appearanceFade.running ? appearanceFade.mix : (light ? 1 : 0)
     readonly property color baseColor: Qt.tint('#1c1c1c', Qt.rgba(178/255, 177/255, 179/255, lightMix))
-    onLightChanged: if (opened && reveal > 0 && appearanceFade) appearanceFade.begin(light)
+    property bool appearanceReady: false
+    Component.onCompleted: appearanceReady = true
+    onLightChanged: if (appearanceReady && opened && reveal > 0 && appearanceFade) appearanceFade.begin(light)
     readonly property color illustrationColor: Qt.tint(baseColor, light ? '#4d000000' : '#40ffffff')
     readonly property color titleColor: Qt.tint(baseColor, light ? '#66000000' : '#40ffffff')
     readonly property color groupColor: Qt.tint(baseColor, light ? '#66000000' : '#4dffffff')

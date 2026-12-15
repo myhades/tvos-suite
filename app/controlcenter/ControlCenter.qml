@@ -185,6 +185,15 @@ Item {
     property real detailElapsed: 0
     readonly property bool detailEntering: flight.entering
     property real detailFraction: 0
+    readonly property int audioCount: device.centerRoutes.length
+    readonly property int speakerStart: device.localRoutes.length
+    readonly property int audioHeader: device.speakers.length ? 76 : 0
+    readonly property int audioHeight: Math.max(96,Math.min(5,audioCount)*106-10+audioHeader)
+    onAudioCountChanged: if (page==='audio' && row>=audioCount) row=Math.max(0,audioCount-1)
+    function audioY(i, focus) {
+        var first=Math.max(0,focus-4);
+        return (i-first)*106+(i>=speakerStart && first<=speakerStart ? audioHeader : 0);
+    }
     property int detailRow: 0
     property int detailSource: -1
     property string detailName: ''
@@ -332,7 +341,7 @@ Item {
             else if (axis===3 && i%2===0 && i+1<sceneCount) row++;
         }
         else if (axis===0) row=Math.max(-1,row-1);
-        else if (axis===1) row=Math.min(page==='media' && media.app ? 1 : page==='timer' ? timerChoices.length-1 : page==='audio' ? Math.max(0,device.outputs.length-1) : 0,row+1);
+        else if (axis===1) row=Math.min(page==='media' && media.app ? 1 : page==='timer' ? timerChoices.length-1 : page==='audio' ? Math.max(0,audioCount-1) : 0,row+1);
     }
 
     MouseArea {
@@ -480,12 +489,12 @@ Item {
             ShaderEffectSource {
                 id: liveMask
                 visible:false; hideSource:true
-                textureSize:center.layerSize(32,32,2)
+                textureSize:center.layerSize(liveArtwork.width,liveArtwork.height,2)
                 sourceItem:tabIcon.liveSymbol ? liveArtwork : null
             }
             Item {
-                id:liveArtwork; width:32; height:tabIcon.role==='home' ? 30 : 32
-                HomeSymbol {
+                id:liveArtwork; width:tabIcon.role==='home' ? 35 : 32; height:32
+                SymbolIcon {
                     anchors.fill:parent; visible:tabIcon.role==='home'
                     glyph:visible ? 'home-tab' : ''
                 }
@@ -554,7 +563,7 @@ Item {
         // Use the same transition progress as the visible pages and the expanding card.
         readonly property real fieldHeight: {
             if (center.morphing) {
-                var to = center.detailName==='timer' ? center.timerChoices.length*90-10 : center.detailName==='countdown' ? 574 : center.detailName==='audio' ? Math.max(96,center.device.outputs.length*100-4) : detailCard.finalHeight;
+                var to = center.detailName==='timer' ? center.timerChoices.length*90-10 : center.detailName==='countdown' ? 574 : center.detailName==='audio' ? center.audioHeight : detailCard.finalHeight;
                 return 432+(to-432)*center.detailFraction;
             }
             if (countdown.visible) return 574;
@@ -580,15 +589,17 @@ Item {
             center: stage.parent; motion: center.detailFraction+center.reveal
             readonly property real p: center.detailFraction
             readonly property bool audio: center.detailName==='audio'
-            readonly property var route: audio ? center.device.outputs[center.detailRow] : null
-            x:(audio ? 0 : 224)*(1-p); y:224+((audio ? 100 : 90)*center.detailRow-224)*p
+            readonly property var route: audio ? center.device.centerRoutes[center.detailRow] : null
+            x:(audio ? 0 : 224)*(1-p); y:224+((audio ? center.audioY(center.detailRow,center.detailRow) : 90*center.detailRow)-224)*p
             width:208+224*p; height:96-(audio ? 0 : 16)*p
             inkExtent:Qt.size(432,96)
             scale:center.morphSourceScale+(1.025-center.morphSourceScale)*p
             listFraction:p
             fixedFocus:true; selected:true; glyph:audio ? 'audio' : 'timer'; layout:'row'
             alternateGlyph:audio && route ? center.outputGlyph(route) : ''
-            checkLevel:audio && route && route.id===center.device.activeOutput ? labelBlend : 0
+            connecting:audio && !!route && center.device.outputPending(route.id)
+            checkOpacity:audio && route ? labelBlend : 0
+            checkLevel:audio && route && center.device.outputChecked(route.id) ? labelBlend : 0
             timerAccent: !audio && center.device.minutes ? 1-labelBlend : 0
             label:audio ? Ui.text('Audio') : center.device.timerText; alternateLabel:audio ? (route ? route.label : Ui.text('Loading…')) : center.durationLabel(center.timerChoices[center.detailRow] || 0)
             labelBlend: Math.min(1,Math.max(0,(center.detailFraction-0.35)/0.32))

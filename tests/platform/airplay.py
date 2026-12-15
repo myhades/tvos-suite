@@ -1,0 +1,238 @@
+"""Run with uv run --python 3.12 --with pyatv==0.18.0 --with 'srptools<2'."""
+import asyncio
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch, AsyncMock
+from types import SimpleNamespace
+import json
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/audio"))
+from airplay_video import VideoSync, is_vo, KODI, KODI_VO
+from airplay import LivePCM, TimedContext, bridge
+from airplay_timing import ArcDelay, PRESETS, checked, local_steps, OutputSync
+
+
+class Connection(unittest.IsolatedAsyncioTestCase):
+    async def test_cancel_and_rejoin(self):
+        requests = asyncio.StreamReader()
+        responses = asyncio.Queue()
+        process = SimpleNamespace(stdout=requests, wait=AsyncMock(), stdin=SimpleNamespace(
+            write=lambda data: responses.put_nowait(json.loads(data)), drain=AsyncMock(), close=lambda: None))
+        receivers = []
+
+        def start(config, timing):
+            sink = SimpleNamespace(config=config, reader=None, ready=asyncio.Event(),
+                                   task=asyncio.create_task(asyncio.sleep(60)))
+            receivers.append(sink)
+            return sink
+
+        async def command(action):
+            requests.feed_data(json.dumps({"toggle": action}).encode() + b"\n")
+            while True:
+                result = await asyncio.wait_for(responses.get(), 1)
+                if result["ack"]:
+                    return result
+
+        with patch("asyncio.create_subprocess_exec", return_value=process), patch(
+                "airplay.Receiver", start), patch("airplay.output_glyph", return_value="speaker"):
+            runner = asyncio.create_task(bridge(SimpleNamespace(data=".", capture="MixerCapture"),
+                                                {"airplay_test": SimpleNamespace(name="Test")}))
+            try:
+                first = await command("join_airplay_test")
+                self.assertEqual(first["connecting"], ["airplay_test"])
+                self.assertFalse(first["remote"])
+                self.assertFalse((await command("leave_airplay_test"))["capture"])
+                self.assertTrue(receivers[0].task.cancelled())
+                self.assertFalse((await command("leave_airplay_test"))["capture"])
+                self.assertEqual(len(receivers), 1)
+                await command("join_airplay_test")
+                receivers[0].ready.set()
+                receivers[1].ready.set()
+                done = await command("join_airplay_test")
+                self.assertEqual(done["remote"], ["airplay_test"])
+                self.assertFalse(done["connecting"])
+                self.assertEqual(len(receivers), 2)
+            finally:
+                requests.feed_eof()
+                await runner
+
+
+class Calibration(unittest.TestCase):
+    def test_clock_and_buffer(self):
+        for latency, buffer in PRESETS.values():
+            ctx = TimedContext(latency)
+            ctx.reset()
+            self.assertEqual(ctx.rtptime, round(ctx.sample_rate * latency / 1000))
+            asyncio.run(self.stream(buffer))
+
+    async def stream(self, buffer):
+        # 10 s of 48 kHz stereo in 10 ms chunks, 352-frame packets at 44.1 kHz.
+        pcm = LivePCM(44100, buffer)
+        written = 0
+        for tick in range(1000):
+            pcm.feed(b"\x01\x00\x02\x00" * 480)
+            while written + 352 <= (tick + 1) * 441:
+                packet = await pcm.readframes(352)
+                if pcm.ready.is_set():
+                    self.assertEqual(packet[:4], b"\x00\x01\x00\x02")
+                written += 352
+        self.assertTrue(pcm.ready.is_set())
+        self.assertEqual((pcm.underflows, pcm.dropped), (0, 0))
+        self.assertLessEqual(len(pcm.data), (buffer + 10) * 177)
+        for _ in range(40):
+            await pcm.readframes(352)
+        self.assertEqual(pcm.underflows, 1)
+        pcm.feed(bytes(192000))
+        self.assertGreater(pcm.dropped, 0)
+
+    def test_dimension_omits_bypass(self):
+        values = dict(avSync="on", avSyncBypass="off", avSyncSpdif=0)
+
+        def call(uri, params):
+            values.update(params.get("settings", {}))
+            response = values.copy()
+            if "dimension" in params:
+                response.pop("avSyncBypass")
+            return dict(settings=response, returnValue=True, dimension=dict(audioInput="media"))
+
+        sync = OutputSync(call)
+        for steps in (21, 22, 18, 0):
+            sync.apply("external_arc", steps)
+            self.assertEqual(values["avSyncSpdif"], steps)
+
+    def test_video_tracks_actual_local_delay_or_remote_only(self):
+        values = dict(avSync="on", avSyncBypass="off", avSyncSpdif=50)
+
+        def call(uri, params):
+            values.update(params.get("settings", {}))
+            return dict(settings=values, returnValue=True, dimension=dict(audioInput="media"))
+
+        sync = OutputSync(call)
+        observed = []
+        video = SimpleNamespace(apply=observed.append)
+        sync.apply("external_arc", 22)
+        sync.sync_video(video, "external_arc", 22, False)
+        sync.apply("", 0)
+        sync.sync_video(video, "external_arc", 22, True)
+        sync.sync_video(video, "", 0, False)
+        self.assertEqual(observed, [50, 110, 0])
+
+    def test_kodi_output_identity(self):
+        vo = SimpleNamespace(st_mode=0o020660, st_rdev=123)
+        other = SimpleNamespace(st_mode=0o020660, st_rdev=124)
+        with patch("airplay_video.os.readlink", return_value=KODI_VO), patch(
+                "airplay_video.os.stat", return_value=vo) as stat_call:
+            self.assertTrue(is_vo("fd", KODI))
+            self.assertFalse(is_vo("fd", "com.webos.app.browser"))
+            stat_call.side_effect = [other, vo]
+            self.assertFalse(is_vo("fd", KODI))
+
+    def test_netflix_output_identity(self):
+        vo = SimpleNamespace(st_mode=0o020660, st_rdev=123)
+        with patch("airplay_video.os.readlink", return_value="/var/palm/jail/netflix/dev/vo"), patch(
+                "airplay_video.os.stat", return_value=vo):
+            self.assertTrue(is_vo("fd", "netflix"))
+            self.assertFalse(is_vo("fd", KODI))
+            self.assertFalse(is_vo("fd", "com.webos.app.browser"))
+
+    def test_video_offset(self):
+        sink = dict(connected=True, sink="MAIN", connectedSource="VDEC", width=640, height=360)
+        video = VideoSync(lambda _: {"video": [sink]})
+        info = dict(display_offset=400, speed=65536, frames_matched=6,
+                    container_width=640, container_height=360)
+
+        def write(identity, old, target):
+            self.assertEqual(info["display_offset"], old)
+            info["display_offset"] = target
+            return True
+
+        with patch("airplay_video.read_output", return_value=("one", info)), patch(
+                "airplay_video.owner", return_value=(1, 2)), patch("airplay_video.write_offset", write):
+            video.apply(110)
+            self.assertEqual(info["display_offset"], 510)
+            info["display_offset"] = 400
+            video.apply(120)
+            self.assertEqual(info["display_offset"], 520)
+            video.apply(0)
+            self.assertEqual(info["display_offset"], 400)
+            sink["connectedSource"] = "HDMI"
+            video.apply(250)
+            self.assertEqual(info["display_offset"], 400)
+            sink["connectedSource"] = "VDEC"
+            video.apply(250)
+            self.assertEqual(info["display_offset"], 650)
+            info["display_offset"] = 460
+            video.apply(200)
+            video.apply(0)
+            self.assertEqual(info["display_offset"], 460)
+
+    def test_queue(self):
+        reader = LivePCM(44100, 40)
+        self.assertIsNone(reader.measure_queue())
+        for depth, expected in [(60, 60), (66, 60), (70, 70)]:
+            reader.depths.extend([depth] * reader.depths.maxlen)
+            self.assertEqual(reader.measure_queue(), expected)
+
+    def test_delay_restore(self):
+        values = dict(avSync="on", avSyncBypass="off", avSyncSpdif=4)
+
+        def call(uri, params):
+            if uri.endswith("/setSystemSettings"):
+                self.assertEqual(params["dimension"]["audioInput"], "media")
+                values.update(params["settings"])
+            return dict(settings=values, returnValue=True, dimension=dict(audioInput="media"))
+
+        delay = ArcDelay(call)
+        for n, expected in [(10,14), (20,24), (60,60), (0,4)]:
+            delay.update(n)
+            self.assertEqual(values["avSyncSpdif"], expected)
+        delay.update(20)
+        values["avSyncSpdif"] = 6
+        delay.update(0)
+        self.assertEqual(values["avSyncSpdif"], 6)
+        values["avSyncBypass"] = "on"
+        delay.update(30)
+        self.assertEqual(values["avSyncSpdif"], 6)
+
+    def test_live(self):
+        conf = checked({})
+        sink = dict(latency_ms=110, buffer_ms=40, render_ms=87)
+        state = dict(remote=["a"], metrics={"a": sink})
+        self.assertEqual(local_steps("external_arc", state, conf), 21)
+        self.assertEqual(local_steps("tv_speaker", state, conf), 49)
+        sink["steady_ms"] = 95
+        self.assertEqual(local_steps("external_arc", state, conf), 25)
+        self.assertEqual(local_steps("tv_speaker", state, conf), 53)
+        sink["steady_ms"] = 75
+        state["metrics"]["slow"] = dict(sink, render_ms=500)
+        state["remote"].append("slow")
+        self.assertEqual(local_steps("external_arc", state, conf), 60)
+        state["remote"].pop()
+        sink["render_ms"] = 107
+        self.assertEqual(local_steps("external_earc", state, conf), 25)
+        sink["render_ms"] = None
+        self.assertEqual(local_steps("tv_speaker", state, conf), 0)
+        values = dict(avSync="on", avSyncBypass="off", avSyncSpeaker="0", avSyncSpdif=0)
+
+        def call(uri, params):
+            values.update(params.get("settings", {}))
+            return dict(settings=values, returnValue=True, dimension=dict(audioInput="media"))
+
+        sync = OutputSync(call)
+        sync.apply("tv_speaker", 49)
+        self.assertEqual(values["avSyncSpeaker"], 49)
+        sync.apply("external_arc", 21)
+        self.assertEqual(values["avSyncSpeaker"], 0)
+        self.assertEqual(values["avSyncSpdif"], 21)
+        sync.apply("", 0)
+        self.assertEqual(values["avSyncSpdif"], 0)
+
+    def test_limits(self):
+        for settings in (dict(latency_ms=1), dict(buffer_ms=0), dict(arc_steps=61)):
+            with self.assertRaises(ValueError):
+                checked(settings)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -18,7 +18,7 @@ import time
 from app_frames import CACHE, HOME, SAM, call, publish, sample, update_recents
 from center_frames import CenterFrames
 from home_profile import APP, INSTALL, STATE, absent, disable, select
-from home_remote import DB
+from home_remote import DB, replace_volume
 import saver_policy
 
 MAX_TASKS = 24
@@ -43,13 +43,60 @@ def subscribe(uri, **options):
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
 
 
-def launch(app, kind=None, origin=None):
+def launch(app, kind=None, origin=None, frame=None):
     params = {"activateType": kind, "t": int(time.time()*1000)} if kind else {}
     if origin is not None:
         params["origin"] = origin
+    if frame is not None:
+        params["returnFrame"] = frame
     reply = call("com.webos.applicationManager/launch", {"id": app, "params": params})
     if not reply.get("returnValue"):
         raise RuntimeError("SAM refused to launch " + app)
+
+
+class WarmHome:
+    """Preload once per wake or eviction, without competing with SAM for focus."""
+    def __init__(self):
+        self.due = None
+        self.last = None
+        self.attempts = 0
+
+    def update(self, now, asleep, running, eligible):
+        if asleep or (running and self.last is not None and now - self.last >= 90):
+            self.last = None
+            self.attempts = 0
+        if asleep or running is not False or not eligible:
+            self.due = None
+        elif self.last is None:
+            if self.due is None:
+                self.due = now + .45
+        elif self.due is None:
+            # Back off after rapid reclaims. A second failure must not disable
+            # background notifications for the rest of the power cycle.
+            self.due = max(now + .45, self.last + (15 if self.attempts < 2 else 90))
+
+    def fire(self, now):
+        if self.due is None or now < self.due:
+            return
+        self.due = None
+        if self.last is None or now - self.last >= 90:
+            self.attempts = 0
+        self.attempts += 1
+        self.last = now
+        try:
+            # A Home key may already be launching the card. Never send a
+            # background relaunch to a running instance or retry in normal mode.
+            apps = call(RUNNING)
+            if not apps.get("returnValue") or any(a.get("id") == APP for a in apps["running"]):
+                return
+            result = call("com.webos.applicationManager/launch", {
+                "id": APP, "preload": "full", "noSplash": True, "spinner": False,
+                "params": {"activateType": "shellWarm"},
+            })
+            if not result.get("returnValue"):
+                print("Home preload declined", flush=True)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            print("Home preload unavailable:", error, flush=True)
 
 
 def camera_remote_mode():
@@ -72,8 +119,9 @@ def watch_directory(directory):
     return fd
 
 
-# The authenticated VNC relay uses F13..F16 as discrete Home commands.
-# Subscribe only to those four keys on its named virtual device. Do not grab it.
+# The authenticated VNC relay uses F13..F16 for Home and F17/F18 for volume.
+# Subscribe only to those six keys on its named virtual device. Do not grab it.
+RELAY_VOLUME = {187: "volume-down", 188: "volume-up"}
 RELAY_KEYS = {183: "prepare", 184: "home", 185: "center", 186: "recents"}
 
 
@@ -88,7 +136,7 @@ def relay_input():
         try:
             import struct
             mask = (ctypes.c_ubyte * 96)()
-            for code in RELAY_KEYS:
+            for code in (*RELAY_KEYS, *RELAY_VOLUME):
                 mask[code // 8] |= 1 << (code % 8)
             fcntl.ioctl(fd, 0x40104593, struct.pack("=IIQ", 1, len(mask), ctypes.addressof(mask)))
             return fd
@@ -120,6 +168,47 @@ def safe_sample(app):
             return sample(app)
     except (ValueError, OSError, subprocess.SubprocessError):
         return None
+
+
+class ReturnCover:
+    """Hold the outgoing card until the compositor maps this visit's still."""
+    def __init__(self, directory):
+        self.directory = directory
+        self.deadline = None
+        self.marker = None
+        self.owner = ""
+        self.image = ""
+
+    def cancel(self):
+        if self.marker:
+            self.marker.unlink(missing_ok=True)
+        self.marker = self.deadline = None
+
+    def begin(self, owner, image):
+        self.cancel()
+        self.owner = owner
+        self.image = image if image in (owner+"-0.jpg", owner+"-1.jpg") else ""
+        self.marker = self.directory / f"{time.monotonic_ns()}.return"
+        self.deadline = time.monotonic() + .45
+        publish(self.directory.parent/"return.json", {
+            "token": self.marker.name, "app": owner, "image": self.image,
+            "expires": round(time.time()*1000)+450,
+        })
+        self.marker.touch()
+
+    def observe(self, now, windows, blocked):
+        if self.deadline is None:
+            return
+        owner = primary_card(windows)
+        if blocked or (owner and owner != self.owner):
+            self.cancel()
+            return
+        if now < self.deadline and not any(
+                w.get("appId") == APP and not w.get("displayId")
+                and w.get("windowType") == "_WEBOS_WINDOW_TYPE_FLOATING" for w in windows):
+            return
+        self.cancel()
+        launch(APP, "home", self.owner, self.image)
 
 
 def saver_settings():
@@ -171,6 +260,22 @@ def request_screen_saver(automatic=False):
         launch(APP, "shellSaver")
 
 
+def begin_reload(token, previous, asleep):
+    # The settings subscription replays its last value on every service start.
+    if (previous is None or token == previous or asleep or not isinstance(token, str)
+            or not re.fullmatch(r"reload:[0-9]{13}", token)
+            or not 0 <= time.time()*1000-int(token[7:]) < 4000):
+        return None
+    try:
+        if call(SAM).get("appId") != APP:
+            return None
+        if call("com.webos.applicationManager/closeByAppId", {"id": APP}).get("returnValue"):
+            return time.monotonic() + 6
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print("Reload refused:", error, flush=True)
+    return None
+
+
 def request_standby(token, previous, asleep):
     # The first settings reply is persisted state. Never replay it at boot.
     if (previous is None or token == previous or asleep or not isinstance(token, str)
@@ -184,6 +289,24 @@ def request_standby(token, previous, asleep):
         print("Standby request failed:", error, flush=True)
 
 
+ARC_VOLUME = "com.webos.service.eim/getArcVolume"
+# EIM expects Qt keys, not evdev codes. It emits both CEC press and release.
+ARC_KEYS = {"volume-up": 0x01000072, "volume-down": 0x01000070}
+
+
+def arc_marker(directory, previous, value):
+    # The private EIM subscription belongs to the shell. Encode the latest
+    # report in the filename so QML can also read it after a cold start.
+    level = value if type(value) is int and 0 <= value <= 100 else "unknown"
+    marker = directory / f"{level}.arc-level"
+    if marker != previous:
+        if previous is None:
+            marker.touch()
+        else:
+            previous.replace(marker)
+    return marker
+
+
 def adjust_volume(kind, queued):
     # Serialize repeats independently of frames and Home gestures. Never replay
     # a timed-out command: the receiver may already have applied it.
@@ -194,9 +317,29 @@ def adjust_volume(kind, queued):
         if time.time() - failed.stat().st_mtime < 30:
             return
         failed.unlink(missing_ok=True)
-    method = "volumeUp" if kind == "volume-up" else "volumeDown"
     try:
-        if call("com.webos.audio/" + method).get("returnValue"):
+        status = call("com.webos.service.audio/master/getVolume").get("volumeStatus") or {}
+        if time.monotonic() - queued > .45:
+            return
+        if (status.get("soundOutput") in ("external_arc", "external_earc")
+                and status.get("externalDeviceControl") is True
+                and status.get("volumeSyncable") is False):
+            result = call("com.webos.service.eim/cec/sendKeyEvent", {"key": ARC_KEYS[kind]})
+        else:
+            # Public volumeUp/Down also ask LG to draw its own HUD.
+            # Bind the silent step to the output whose level we just read.
+            route = status.get("soundOutput")
+            level = status.get("volume")
+            maximum = status.get("maxVolume", 100)
+            if (not isinstance(route, str) or not route or type(level) is not int
+                    or type(maximum) is not int or not 0 <= level <= maximum <= 100):
+                raise ValueError("Invalid master volume")
+            target = min(maximum, max(0, level + (1 if kind == "volume-up" else -1)))
+            if target == level:
+                return
+            result = call("com.webos.service.audio/master/setVolume",
+                          {"soundOutput": route, "volume": target, "uiDisplay": False})
+        if result.get("returnValue"):
             return
     except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
         pass
@@ -212,10 +355,12 @@ def run():
         raise RuntimeError("Invalid app frame cache directory")
     requests = CACHE / "commands"
     requests.mkdir(exist_ok=True)
-    for pattern in ("*.center", "*.volume", "*.hud", "*.panel", "*.saver", "*.wake"):
+    returning = ReturnCover(requests)
+    for pattern in ("*.return", "*.center", "*.volume", "*.arc-level", "*.hud", "*.panel", "*.saver", "*.wake"):
         for path in requests.glob(pattern):
             path.unlink()
     volume_marker = None
+    arc_level = None
     (CACHE/"volume-failed").unlink(missing_ok=True)
     (CACHE/"running.json").unlink(missing_ok=True)
     audio_jobs = concurrent.futures.ThreadPoolExecutor(max_workers=1)
@@ -236,6 +381,7 @@ def run():
     capture = None
     pending_app = ""
     launcher_running = None
+    warm = WarmHome()
     device = None
     remote = None
     asleep = True
@@ -429,14 +575,28 @@ def run():
                     volume_marker.unlink(missing_ok=True)
                 volume_marker = marker
                 return
+            if returning.deadline is not None and kind in ("prepare", "home"):
+                return
             if kind == "prepare":
-                pending_app = active
+                pending_app = primary_card(windows_state) or active
                 prepared = None
-                if external(active) and (capture is None or capture.done()):
-                    capture = prepared = jobs.submit(safe_sample, active)
+                if external(pending_app) and (capture is None or capture.done()):
+                    capture = prepared = jobs.submit(safe_sample, pending_app)
                 return
             if kind == "home":
-                launch(APP, "home")
+                owner = primary_card(windows_state) or active
+                # Never substitute a previous visit's thumbnail on timeout or DRM.
+                image = ""
+                if prepared and pending_app == owner:
+                    try:
+                        image = prepared.result(timeout=.14) or ""
+                    except concurrent.futures.TimeoutError:
+                        pass
+                if (external(owner) and launcher_running and not any(
+                        w.get("appId") == APP for w in windows_state)):
+                    returning.begin(owner, image)
+                else:
+                    launch(APP, "home", owner if external(owner) else "", image if external(owner) else None)
             elif kind == "center":
                 # SAM reports activation, including focus on our own overlay. The
                 # primary card underneath it is the owner of this gesture.
@@ -474,7 +634,7 @@ def run():
             sel.register(installed_fd, selectors.EVENT_READ, "install")
             sel.register(inputs_fd, selectors.EVENT_READ, "inputs")
             connect_relay()
-            for method in (SAM, POWER, RUNNING, SETTINGS, WINDOWS):
+            for method in (SAM, POWER, RUNNING, SETTINGS, WINDOWS, ARC_VOLUME):
                 proc = subscribe(method)
                 subscriptions.append(proc)
                 sel.register(proc.stdout, selectors.EVENT_READ, method)
@@ -483,6 +643,7 @@ def run():
             sel.register(native_settings.stdout, selectors.EVENT_READ, "saver-timing")
             power_scope = {"app_id": APP, "category": "tvos-suite"}
             last_power = None
+            reload_deadline = None
             try:
                 call("com.webos.settingsservice/setSystemSettings",
                      {**power_scope, "settings": {"powerRequest": "idle"}})
@@ -492,7 +653,7 @@ def run():
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 print("Standby listener unavailable:", error, flush=True)
             while STATE.is_file():
-                deadlines = [d for d in (recent_due, missing_due, verify_center, idle_due) if d is not None]
+                deadlines = [d for d in (recent_due, missing_due, verify_center, idle_due, warm.due, returning.deadline, reload_deadline) if d is not None]
                 timeout = max(0,min(deadlines)-time.monotonic()) if deadlines else None
                 for key,_ in sel.select(timeout):
                     which = key.data
@@ -503,7 +664,10 @@ def run():
                             sel.unregister(key.fileobj)
                             continue
                         token = reply.get("settings", {}).get("powerRequest", "")
-                        request_standby(token, last_power, asleep)
+                        if reload_deadline is None:
+                            reload_deadline = begin_reload(token, last_power, asleep)
+                            if reload_deadline is None:
+                                request_standby(token, last_power, asleep)
                         last_power = token
                         continue
                     if which == "install":
@@ -524,7 +688,14 @@ def run():
                             disconnect_relay()
                             connect_relay()
                         for _, _, event_type, code, value in EVENT.iter_unpack(events):
-                            if event_type == 1 and value == 1 and code in RELAY_KEYS:
+                            if event_type == 1 and value == 1 and code in RELAY_VOLUME:
+                                if not asleep and not native_marker.exists():
+                                    if replace_volume():
+                                        action(RELAY_VOLUME[code])
+                                    else:
+                                        method = "volumeDown" if code == 187 else "volumeUp"
+                                        audio_jobs.submit(call, "com.webos.audio/" + method)
+                            elif event_type == 1 and value == 1 and code in RELAY_KEYS:
                                 from home_remote import HOME as HOME_KEY, mapping, notice_key
                                 if code in (183, 184) and notice_key(HOME_KEY, probe=code == 183):
                                     continue
@@ -549,6 +720,16 @@ def run():
                         else:
                             unhook()
                             print("Magic Remote unavailable; Home is handled by SAM", flush=True)
+                    elif which == ARC_VOLUME:
+                        line = key.fileobj.readline()
+                        try:
+                            report = json.loads(line) if line else {}
+                            if not line or report.get("returnValue") is False:
+                                sel.unregister(key.fileobj)
+                            # EIM returns {"Volume": n}, without a returnValue.
+                            arc_level = arc_marker(requests, arc_level, report.get("Volume"))
+                        except (OSError, ValueError, AttributeError):
+                            arc_level = None
                     elif which == "saver-idle":
                         line = key.fileobj.readline()
                         reply = json.loads(line) if line else {}
@@ -608,6 +789,23 @@ def run():
                                 elif not native_marker.exists():
                                     hook()
                 now = time.monotonic()
+                returning.observe(now, windows_state, asleep or native_marker.exists() or bool(saver_token))
+                # Wait for the old process to leave SAM before relaunching.
+                # Never reuse a previous settings request after sleep or restart.
+                if reload_deadline is not None:
+                    if asleep or not STATE.is_file():
+                        reload_deadline = None
+                    elif launcher_running is False or now >= reload_deadline:
+                        reload_deadline = None
+                        try:
+                            launch(APP, "reload")
+                        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                            print("Reload failed:", error, flush=True)
+                card = primary_card(windows_state)
+                warm.update(now, asleep, launcher_running,
+                            bool(reload_deadline is None and card and card != APP and active != APP and not saver_token
+                                 and not missing_due and not native_marker.exists()))
+                warm.fire(now)
                 if now >= idle_due:
                     configure_idle()
                     idle_due = now+5

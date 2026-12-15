@@ -202,18 +202,10 @@ var previousColors = {
     "#db33f2": "#ca43ea", "#ff375f": "#eb4b63", "#b78a66": "#b08c6b"
 };
 
-var notices = ["bell.fill", "checkmark.circle.fill", "exclamationmark.triangle.fill", "info.circle"];
-
 function label(list, value) {
     for (var i = 0; i < list.length; ++i)
         if (list[i][0] === value) return list[i][1];
     return "";
-}
-
-function noticeSymbol(name) {
-    if (notices.indexOf(name) >= 0 || label(sceneIcons, name) || label(cameraIcons, name))
-        return name;
-    return name && /[^\x20-\x7e]/.test(name) ? "" : "bell.fill";
 }
 
 function style(entity, preferences, camera, online) {

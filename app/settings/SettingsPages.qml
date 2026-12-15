@@ -162,6 +162,9 @@ QtObject {
                 choices:hints,current:remoteHint,format:function(v){return v;},choose:function(v){host.setPref('buttonHint',v);}}];
             mappings.push({label:Ui.text('Replace Volume Slider'),value:host.onOff(host.prefs.replaceVolumeSlider===true),
                 act:function(){host.setPref('replaceVolumeSlider',host.prefs.replaceVolumeSlider!==true);host.refreshSettings();}});
+            mappings.push({label:Ui.text('Disable Pointer'),value:host.onOff(host.prefs.disablePointer===true),
+                note:Ui.text('Shaking the Magic Remote or scrolling the wheel won’t show the pointer.'),
+                act:function(){host.setPref('disablePointer',host.prefs.disablePointer!==true);host.refreshSettings();}});
             ['home','settings'].forEach(function(button) {
                 var cfg=host.remoteButton(button);
                 mappings.push({group:Ui.text(button==='home' ? 'Home Button' : 'Settings Button'),
@@ -208,8 +211,37 @@ QtObject {
             { group: Ui.text('Default'), label: Ui.text('Add Default Profile') },
             { group: Ui.text('Other'), label: Ui.text('Add New Profile') }
         ] };
+        if (id === 'audioOutput' || id === 'airplaySpeakers') {
+            var device=host.deviceStatus, picker=id==='airplaySpeakers';
+            var routes=(picker ? device.pickerRoutes : device.localRoutes).map(function(route) {
+                return {label:route.label, audioGlyph:device.outputGlyph(route.id), audioChoice:picker,
+                    checked:picker ? device.outputChecked(route.id) : !host.selectingAirPlay && route.id===device.activeOutput,
+                    note:picker ? '' : Ui.text('Play audio through %1.',route.label),
+                    busy:device.outputPending(route.id), act:function(){
+                        if (picker) { device.chooseOutputId(route.id); return; }
+                        host.selectingAirPlay=false;
+                        if (route.id!==device.activeOutput || !device.localEnabled) device.chooseOutputId(route.id);
+                        host.refreshSettings();
+                    }};
+            });
+            if (!routes.length) routes.push({label:Ui.text(device.readingAudio ? 'Loading…' : 'Unavailable'),readOnly:true,busy:device.readingAudio});
+            if (picker) {
+                if (routes.length>1 && device.activeOutput===device.pickerRoutes[0].id) routes[1].speakerGap=true;
+                return {title:'AirPlay',rows:routes};
+            }
+            routes[0].group=Ui.text('Default Audio Output');
+            var temporary=Ui.text('Choose speakers for temporary AirPlay playback.');
+            routes.push({label:'AirPlay',audioGlyph:'audio',checked:host.selectingAirPlay,note:temporary,
+                act:function(){host.selectingAirPlay=true;host.refreshSettings();}});
+            var selected=device.speakers.filter(function(r){return device.outputChecked(r.id);});
+            routes.push({label:Ui.text('Speakers'),page:'airplaySpeakers',hidden:!host.selectingAirPlay,
+                value:selected.map(function(r){return r.label;}).join(', ') || Ui.text('Select'),note:temporary});
+            return {title:Ui.text('Audio Output'),rows:routes};
+        }
         if (id === 'av') return { title: Ui.text('Video and Audio'), rows: [
-            { group: Ui.text('Audio'), label: Ui.text('Navigation Clicks'), value: host.onOff(host.prefs.navigationClicks !== false),
+            { group: Ui.text('Audio'), label: Ui.text('Audio Output'), page:'audioOutput',
+              value:function(){return host.deviceStatus.outputLabel();} },
+            { label: Ui.text('Navigation Clicks'), value: host.onOff(host.prefs.navigationClicks !== false),
               act: function () { host.setPref('navigationClicks', host.prefs.navigationClicks === false); host.refreshSettings(); } },
             { label: Ui.text('Sound Effects and Music'), value: host.onOff(host.prefs.soundEffectsAndMusic !== false),
               act: function () { host.setPref('soundEffectsAndMusic', host.prefs.soundEffectsAndMusic === false); host.refreshSettings(); } }
@@ -326,7 +358,9 @@ QtObject {
               note: Ui.text('Limit ads, viewing activity tracking, and diagnostic uploads. Turning this off keeps your privacy settings.'),
               busy: host.privacySaving, readOnly: host.privacySaving, act: host.togglePrivacy },
             { label: Ui.text('Open System Settings'), act: host.openTvSettings },
-            { label: Ui.text('Open System Home'), act: host.openSystemHome }
+            { label: Ui.text('Open System Home'), act: host.openSystemHome },
+            { group: Ui.text('Launcher'), label: Ui.text('Reload Launcher'), act: host.reloadLauncher,
+              busy: host.reloadingLauncher, readOnly: host.reloadingLauncher }
         ] };
     }
 

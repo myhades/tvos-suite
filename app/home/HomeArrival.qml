@@ -19,6 +19,14 @@ Item {
     readonly property real drawerOffset: 0.315 * (1 - Motion.sample(Motion.drawer, elapsed))
     readonly property real drawerLight: Motion.sample(Motion.drawerLight, elapsed)
 
+    // A hidden preload has no swap to start the arrival clock. Its first
+    // visible frame is the destination of a return, not a second cold boot.
+    function settle() {
+        firstFrameLimit.stop();
+        clock.stop();
+        waiting = false;
+        clock.elapsed = duration;
+    }
     function replay() {
         clock.stop();
         clock.elapsed = 0;

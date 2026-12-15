@@ -11,6 +11,8 @@ Item {
     property string subtitle
     property string alternateGlyph
     property real checkLevel: 0
+    property real checkOpacity: 0
+    property bool connecting: false
     property string trailingLabel
     property string alternateLabel
     property real labelBlend: 0
@@ -82,31 +84,30 @@ Item {
         layer.enabled: true; layer.smooth: true
         layer.textureSize: button.center.layerSize(button.inkExtent.width,button.inkExtent.height,1.5)
         layer.effect: CenterInk { center: button.center; sampleItem: content; motion: button.motion+button.scale; emphasis: button.emphasis }
-        CenterGlyph {
+        SymbolIcon {
             id: mark
-            // Network symbols carry their blue in the asset, outside the neutral ink mask.
-            parent: button.glyph === 'ethernet' || button.glyph==='wifi' ? button : content
+            profile: button.layout === "list" ? "outputs" : "controls"
+            // Do not pass native colors through the neutral glass ink shader.
+            parent: original ? button : content
             visible: !!button.glyph && button.glyph!=='moon'
-            scale:button.glyph==='tv-speakers' ? Math.min(1,38/Math.max(1,width,height)) : 1
             opacity: (1-button.timerAccent)*(button.alternateGlyph ? 1-button.labelBlend : 1)
             glyph: button.glyph
             x: button.layout === 'power' || button.layout === 'round' ? (parent.width-width)/2 :
-               48-8*button.listFraction-width/2
+               48-width/2
             y: button.layout === 'power' ? 40 : (parent.height-height)/2
         }
-        CenterGlyph {
-            visible: !!button.alternateGlyph; glyph:button.alternateGlyph
+        SymbolIcon {
+            visible: !!button.alternateGlyph; profile:"outputs"; glyph:button.alternateGlyph
             opacity:button.labelBlend
             x:mark.x+(mark.width-width)/2; anchors.verticalCenter:parent.verticalCenter
-            scale:glyph==='tv-speakers' ? Math.min(1,38/Math.max(1,width,height)) : 1
         }
         UiText {
             id: caption
             visible: !!button.label
             opacity: 1-button.labelBlend
-            x: button.layout === 'power' || button.layout === 'center' ? 7 : button.glyph ? (86-6*button.listFraction) : 31
+            x: button.layout === 'power' || button.layout === 'center' ? 7 : button.glyph ? (86+10*button.listFraction) : 31
             y: button.layout === 'power' ? 145 : button.subtitle ? parent.height/2 - 28 : 0
-            width: Math.max(0, parent.width - x - (accessory.visible ? accessory.width+38 :
+            width: Math.max(0, parent.width - x - (accessory.visible ? accessory.width+38 : button.checkOpacity > 0 ? 69 :
                        (button.layout === 'power' || button.layout === 'center') ? 7 : 12))
             height: button.layout === 'power' ? 57 : button.subtitle ? 28 : parent.height
             text: button.label
@@ -114,11 +115,11 @@ Item {
             horizontalAlignment: button.layout === 'power' || button.layout === 'center' ? Text.AlignHCenter : Text.AlignLeft
             verticalAlignment: Text.AlignVCenter
             font.weight: Font.Medium
-            font.pixelSize: button.layout === 'center' ? 30 : button.glyph === 'wifi' ? 23 : 24
+            font.pixelSize: button.layout === 'center' ? 30 : button.glyph === 'wifi' ? 23 : button.checkOpacity>0 ? 26 : 24
             color: "white"
             wrapMode: Text.WordWrap
             elide: Text.ElideRight
-            maximumLineCount: 2
+            maximumLineCount: button.checkOpacity>0 ? 1 : 2
         }
         UiText {
             visible: !!button.subtitle
@@ -149,7 +150,7 @@ Item {
             font: caption.font
             color: caption.color
             wrapMode: caption.wrapMode
-            maximumLineCount: 2
+            maximumLineCount: button.checkOpacity>0 ? 1 : 2
         }
     }
     ShaderEffect {
@@ -171,16 +172,19 @@ Item {
                 gl_FragColor=vec4(0.,.78,.70,1.)*a;
             }"
     }
-    Rectangle {
-        visible:button.checkLevel>0; opacity:button.checkLevel
+    Loader {
+        anchors.right:parent.right; anchors.rightMargin:27; anchors.verticalCenter:parent.verticalCenter
+        width:30; height:30; opacity:button.checkOpacity
+        active:button.connecting
+        sourceComponent: ActivitySpinner { ink:Qt.tint("white",Qt.rgba(.10,.10,.10,button.emphasis)) }
+    }
+    SymbolIcon {
+        visible:button.checkOpacity>0 && !button.connecting; opacity:button.checkOpacity
         anchors.right:parent.right; anchors.rightMargin:26; anchors.verticalCenter:parent.verticalCenter
-        width:28; height:28; radius:14
-        color:Qt.tint("white",Qt.rgba(.149,.149,.149,button.emphasis))
-        CenterText {
-            center:button.center; anchors.centerIn:parent
-            text:Style.symbol('checkmark'); font.pixelSize:17
-            solidInk:Qt.tint("#202020",Qt.rgba(1,1,1,button.emphasis))
-        }
+        width:32; height:32
+        symbol:button.checkLevel>0 ? "checkmark.circle.fill" : "circle"
+        mode:"mono"
+        ink:Qt.tint("white",Qt.rgba(.10,.10,.10,button.emphasis))
     }
     Rectangle {
         id: moonBadge

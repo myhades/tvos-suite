@@ -7,12 +7,13 @@ ShaderEffectSource {
     id: glass
     property Item sceneSource
     property string kernel: MenuBlur.shader
+    property bool fullWidth: false
     property real blurScale: 1
     property real blurInset: 0
     readonly property alias sharp: raw
     property rect captureRect
     sourceItem: sceneSource ? horizontal : null
-    textureSize: Qt.size(Math.max(1, Math.ceil(captureRect.width / 2)), Math.max(1, Math.ceil(captureRect.height)))
+    textureSize: Qt.size(Math.max(1, Math.ceil(captureRect.width / (fullWidth ? 1 : 2))), Math.max(1, Math.ceil(captureRect.height)))
     smooth: true; live: true; visible: false
 
     ShaderEffectSource {

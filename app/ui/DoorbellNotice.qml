@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import "NoticeTypography.js" as Typography
 import QtQuick.Window 2.3
 import "../controlcenter"
 import "../controlcenter/CameraSource.js" as CameraSource
@@ -97,6 +98,7 @@ Item {
             }"
     }
     NotificationGlass {
+        foreground: footerContent
         y: card.videoHeight; width: card.width; height: card.height - y
         radius: card.corner
         joinedTop: true
@@ -117,12 +119,12 @@ Item {
         }
     }
     Item {
+        id: footerContent
         anchors.left: parent.left; anchors.right: parent.right
         y: card.videoHeight; height: parent.height - y
-        Image {
+        SymbolIcon {
             x: 30; anchors.verticalCenter: parent.verticalCenter
-            width: 28; height: 35; source: '../../assets/ui/notice-doorbell.png'
-            fillMode: Image.PreserveAspectFit; smooth: true; mipmap: true
+            glyph: "notice-doorbell"
         }
         Column {
             x: 78; width: parent.width - x - 20
@@ -136,9 +138,15 @@ Item {
             Row {
                 id: hint
                 // The doorbell's keycap and instruction have equal contrast in the reference frame.
-                readonly property color ink: card.sceneSource ? '#9effffff' : '#69ffffff'
+                readonly property color ink: Typography.bodyColor
+                readonly property string copy: card.instruction.join("")
                 spacing: Ui.language.indexOf('zh') === 0 ? 3 : 6
-                UiText { text: card.instruction[0].trim(); color: hint.ink; font.pixelSize: 22 }
+                UiText {
+                    text: card.instruction[0].trim(); color: hint.ink
+                    font.pixelSize: Typography.bodySize
+                    font.weight: Typography.bodyWeight(hint.copy)
+                    font.letterSpacing: Typography.bodySpacing(hint.copy)
+                }
                 Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: 21; height: width
@@ -179,7 +187,12 @@ Item {
                             }"
                     }
                 }
-                UiText { text: card.instruction[1].trim(); color: hint.ink; font.pixelSize: 22 }
+                UiText {
+                    text: card.instruction[1].trim(); color: hint.ink
+                    font.pixelSize: Typography.bodySize
+                    font.weight: Typography.bodyWeight(hint.copy)
+                    font.letterSpacing: Typography.bodySpacing(hint.copy)
+                }
             }
         }
     }

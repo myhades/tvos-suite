@@ -198,7 +198,12 @@ Item {
         id: replyDeadline; interval: 15000
         onTriggered: motion.resolveLaunch(motion.serial, false, motion.failureTitle, Ui.text('The TV didn’t respond.'), false)
     }
-    MotionClock { id: clock; onFinished: motion.complete() }
+    MotionClock {
+        id: clock
+        // A slow first swap must not consume the steep part of the closing curve.
+        maxStep: motion.phase === "closing" && !motion.untargeted ? 28 : 0
+        onFinished: motion.complete()
+    }
     // A successful Luna reply may still leave Home in the foreground.
     Timer { id: watchdog; interval: 2200; onTriggered: motion.returnHome() }
 

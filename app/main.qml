@@ -13,7 +13,8 @@ WebOSWindow {
     width: 1920
     height: 1080
     readonly property string overlayRequest: parsed(launchParams).activateType || ''
-    readonly property bool overlayOnly: overlayRequest === 'shellCenter' || overlayRequest === 'shellSaver'
+    readonly property bool overlayOnly: overlayRequest === 'shellCenter' || overlayRequest === 'shellSaver' ||
+                                        overlayRequest === 'shellWarm'
     visible: !overlayOnly
     color: 'black'
     appId: runner.id || 'com.myhades.tvossuite'
@@ -47,11 +48,15 @@ WebOSWindow {
         });
     }
     onActiveChanged: if (ready && !handoffWindow.engaged) {
-        if (active) confirmHomeActive(function() { home.becameActive(); });
+        if (active) {
+            if (home.waitingForReturnFrame) win.update();
+            confirmHomeActive(function() { home.becameActive(); });
+        }
         else { activationGeneration++; home.away = true; }
     }
     property var launchParams: runner.launchParams || ({})
     onLaunchParamsChanged: if (ready) {
+        if (parsed(launchParams).activateType === 'shellWarm') return;
         if (overlayOnly) {
             Qt.callLater(win.openRequestedOverlay);
             return;
@@ -83,7 +88,13 @@ WebOSWindow {
     LunaClient { id: lunaClient; applicationId: win.appId }
     SnoopyLibrary { id: snoopyLibrary }
     readonly property alias launcherView: home
-    ShellControls { id: shellControls; appId: win.appId; home: win.launcherView }
+    ShellControls {
+        id: shellControls; appId: win.appId; home: win.launcherView
+        onReturnRequested: {
+            if (win.ready && !handoffWindow.engaged && !win.active)
+                handoffWindow.holdReturn(home.prepareReturn(owner, image));
+        }
+    }
     WebOSWindow {
         id: passiveHud
         appId: win.appId; width:1920; height:1080; color:"transparent"
@@ -137,7 +148,10 @@ WebOSWindow {
     property double last: 0
     property bool counting: false
     onFrameSwapped: {
-        if (ready && home.waitingForReturnFrame && !handoffWindow.engaged) home.returnFramePresented();
+        if (ready && win.active && home.waitingForReturnFrame && !handoffWindow.engaged) {
+            if (handoffWindow.holdingReturn) handoffWindow.dropReturn();
+            home.returnFramePresented();
+        }
         if (!counting) return;
         var now = Date.now();
         if (last > 0) gaps.push(now - last);
@@ -215,7 +229,9 @@ WebOSWindow {
         backKeys: [WebOS.Key_webOS_Back]
         focus: true
         Component.onCompleted: {
-            forceActiveFocus(); win.ready = true; win.maybeBench(win.parsed(win.launchParams));
+            if (win.overlayOnly) home.away = true;
+            else forceActiveFocus();
+            win.ready = true; win.maybeBench(win.parsed(win.launchParams));
             if (win.overlayOnly) Qt.callLater(win.openRequestedOverlay);
         }
     }

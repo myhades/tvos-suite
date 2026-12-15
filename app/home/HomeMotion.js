@@ -97,6 +97,14 @@ var tasksIn = Curves.timingForSamples(
 var tasksSlide = Curves.timingForSamples(
     [0, 33, 67, 100, 133, 167, 200, 233, 267, 300, 333, 400, 500, 600, 733, 900, 1033],
     [0, .012, .063, .157, .292, .40, .58, .627, .699, .756, .803, .872, .933, .967, .987, .997, 1])
+// tvOS 27.2, two Up presses. Normalized vertical travel and neighbour
+// displacement sampled separately. The card clears the screen at ~170 ms.
+var tasksLift = Curves.timingForSamples(
+    [0, 17, 33, 50, 67, 83, 100, 117, 133, 150, 167, 183],
+    [0, .036, .135, .264, .404, .531, .645, .745, .83, .90, .96, 1])
+var tasksFill = Curves.timingForSamples(
+    [0, 17, 33, 50, 67, 83, 100, 117, 133, 150, 167, 183, 200, 233, 267, 300, 367, 450, 520],
+    [0, .032, .115, .224, .342, .448, .545, .629, .701, .761, .81, .852, .883, .928, .957, .975, .992, .999, 1])
 var tasksOut = Curves.timingForSamples(
     [0, 33, 67, 100, 133, 167, 200, 233, 267, 300, 333, 367, 450],
     [0, .013, .12, .35, .54, .70, .81, .88, .92, .95, .973, .985, 1])

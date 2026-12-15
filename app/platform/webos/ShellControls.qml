@@ -8,6 +8,8 @@ import "../../shell"
 WebOSWindow {
     id: overlay
     property var home
+    signal returnRequested(string owner, string image)
+    property string lastReturnToken: ""
     property string lastToken: ''
     property string saverToken: ''
     property bool saverMounted: false
@@ -32,7 +34,7 @@ WebOSWindow {
     FolderListModel {
         id: commands
         folder: 'file:///tmp/tvos-suite-app-frames/commands'
-        nameFilters: ['*.notice-key', '*.center', '*.camera-key', '*.saver', '*.wake', '*.native-saver', '*.native-saver-time']
+        nameFilters: ['*.return', '*.notice-key', '*.center', '*.camera-key', '*.saver', '*.wake', '*.native-saver', '*.native-saver-time']
         showDirs: false
         onCountChanged: Qt.callLater(overlay.deliver)
         onStatusChanged: if (status === FolderListModel.Ready) Qt.callLater(overlay.deliver)
@@ -54,6 +56,14 @@ WebOSWindow {
                 lastNoticeKey = press[2];
                 if (Date.now() - Number(press[2])/1000000 < 2000)
                     home.noticeKey(press[1], noticeKeys[press[3]], false);
+            }
+            var token = commands.get(i,'fileName');
+            if (!home.nativeSaverActive && token !== lastReturnToken && /^[0-9]+\.return$/.test(token)) {
+                var shot = home.frameRecord('return');
+                if (shot.token === token && shot.expires >= Date.now()) {
+                    lastReturnToken = token;
+                    returnRequested(shot.app, shot.image || '');
+                }
             }
             var timer = /^(\d+)\.native-saver-time$/.exec(commands.get(i,'fileName'));
             if (timer) home.nativeSaverMinutes = Number(timer[1]);

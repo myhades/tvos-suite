@@ -9,6 +9,7 @@ Item {
     property Item centerSurface
     property Item floatingSurface
     property Item localScene
+    property Item volumeScene
     property bool backdropPending: false
     property Item sampledScene
     property var cameraHost
@@ -44,14 +45,16 @@ Item {
     }
     function presentNotice(kind, label, picture) { notice.present(kind, label, picture); }
     function presentCompanion(event, demo) {
-        notice.present("companion", event.content, "", "", event.id || (demo ? "" : String(Date.now())), event.icon, event.duration, !demo, "", event.title);
+        notice.present("companion", event.content, "", "", event.id || (demo ? "" : String(Date.now())), event.icon, event.duration, !demo, "", event.title, event.multiline);
     }
 
     VolumeIndicator {
         id: volume
         outputGlyph: host.outputGlyph
         parent: host.hudSurface
-        sceneSource: host.glassScene
+        // The narrow HUD can sample its local scene directly. External
+        // windows still use the live feed, never their own composite.
+        sceneSource: host.centerSurface || host.away ? host.sampledScene : host.volumeScene
         anchors.fill: parent
         z: 105
     }

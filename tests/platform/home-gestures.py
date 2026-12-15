@@ -40,6 +40,28 @@ class VolumeOverride(unittest.TestCase):
                 self.assertFalse(remote.replace_volume())
 
 
+class PointerOverride(unittest.TestCase):
+    def test_motion_scroll_and_ok(self):
+        with TemporaryDirectory() as root, patch.object(remote, "DB", Path(root)/"prefs.sqlite"):
+            pointer = remote.PointerFilter()
+            self.assertEqual(pointer.filter(1, 1198, 1, 0), 1198)
+            db = remote.sqlite3.connect(remote.DB)
+            db.execute("CREATE TABLE kv(k,v)")
+            db.execute("INSERT INTO kv VALUES('prefs',?)", ('{"disablePointer":true}',))
+            db.commit()
+            for kind, code in [(3, 0), (3, 1), (2, 8), (1, 1198), (1, 1225)]:
+                self.assertIsNone(pointer.filter(kind, code, 1, 1))
+            for code in (1199, 28, 773, 115):
+                self.assertEqual(pointer.filter(1, code, 1, 1), code)
+            self.assertEqual(pointer.filter(1, 272, 1, 1), 28)
+            db.execute("UPDATE kv SET v='{}'")
+            db.commit()
+            db.close()
+            self.assertEqual(pointer.filter(1, 272, 0, 2), 28)
+            self.assertEqual(pointer.filter(2, 8, 1, 2), 8)
+            self.assertEqual(pointer.filter(1, 272, 1, 2), 272)
+
+
 class NoticeKeys(unittest.TestCase):
     def test_notice_owns_only_its_controls(self):
         with TemporaryDirectory() as root:

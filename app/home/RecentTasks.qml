@@ -10,6 +10,7 @@ Item {
     id: switcher
     property string homeId
     signal resumeRequested(var entry)
+    signal dismissRequested(var entry)
     signal expansionFinished(var entry)
     property Item homeScene
     property Item settingsScene
@@ -18,6 +19,22 @@ Item {
     readonly property color groundTint: lightAppearance ? Styles.switcher.light : Styles.switcher.dark
     property bool lightAppearance
     property var tasks: []
+    // Stable model keeps neighbours' textures alive when a card leaves.
+    property var deck: []
+    property var ordinals: {
+        var result = {}
+        for (var i=0; i<tasks.length; ++i) result[tasks[i].id]=i
+        return result
+    }
+    property int removing: -1
+    property bool pendingUp: false
+    readonly property bool fillingFromLeft: removing>=0 && removing+1<tasks.length
+    readonly property real fillProgress: removing<0 ? 0 : Motion.sample(Motion.tasksFill, dismissal.elapsed)
+    // Wait only until the incoming card owns the focus. Carry horizontal
+    // motion into the lift and let the residual travel settle with the fill.
+    readonly property bool ownsFocus: Math.abs(position-selected) <= .5
+    readonly property real travel: position + (selected-position)*fillProgress
+    readonly property real stackPosition: travel - (fillingFromLeft ? 0 : fillProgress)
     property string origin
     property int selected: 0
     property real position: 0
@@ -27,21 +44,52 @@ Item {
     visible: tasks.length>0
     clip: true
     function reset() {
-        zoomClock.stop(); slide.stop(); hideMotion.stop()
+        zoomClock.stop(); slide.stop(); hideMotion.stop(); dismissal.stop()
+        removing=-1; deck=[]; pendingUp=false
         exiting=false; destination=null; tasks=[]; opacity=1
     }
     function present(rows, from) {
         reset(); origin=from
         selected=Math.max(0, rows.map(function(row){return row.id}).indexOf(from))
-        position=selected; reveal=0; tasks=rows
+        position=selected; reveal=0; tasks=rows; deck=rows
         zoomClock.play(Motion.tasksIn.duration)
     }
+    function dismiss() {
+        var entry=tasks[selected]
+        if (exiting || removing>=0 || !entry || entry.id===homeId) return
+        if (zoomClock.running || !ownsFocus) {
+            pendingUp=true
+            return
+        }
+        pendingUp=false
+        removing=selected
+        dismissal.play(Motion.tasksFill.duration)
+        dismissRequested(entry)
+    }
+    function finishDismissal() {
+        if (removing<0) return
+        dismissal.stop(); slide.stop()
+        var rows=tasks.slice()
+        rows.splice(removing,1)
+        selected=Math.min(removing,rows.length-1)
+        position=selected
+        removing=-1
+        tasks=rows
+    }
+    MotionClock {
+        id: dismissal
+        onFinished: switcher.finishDismissal()
+    }
     function move(index) {
+        if (removing>=0) return
         if (exiting || index<0 || index>=tasks.length || selected===index) return
+        pendingUp=false
         selected=index; slide.begin()
     }
     function key(code, backKey, ok, repeat) {
         if (exiting) return
+        if (code===Qt.Key_Up) { if (!repeat) dismiss(); return }
+        if (removing>=0 && !backKey) return
         if (backKey && !repeat) back()
         else if (ok && !repeat && tasks[selected]) resumeRequested(tasks[selected])
         else if (code===Qt.Key_Left) move(selected+1)
@@ -49,6 +97,7 @@ Item {
     }
     function expand() {
         if (!tasks[selected]) return
+        pendingUp=false
         zoomClock.stop(); slide.stop(); destination=tasks[selected]; exiting=true
         zoomClock.fromReveal=reveal
         if (position!==selected) slide.begin()
@@ -56,12 +105,14 @@ Item {
     }
     function exitToHome() { expand() }
     function back() {
+        pendingUp=false; finishDismissal()
         if (exiting) return
         var i=tasks.map(function(r){return r.id}).indexOf(origin)
         if (i<0) { toHome(); return }
         selected=i; resumeRequested(tasks[i])
     }
     function toHome() {
+        pendingUp=false; finishDismissal()
         if (exiting) return
         var i=tasks.map(function(r){return r.id}).indexOf(homeId)
         if (i>=0) { selected=i; exitToHome(); return }
@@ -72,13 +123,19 @@ Item {
         property real fromReveal: 1
         onElapsedChanged: switcher.reveal = switcher.exiting ?
             fromReveal*(1-Motion.sample(Motion.tasksOut,elapsed)) : Motion.sample(Motion.tasksIn,elapsed)
-        onFinished: if (switcher.exiting) switcher.expansionFinished(switcher.destination)
+        onFinished: {
+            if (switcher.exiting) switcher.expansionFinished(switcher.destination)
+            else if (switcher.pendingUp) switcher.dismiss()
+        }
     }
     MotionClock {
         id: slide
         property real startPosition
         function begin() { stop(); startPosition=switcher.position; play(Motion.tasksSlide.duration) }
-        onElapsedChanged: switcher.position=startPosition+(switcher.selected-startPosition)*Motion.sample(Motion.tasksSlide,elapsed)
+        onElapsedChanged: {
+            switcher.position=startPosition+(switcher.selected-startPosition)*Motion.sample(Motion.tasksSlide,elapsed)
+            if (switcher.pendingUp && switcher.ownsFocus) switcher.dismiss()
+        }
     }
 
     SequentialAnimation {
@@ -118,14 +175,18 @@ Item {
         sourceItem: switcher.showingSettings ? switcher.settingsScene : null
     }
     Repeater {
-        model: switcher.tasks
+        model: switcher.deck
         delegate: Item {
             id: card
-            property real depth: index-switcher.position
+            readonly property int slot: switcher.ordinals[modelData.id] === undefined ? -1 : switcher.ordinals[modelData.id]
+            readonly property bool lifting: slot>=0 && slot===switcher.removing
+            readonly property real cardPosition: lifting ? switcher.travel : switcher.stackPosition
+            property real depth: slot-cardPosition-
+                (switcher.fillingFromLeft && slot>switcher.removing ? switcher.fillProgress : 0)
             property real older: Math.max(0,depth)
             property real newer: Math.max(0,-depth)
             readonly property real offset: Math.min(3,older)
-            readonly property real afterHome: Math.min(1,switcher.position)
+            readonly property real afterHome: Math.min(1,cardPosition)
             readonly property real frontX: 240+88*afterHome
             readonly property real secondX: 106+32*afterHome
             // At 1080p the rear card moves from y≈172 to y≈164 during its
@@ -140,9 +201,9 @@ Item {
             // Older cards unfold from behind the opening card. The newer
             // neighbour stays off its right edge until the stack opens.
             x:stackX*blend + 1920*newer*(1-blend)
-            y:(1080-height)/2
+            y:(1080-height)/2 - (lifting ? (1080+height)/2*Motion.sample(Motion.tasksLift,dismissal.elapsed) : 0)
             z: 100-index
-            visible: depth>-1.5 && depth<3
+            visible: slot>=0 && depth>-1.5 && depth<3
             opacity: 1-Motion.blend(2,3,depth)
             Image {
                 id:picture; visible:false; anchors.fill:parent; cache:false
@@ -156,17 +217,22 @@ Item {
                 property real corner:24*card.blend
                 property real edgeAmount:Styles.switcher.cardEdge * card.blend
                 property real edgeOpacity:Styles.switcher.edgeOpacity
-                property size dimensions:Qt.size(width,height)
+                anchors.margins: -edgeAmount
+                property size dimensions:Qt.size(card.width,card.height)
                 property color groundColor: switcher.groundTint
                 property real recession: card.blend*(.22*Math.min(1,card.older)+.48*Math.min(1,Math.max(0,card.older-1)))
                 fragmentShader:Lighting.contour + "\n" + "varying highp vec2 qt_TexCoord0; uniform sampler2D surface; uniform highp vec2 dimensions;
                     uniform highp float edgeAmount; uniform lowp float edgeOpacity; uniform highp float corner; uniform lowp vec4 groundColor; uniform lowp float recession; uniform lowp float loaded; uniform lowp float qt_Opacity;
-                    void main(){ highp vec2 q=abs(qt_TexCoord0-0.5)*dimensions-dimensions*0.5+corner;
+                    void main(){
+                    highp vec2 p=(qt_TexCoord0-0.5)*(dimensions+2.0*edgeAmount);
+                    highp vec2 q=abs(p)-dimensions*0.5+corner;
                     highp float d=roundDistance(q,corner);
-                    lowp vec3 rgb=mix(texture2D(surface,qt_TexCoord0).rgb*loaded,groundColor.rgb,recession);
-                    lowp float outer=1.0-smoothstep(-0.8,0.1,d);
-                    lowp float inner=1.0-smoothstep(-0.8,0.1,d+edgeAmount);
-                    gl_FragColor=vec4(rgb*inner,inner+(outer-inner)*edgeOpacity)*qt_Opacity; }"
+                    lowp vec3 rgb=mix(texture2D(surface,p/dimensions+0.5).rgb*loaded,groundColor.rgb,recession);
+                    lowp float cover=1.0-smoothstep(-0.5,0.5,d);
+                    // Occlude the backdrop outside the snapshot without lifting its blacks.
+                    highp float falloff=max(0.0,1.0-max(d,0.0)/max(edgeAmount,0.001));
+                    lowp float shade=edgeOpacity*falloff*falloff*min(edgeAmount,1.0);
+                    gl_FragColor=vec4(rgb*cover,cover+(1.0-cover)*shade)*qt_Opacity; }"
             }
             Row {
                 x:24*scale; anchors.bottom:parent.top
@@ -187,7 +253,7 @@ Item {
             }
             MouseArea {
                 anchors.fill:parent
-                onClicked: if (!switcher.exiting) { if(index!==switcher.selected) switcher.move(index); else switcher.resumeRequested(modelData) }
+                onClicked: if (!switcher.exiting && switcher.removing<0) { if(card.slot!==switcher.selected) switcher.move(card.slot); else switcher.resumeRequested(modelData) }
                 onWheel: switcher.move(switcher.selected+(wheel.angleDelta.y<0 ? 1 : -1))
             }
         }

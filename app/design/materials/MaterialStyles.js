@@ -8,10 +8,11 @@ var clearGlass = {
     refractive: true
 };
 var dock = clearGlass;
-var notification = Object.assign({}, clearGlass, {
-    bodyFrost: 1, bodyEdge: 6, blurScale: 1.55, band: 11, bend: 14,
-    darken: 0.10, brightDarken: 0.35, rimGain: 0.72
-});
+var notification = {
+    blurScale: 0.60, band: 13, bend: 26, reflectionReach: 13, lightSpan: 16,
+    tone: Qt.vector3d(0.81, 0.74, 0.059), shadowTone: Qt.vector3d(2.3, 2.6, 0.024),
+    highlightLimit: 0.695, rimGain: 1
+};
 var status = {blurScale: 1.1, bandPerRadius: 0.60, bendPerRadius: 0.93,
               tone: Qt.vector3d(0.78, 0.094, 1.28)};
 // The pager samples a small patch across each plate. Tone is luma gain, chroma gain, and lift.
@@ -47,5 +48,6 @@ var folder = {tileLift: 0.13, focusLift: 0.12, tileOpacity: 0.89, panelTone: 0.2
 var folderTitle = {tone: 0.18, focusGain: 0.75, opacity: 0.75, focusOpacityGain: 0.22};
 var editorFill = {light: Qt.rgba(1, 1, 1, 0.38), dark: Qt.rgba(0, 0, 0, 0.30)};
 // tvOS 26 Beta 3, 04:50.62. Dark screen ~16/255, track ~38, fill ~183.
-var volume = {blurScale: .67, tone: Qt.vector3d(.69, .94, .106), fillLift: .68, rim: .46};
-var switcher = {light: "#49474a", dark: "#212123", wallpaperMix: 0.026, blur: 64, cardEdge: 2, edgeOpacity: 0.066};
+var volume = {blurScale: .45, tone: Qt.vector3d(.49, 1.22, .112), fillLift: .68, trackLift: .13, rim: .25,
+              refraction: 1.39, bevel: .46};
+var switcher = {light: "#49474a", dark: "#212123", wallpaperMix: 0.026, blur: 64, cardEdge: 4, edgeOpacity: 0.23};

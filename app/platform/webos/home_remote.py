@@ -31,6 +31,40 @@ VOLUME_KEYS = {114: b"volume-down", 115: b"volume-up"}
 FRAME_DIR = Path("/tmp/tvos-suite-app-frames")
 
 
+# C5 Magic Remote driver: ABS_X/Y, REL_WHEEL and custom cursor events.
+# Keep CURSOR_OFF (1199) and the wheel's ordinary Enter key intact.
+CURSOR_ON, SHAKE, BTN_LEFT, ENTER = 1198, 1225, 272, 28
+
+
+class PointerFilter:
+    def __init__(self):
+        self.refresh_at = 0
+        self.disabled = False
+        self.enter = False
+
+    def filter(self, kind, code, value, now):
+        if not ((kind == 1 and code in (CURSOR_ON, SHAKE, BTN_LEFT))
+                or (kind == 3 and code in (0, 1)) or (kind == 2 and code == 8)):
+            return code
+        if now >= self.refresh_at:
+            self.refresh_at = now + .35
+            try:
+                with closing(sqlite3.connect(DB.as_uri()+"?mode=ro", uri=True, timeout=.005)) as db:
+                    row = db.execute("SELECT v FROM kv WHERE k='prefs'").fetchone()
+                self.disabled = bool(row and json.loads(row[0]).get("disablePointer") is True)
+            except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
+                self.disabled = False
+        if kind == 1 and code == BTN_LEFT:
+            # When LG thinks its cursor is visible, OK may arrive as a click.
+            if value == 1:
+                self.enter = self.disabled
+            mapped = ENTER if self.enter else code
+            if value == 0:
+                self.enter = False
+            return mapped
+        return None if self.disabled else code
+
+
 def replace_volume():
     # Fail open to LG when the launcher or its audio service isn't available.
     try:
@@ -179,6 +213,7 @@ def run(channel):
             "home": Gestures(emit, "home", lambda action: emit("home-single:" + action)),
             "settings": Gestures(emit, "settings"),
         }
+        pointer = PointerFilter()
         owned = {}
         notice_owned = set()
 
@@ -197,7 +232,13 @@ def run(channel):
                         raise OSError("Remote disconnected")
                     for offset in range(0, len(data), EVENT.size):
                         raw = data[offset:offset+EVENT.size]
-                        _, _, kind, code, value = EVENT.unpack(raw)
+                        sec, usec, kind, code, value = EVENT.unpack(raw)
+                        mapped = pointer.filter(kind, code, value, time.monotonic())
+                        if mapped is None:
+                            continue
+                        if mapped != code:
+                            code = mapped
+                            raw = EVENT.pack(sec, usec, kind, code, value)
                         if kind == 0 and code == 3:  # SYN_DROPPED: release the grab
                             raise OSError("Remote event overflow")
                         button = "home" if code == HOME else "settings" if code in SETTINGS_KEYS else None
