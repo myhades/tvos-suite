@@ -74,30 +74,13 @@ Item {
             visible: card.downloading
             ActivitySpinner { anchors.centerIn: parent; width: 27; height: 27 }
         }
-        Canvas {
+        SymbolIcon {
             anchors.right: parent.right; anchors.bottom: parent.bottom
             anchors.rightMargin: 16; anchors.bottomMargin: 21
-            width: 51; height: 35
+            profile: "aerial"
+            width: 52; height: 35.5
             visible: card.omitted
-            onPaint: {
-                var ctx = getContext('2d');
-                ctx.clearRect(0, 0, width, height);
-                ctx.fillStyle = 'white'; ctx.strokeStyle = 'white'; ctx.lineCap = 'round';
-                ctx.beginPath();
-                ctx.moveTo(1, 17.5); ctx.bezierCurveTo(12, -3, 39, -3, 50, 17.5);
-                ctx.bezierCurveTo(39, 38, 12, 38, 1, 17.5);
-                ctx.closePath(); ctx.fill();
-                ctx.globalCompositeOperation = 'destination-out';
-                ctx.beginPath(); ctx.arc(25.5, 17.5, 9.5, 0, 2 * Math.PI); ctx.fill();
-                ctx.beginPath(); ctx.moveTo(9, 2); ctx.lineTo(41, 33);
-                ctx.lineWidth = 7; ctx.stroke();
-                ctx.globalCompositeOperation = 'source-over';
-                ctx.beginPath(); ctx.arc(25.5, 17.5, 5.4, 0, 2 * Math.PI); ctx.fill();
-                ctx.globalCompositeOperation = 'destination-out'; ctx.lineWidth = 7;
-                ctx.beginPath(); ctx.moveTo(9, 2); ctx.lineTo(41, 33); ctx.stroke();
-                ctx.globalCompositeOperation = 'source-over'; ctx.lineWidth = 3;
-                ctx.beginPath(); ctx.moveTo(9, 2); ctx.lineTo(41, 33); ctx.stroke();
-            }
+            symbol: visible ? "eye.slash.fill" : ""
         }
     }
     FocusCaption {
