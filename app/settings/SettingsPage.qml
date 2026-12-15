@@ -2,7 +2,6 @@ import QtQuick 2.9
 import "../design/materials"
 import "../design/focus"
 import "../ui"
-import "../controlcenter"
 import QtQuick.Window 2.2
 Item {
     id: panel
@@ -25,7 +24,11 @@ Item {
                                                : Math.pow(Math.max(0, 1 - host.titleMix / 0.50), 1.70)
     readonly property var selection: page.rows[rowIndex] || ({})
     readonly property int rowHeight: page.twoLineRows ? 120 : 66
-    function heightFor(index) { return page.rows[index] && page.rows[index].twoLine ? 120 : rowHeight; }
+    function heightFor(index) {
+        var entry=page.rows[index];
+        if (entry && entry.audioGlyph) return entry.audioChoice ? 88 : 104;
+        return entry && entry.twoLine ? 120 : rowHeight;
+    }
     readonly property int rowGap: 14
     readonly property int listOrigin: 173
     readonly property real navigationHeight: panel.height - listOrigin - 37
@@ -126,6 +129,7 @@ Item {
         for (var i = 0; i < page.rows.length; ++i) {
             var shown = proportions[i];
             if (page.rows[i].group) y += (i === 0 ? 45 : 80) * shown;
+            if (page.rows[i].speakerGap) y += 14 * shown;
             offsets.push(y);
             y += (heightFor(i) + rowGap) * shown;
         }
@@ -216,7 +220,7 @@ Item {
                         readonly property bool highlighted: !info.plain && !info.hidden && itemIndex === panel.rowIndex && panel.focusVisible
                         readonly property color accessoryInk: highlighted ? panel.host.focusedSecondary : panel.host.secondaryColor
                         // tvOS dims disabled action text by appearance and focus. Plain rows report progress at normal contrast.
-                        readonly property real labelOpacity: !info.busy || info.plain ? 1 :
+                        readonly property real labelOpacity: !info.busy || info.plain || info.audioChoice ? 1 :
                             panel.host.light ? 0.2 : highlighted ? 0.4 : 0.3
                         readonly property bool pressed: highlighted && (panel.current ?
                             pointer.pressed || panel.host.heldIndex === itemIndex : panel.departingFromPress)
@@ -233,7 +237,7 @@ Item {
                         Shadow {
                             opacity: row.focusFill; visible: !row.info.aerialStorage && opacity > 0
                             shapeW: row.width + 2 * row.outset; shapeH: row.height + 2 * row.outset
-                            radius: shapeH / 2; blur: 62; dy: 22.5; strength: 0.31
+                            radius: row.info.audioGlyph ? 33 + row.outset : shapeH / 2; blur: 62; dy: 22.5; strength: 0.31
                             x: -row.outset - blur; y: -row.outset - blur + dy
                         }
                         Rectangle {
@@ -245,23 +249,40 @@ Item {
                             Behavior on whiteLevel { NumberAnimation { duration: 82; easing.type: Easing.OutQuad } }
                             color: Qt.tint(row.info.plain ? "transparent" : panel.host.rowColor, Qt.rgba(whiteLevel, whiteLevel, whiteLevel, row.focusFill))
                         }
+                        MarqueeMotion {
+                            id: scrolling
+                            distance: Math.max(titleLine.travel, valueText.travel)
+                        }
                         Row {
+                            id: contents
+                            // tvOS reserves a third for a long value. Either short
+                            // field yields its spare width to the other.
+                            readonly property real trailing: arrow.visible ? 30 : spinner.active ? 16 : 0
+                            readonly property real available: Math.max(0, width - leading.width - arrow.width -
+                                check.width - spinner.width - (valueText.text ? trailing : 0))
+                            readonly property real gap: valueText.text ? (row.highlighted ? 8 : 14) : 0
+                            readonly property real valueLimit: Math.max(available / 3, available - gap - titleLine.implicitWidth)
+                            readonly property bool scrollingFocus: row.highlighted && panel.current && panel.visible &&
+                                !row.info.aerialStorage && !titleLine.twoLines
                             visible: !row.info.aerialStorage
                             x: 31 - row.outset * 0.75; width: row.width - 2 * x; height: row.height
                             Loader {
                                 id: leading
                                 anchors.verticalCenter: parent.verticalCenter
-                                active: !!row.info.symbol || !!row.info.imageMask || !!row.info.colorChip
-                                width: !active ? 0 : row.info.imageMask ? 61 : 55
+                                active: !!row.info.audioGlyph || !!row.info.symbol || !!row.info.imageMask || !!row.info.colorChip
+                                width: !active ? 0 : row.info.audioGlyph ? 102 : row.info.imageMask ? 61 : 55
                                 height: 44
                                 sourceComponent: Item {
-                                    HomeSymbol {
-                                        visible: !!row.info.symbol || !!row.info.imageMask
+                                    SymbolIcon {
+                                        profile: row.info.audioGlyph ? "outputs" : "camera"
+                                        glyph: row.info.audioGlyph || ""
+                                        visible: !!row.info.audioGlyph || !!row.info.symbol || !!row.info.imageMask
                                         imageMask: row.info.imageMask || ""
                                         symbol: row.info.symbol || ""
                                         ink: row.highlighted ? "#202020" : panel.host.labelColor
                                         anchors.verticalCenter: parent.verticalCenter
-                                        width: row.info.imageMask ? 46 : 32; height: width
+                                        width: row.info.audioGlyph ? 68 : row.info.imageMask ? 46 : 32
+                                        height: row.info.audioGlyph ? 52 : width
                                     }
                                     Rectangle {
                                         visible: !!row.info.colorChip && !row.info.symbol
@@ -274,10 +295,12 @@ Item {
                                 }
                             }
                             Column {
-                                width: parent.width - leading.width - valueText.width - arrow.width - check.width - spinner.width
+                                width: Math.max(0, contents.available - contents.gap - valueText.width)
                                 anchors.verticalCenter: parent.verticalCenter
-                                UiText {
-                                    width: parent.width; text: Ui.spaced(row.info.label); elide: Text.ElideRight
+                                MarqueeText {
+                                    id: titleLine
+                                    width: parent.width; text: Ui.spaced(row.info.label)
+                                    highlighted: contents.scrollingFocus; motion: scrolling
                                     readonly property bool twoLines: !!(panel.page.twoLineRows || row.info.twoLine)
                                     font.weight: twoLines ? Font.DemiBold : Font.Medium
                                     font.pixelSize: 38
@@ -291,47 +314,50 @@ Item {
                                     color: row.accessoryInk
                                 }
                             }
-                            UiText {
-                                id: valueText
-                                anchors.verticalCenter: parent.verticalCenter
-                                leftPadding: 24
-                                rightPadding: arrow.visible ? 30 : spinner.active ? 16 : 0
-                                text: Ui.spaced(typeof row.info.value === 'function' ? row.info.value() : row.info.value)
-                                visible: !!text
-                                width: text ? Math.min(Math.ceil(valueMetrics.advanceWidth) + leftPadding + rightPadding, parent.width * 0.54) : 0
-                                horizontalAlignment: Text.AlignRight; elide: Text.ElideRight
-                                font.weight: Font.Normal; font.pixelSize: 38; font.letterSpacing: 0.5
-                                color: row.accessoryInk
-                                TextMetrics { id: valueMetrics; font: valueText.font; text: valueText.text }
-                            }
-                            Canvas {
-                                id: arrow
-                                antialiasing: true
-                                anchors.verticalCenter: parent.verticalCenter
-                                visible: !!(row.info.page || row.info.choices || row.info.input || row.info.disclosure); width: visible ? 24 : 0; height: 34
-                                property color ink: row.accessoryInk
-                                onInkChanged: requestPaint()
-                                onPaint: {
-                                    var ctx = getContext('2d'); ctx.clearRect(0, 0, width, height);
-                                    ctx.strokeStyle = ink; ctx.lineWidth = 4; ctx.lineJoin = ctx.lineCap = 'round';
-                                    ctx.beginPath(); ctx.moveTo(3, 2.5); ctx.lineTo(17, 17); ctx.lineTo(3, 31.5); ctx.stroke();
+                            Item {
+                                visible: !!valueText.text
+                                width: contents.gap + valueText.width + contents.trailing
+                                height: parent.height
+                                MarqueeText {
+                                    id: valueText
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    x: contents.gap
+                                    text: Ui.spaced(typeof row.info.value === 'function' ? row.info.value() : row.info.value)
+                                    width: text ? Math.min(implicitWidth, contents.valueLimit) : 0
+                                    highlighted: contents.scrollingFocus; motion: scrolling
+                                    font.weight: Font.Normal; font.pixelSize: 38; font.letterSpacing: 0.5
+                                    color: row.accessoryInk
                                 }
                             }
-                            UiText {
-                                id: check
+                            SymbolIcon {
+                                id: arrow; profile: "settings"
                                 anchors.verticalCenter: parent.verticalCenter
-                                visible: row.info.checked === true; width: visible ? 39 : 0
-                                horizontalAlignment: Text.AlignRight
-                                text: Style.symbol('checkmark')
-                                font.pixelSize: 35; font.weight: Font.DemiBold
-                                color: row.accessoryInk
+                                visible: !!(row.info.page || row.info.choices || row.info.input || row.info.disclosure)
+                                width: visible ? 24 : 0; height: 33
+                                symbol: visible ? "chevron.right" : ""
+                                ink: row.accessoryInk
+                            }
+                            SymbolIcon {
+                                id: check; profile: "settings"
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: !row.info.busy && (row.info.checked === true || !!row.info.audioChoice)
+                                width: !visible ? 0 : row.info.audioChoice ? 48 : 39
+                                height: row.info.audioChoice ? 48 : 33
+                                symbol: !visible ? "" : row.info.audioChoice ? (row.info.checked ? "checkmark.circle.fill" : "circle") : "checkmark"
+                                mode: row.info.audioChoice ? "mono" : "auto"
+                                ink: row.info.audioChoice ? (row.highlighted ? "#202020" : panel.host.labelColor) : row.accessoryInk
                             }
                             Loader {
                                 id: spinner
                                 anchors.verticalCenter: parent.verticalCenter
                                 active: !!row.info.busy; visible: active
-                                width: active ? 36 : 0; height: 36
-                                sourceComponent: ActivitySpinner { ink: row.highlighted || panel.host.light ? 'black' : 'white' }
+                                width: active ? (row.info.audioChoice ? 48 : 36) : 0; height: 36
+                                sourceComponent: Item {
+                                    ActivitySpinner {
+                                        anchors.centerIn: parent; width: 36; height: 36
+                                        ink: row.highlighted || panel.host.light ? 'black' : 'white'
+                                    }
+                                }
                             }
                         }
                         Loader {

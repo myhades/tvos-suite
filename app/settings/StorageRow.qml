@@ -49,23 +49,10 @@ Item {
             color: Qt.tint(Qt.tint(storage.theme.rowColor, storage.theme.light ? '#60ffffff' : '#28ffffff'),
                            Qt.rgba(1,1,1,storage.focusFill))
         }
-        Canvas {
+        SymbolIcon {
             anchors.centerIn: parent
-            width: 36; height: 40
-            property color ink: storage.theme.light ? '#888888' : '#b5b5b5'
-            onInkChanged: requestPaint()
-            onPaint: {
-                var ctx = getContext('2d'); ctx.clearRect(0, 0, width, height);
-                ctx.save(); ctx.scale(width / 32, height / 34);
-                ctx.strokeStyle = ink; ctx.lineWidth = 2.3; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-                ctx.beginPath();
-                ctx.moveTo(3, 8); ctx.lineTo(29, 8);
-                ctx.moveTo(11, 8); ctx.lineTo(11, 3); ctx.lineTo(21, 3); ctx.lineTo(21, 8);
-                ctx.moveTo(6, 8); ctx.lineTo(7.5, 29); ctx.quadraticCurveTo(8, 32, 11, 32);
-                ctx.lineTo(21, 32); ctx.quadraticCurveTo(24, 32, 24.5, 29); ctx.lineTo(26, 8);
-                ctx.moveTo(13, 13); ctx.lineTo(13, 26); ctx.moveTo(19, 13); ctx.lineTo(19, 26);
-                ctx.stroke(); ctx.restore();
-            }
+            width: 36; height: 41; symbol: "trash"
+            ink: Qt.tint(storage.theme.light ? "#666666" : "white", Qt.rgba(.56,.56,.56,storage.focusFill))
         }
     }
 }
