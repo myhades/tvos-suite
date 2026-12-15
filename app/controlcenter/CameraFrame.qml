@@ -95,10 +95,10 @@ Item {
                 gl_FragColor=pixel*clamp(.5-d,0.,1.)*qt_Opacity;
             }"
     }
-    HomeSymbol {
+    SymbolIcon {
         visible: !frame.streaming && !frame.hasStill && !frame.turnDirection
         anchors.centerIn: parent
-        width: Math.min(78,frame.width*.105); height: width; symbol: frame.displaySymbol; ink: "#97a0a8"
+        width: Math.min(78,frame.width*.105); height: width; profile: "camera"; symbol: frame.displaySymbol; ink: "#97a0a8"
     }
     CameraGlass {
         id: ageGlass
@@ -128,13 +128,14 @@ Item {
         Rectangle {
             x: 4; anchors.verticalCenter: parent.verticalCenter
             width: 22; height: width; radius: width/2; color: "#4b5155"
-            HomeSymbol {
+            SymbolIcon {
                 anchors.centerIn: parent
                 anchors.alignWhenCentered: false
                 // Center the visible mark inside the circle at this small size.
                 anchors.horizontalCenterOffset: symbol === "video.doorbell.fill" ? 1.1 : symbol === "video.fill" ? .7 : 0
                 anchors.verticalCenterOffset: symbol === "web.camera.fill" ? .5 : 0
-                width: 13; height: 13
+                profile: "cameraBadge"
+                width: symbol === "web.camera.fill" ? 16 : 13; height: width
                 symbol: frame.outgoingBadges ? frame.outgoingBadges.symbol : frame.displaySymbol; ink: "#dce0e2"
             }
         }

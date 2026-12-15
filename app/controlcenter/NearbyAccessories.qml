@@ -116,9 +116,9 @@ Item {
                     x: 24; y: 24; width: 48; height: 48; radius: 24
                     color: tile.powered ? tile.accent : tile.highlighted ? "#24000000" : "#26ffffff"
                     Behavior on color { ColorAnimation { duration: 145 } }
-                    HomeSymbol {
+                    SymbolIcon {
                         anchors.centerIn: parent
-                        width: 28; height: 28
+                        width: 26; height: 26
                         symbol: tile.powered && tile.device.hasNativeStates ? tile.device.symbol+"-on-white" : tile.device.symbol || ""
                         ink: tile.powered ? "white" : tile.accent
                     }

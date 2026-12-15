@@ -412,10 +412,10 @@ Item {
                 anchors.bottom:parent.bottom; anchors.bottomMargin:parent.height*.052
                 width:parent.width*.58; height:108
                 transformOrigin:Item.BottomLeft; scale:.85+.15*viewer.chrome
-                HomeSymbol {
+                SymbolIcon {
                     id: identityIcon
                     anchors.left:parent.left; anchors.verticalCenter:parent.verticalCenter
-                    width:65; height:81; symbol:frame.displaySymbol
+                    profile:"camera"; width:62; height:77; symbol:frame.displaySymbol
                 }
                 UiText {
                     id: title

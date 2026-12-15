@@ -8,7 +8,7 @@ Item {
     property string pageName
     readonly property int contentHeight: pageName==='controls' ? 432 : pageName==='profile' ? 560 :
                                          pageName==='timer' ? center.timerChoices.length*90-10 :
-                                         pageName==='home' ? center.sceneTop + Math.ceil(Math.min(6,center.sceneCount)/2)*100 : pageName==='media' ? 288 : pageName==='audio' ? Math.max(96,center.device.outputs.length*100-4) : 80
+                                         pageName==='home' ? center.sceneTop + Math.ceil(Math.min(6,center.sceneCount)/2)*100 : pageName==='media' ? 288 : pageName==='audio' ? center.audioHeight : 80
     readonly property bool current: center.page===pageName
     property real slide: 0
     property bool ready: false
@@ -130,19 +130,36 @@ Item {
     Component {
         id: audioOutputs
         Item {
+            id: audioList
+            readonly property int activeRow: panel.current ? panel.center.row : panel.center.detailRow
+            readonly property int first: Math.max(0,activeRow-4)
+            readonly property int split: panel.center.speakerStart
+            CenterText {
+                center: panel.center; motion: panel.motion
+                visible: panel.center.audioHeader>0 && audioList.split>=audioList.first && audioList.split<audioList.first+5
+                x: 4; y: (audioList.split-audioList.first)*106+12
+                width: 424; height: 46; verticalAlignment: Text.AlignVCenter
+                text: Ui.text("Speakers").toUpperCase()
+                font.pixelSize: 24; font.weight: Font.DemiBold; opacity: .8
+                Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+            }
             CenterText {
                 anchors.centerIn:parent; visible:!center.device.outputs.length
                 center:panel.center; text:Ui.text(center.device.readingAudio ? 'Loading…' : 'Unavailable'); font.pixelSize:30
             }
             Repeater {
-                model:panel.center.device.outputs
+                model:panel.center.device.centerRoutes
                 delegate: CenterButton {
-                    visible: !(center.morphing && center.detailRow===index)
-                    y:index*100; width:432; height:96; layout:'list'; glyph:center.outputGlyph(modelData); label:modelData.label
+                    visible: index>=audioList.first && index<audioList.first+5 && !(center.morphing && center.detailRow===index)
+                    connecting: center.device.outputPending(modelData.id)
+                    checkOpacity: 1
+                    y:center.audioY(index,audioList.activeRow)
+                    Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                    width:432; height:96; layout:'list'; glyph:center.outputGlyph(modelData); label:modelData.label
                     center:panel.center; motion:panel.motion; selected:panel.current && center.row===index
-                    onPointed:center.row=index
-                    onActivated:if(panel.current){center.row=index;center.activate()}
-                    checkLevel:modelData.id===panel.center.device.activeOutput ? 1 : 0
+                    onPointed:if (panel.current && !center.morphing) center.row=index
+                    onActivated:if (panel.current && !center.morphing) {center.row=index;center.activate()}
+                    checkLevel:panel.center.device.outputChecked(modelData.id) ? 1 : 0
                 }
             }
         }
