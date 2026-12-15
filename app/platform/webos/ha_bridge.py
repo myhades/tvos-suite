@@ -653,14 +653,19 @@ class Bridge:
                 self.connected_until = now + CONTACT_TIMEOUT
                 return 200, {}
             if method == "POST" and path == "/v1/notify":
-                content, icon = data["content"], data.get("icon", "bell.fill")
                 title = data.get("title", "")
+                content = data.get("content", "")
+                icon = data.get("icon", "")
                 duration = data.get("duration", 10)
-                if not all(isinstance(s, str) for s in (content, icon, title)) or not 1 <= duration <= 300:
-                    raise ValueError("invalid notification")
-                self.events.append((now + duration, {"type": "notification", "id": secrets.token_hex(16), "content": content[:512],
-                                                     "title": " ".join(title.split())[:128],
-                                                     "icon": icon[:80], "duration": duration}))
+                multiline = data.get("multiline", False)
+                if (not all(isinstance(s, str) for s in (content, icon, title)) or not title.strip()
+                        or type(duration) is not int or not 1 <= duration <= 300 or not isinstance(multiline, bool)):
+                    return 400, {"error": "invalid_notification"}
+                self.events.append((now + duration, {
+                    "type": "notification", "id": secrets.token_hex(16),
+                    "title": " ".join(title.split())[:128], "content": content.strip()[:512],
+                    "icon": icon.strip()[:80], "duration": duration, "multiline": multiline,
+                }))
                 return 200, {}
             if method == "POST" and path in ("/v1/doorbell", "/v1/doorbell/renew"):
                 duration = data.get("duration", 30)
