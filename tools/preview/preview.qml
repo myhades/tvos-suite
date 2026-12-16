@@ -18,7 +18,7 @@ Window {
     height: snapshot ? windowedWidth * 9 / 16 : 540
     visibility: snapshot && !scripted && Qt.application.arguments.indexOf('--windowed') < 0 ? Window.FullScreen : Window.Windowed
     color: 'black'
-    title: 'tvos-suite - Local Preview (' + captureWidth + '×' + captureWidth*9/7 + ', ' + captureHz + ' Hz)'
+    title: 'tvos-suite - Local Preview (' + captureWidth + '×' + captureWidth*45/28 + ', ' + captureHz + ' Hz)'
     readonly property var snapshot: typeof tvSnapshot === 'undefined' ? null : tvSnapshot
     readonly property var home: player.item
     // F4 compares the current Home artwork as if it belonged to an external application.
@@ -63,36 +63,49 @@ Window {
         home.forceActiveFocus();
     }
     Shortcut { sequence:"F9"; onActivated:win.toggleMediaDemo() }
-    function toggleMediaDemo() {
+    Shortcut { sequence:"Shift+F9"; onActivated:win.toggleMediaDemo(true) }
+    function toggleMediaDemo(sparse) {
         if (!home) return;
-        home.previewMedia=!home.previewMedia;
-        home.media=home.previewMedia ? {active:true,audioOnly:true,playing:true,id:'preview',app:'spotify-beehive',sampledAt:Date.now(),duration:214000,position:107000,name:'tvos-suite',title:'Playback Study',artist:'tvos-suite'} : {};
+        home.previewMedia=!home.previewMedia || (!!sparse !== !!home.media.sparse);
+        if (home.previewMedia && sparse) {
+            var app=home.appById['spotify-beehive'] || {};
+            home.media={active:true, sparse:true, audioOnly:true, playing:true, app:'spotify-beehive',
+                        appIcon:app.tile || app.icon || '', name:'Spotify', canToggle:false};
+            return;
+        }
+        home.media=home.previewMedia ? {active:true,audioOnly:true,playing:true,canToggle:true,id:'preview',app:'spotify-beehive',sampledAt:Date.now(),duration:214000,position:107000,name:'tvos-suite',title:'Playback Study',artist:'tvos-suite'} : {};
     }
-    property int previewVolume: 35
-    property int requestedVolume: previewVolume
+    readonly property string volumeDevice: !home ? "" : home.deviceStatus.localEnabled
+        ? home.deviceStatus.activeOutput || "tv_speaker" : home.deviceStatus.remoteOutputs[0] || ""
+    onVolumeDeviceChanged: {
+        volumeReply.stop();
+        if (home) {
+            home.volumeRoute=volumeDevice;
+            confirmedLevel=home.deviceStatus.volumeOf(volumeDevice);
+        }
+    }
     Timer {
         id: volumeReply
         interval: 230
-        onTriggered: {
-            win.previewVolume = win.requestedVolume;
-            if (win.home) win.home.updateVolume(win.previewVolume / 100, false);
+        onTriggered: if (win.home) {
+            win.confirmedLevel=win.home.deviceStatus.volumeOf(win.volumeDevice);
+            win.home.updateVolume(win.confirmedLevel/100,false);
         }
     }
-    function volumeStep(delta,receiver) {
-        if (!home) return;
-        requestedVolume = Math.max(0, Math.min(100, (volumeReply.running && receiver ? requestedVolume : previewVolume) + delta * 2));
-        if (receiver && home.volumeVisible) volumeReply.restart();
-        else {
-            volumeReply.stop();
-            previewVolume = requestedVolume;
-        }
-        home.volumeRoute = receiver ? "external_arc" : home.deviceStatus.activeOutput || "tv_speaker";
-        home.displayVolume(previewVolume / 100, delta, receiver, false, receiver);
+    function volumeStep(delta) {
+        if (!home || !volumeDevice) return;
+        var outputs=home.deviceStatus, route=volumeDevice;
+        var receiver=route==="external_arc" || route==="external_earc";
+        var level=outputs.stepPreviewVolume(route,delta*2);
+        var wait=receiver && home.volumeVisible;
+        if (wait) volumeReply.restart();
+        home.volumeRoute=route;
+        home.displayVolume((wait ? confirmedLevel : level)/100,delta,receiver,false,receiver);
+        if (!wait) confirmedLevel=level;
     }
-    Shortcut { sequence: "]"; onActivated: win.volumeStep(1,false) }
-    Shortcut { sequence: "["; onActivated: win.volumeStep(-1,false) }
-    Shortcut { sequence: "Ctrl+]"; onActivated: win.volumeStep(1,true) }
-    Shortcut { sequence: "Ctrl+["; onActivated: win.volumeStep(-1,true) }
+    property int confirmedLevel: 35
+    Shortcut { sequences: ["]","Ctrl+]"]; onActivated: win.volumeStep(1) }
+    Shortcut { sequences: ["[","Ctrl+["]; onActivated: win.volumeStep(-1) }
     Shortcut { sequence: "F7"; onActivated: if (home) home.showNotification('screenshot','','') }
     Shortcut { sequence: "Shift+F7"; onActivated: if (home) home.previewTextNotice(Ui.text("Front Door"), Ui.text("Locked")) }
     function debugDoorbell() {

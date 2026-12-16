@@ -26,5 +26,5 @@ if args.preset:
 for key,value in changes.items():
     command.extend(["--"+key.replace("_","-"),str(value)])
 subprocess.run(["ssh","-oBatchMode=yes","-oConnectTimeout=5",target,
-                'D=/var/lib/tvos-suite; [ -f "$D/airplay-start.sh" ] || D=/var/lib/atlauncher; '
+                'D=/var/lib/tvos-suite; '
                 + shlex.join(command) + ' --data "$D"'],check=True)

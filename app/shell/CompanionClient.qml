@@ -107,7 +107,7 @@ QtObject {
     }
 
     function runScene(id, done) {
-        request("/ui/scene", {id: id}, function(reply) { if (reply && done) done(); });
+        request("/ui/scene", {id: id}, function(reply) { if (done) done(!!reply && reply.ok === true); });
     }
 
     function toggleAccessory(cameraId, id) {

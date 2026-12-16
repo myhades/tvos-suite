@@ -24,6 +24,7 @@ Item {
     property real motion
     property size inkExtent: Qt.size(width,height)
     property real nested: 0
+    property real rimVisibility: 1
     property bool interactive: true
     signal pointed()
     signal activated()
@@ -76,7 +77,7 @@ Item {
         anchors.fill: parent
         center: button.center; radius: button.radius; continuous: button.layout==='power'; motion: button.motion + button.scale
         powerRim: button.layout === 'power'
-        focusAmount: button.emphasis; nested: button.nested
+        focusAmount: button.emphasis; nested: button.nested; rimVisibility: button.rimVisibility
     }
     Item {
         id: content

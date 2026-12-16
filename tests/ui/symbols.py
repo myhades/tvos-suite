@@ -14,6 +14,12 @@ for path in (root / "assets/ui/home-symbols").rglob("*.png"):
     assert not QImage(str(path)).isNull(), path
 profiles = json.loads((root / "app/ui/SymbolVariants.js").read_text().split("var profiles = ")[1])
 expected = {f"{name}@{style}.png" for entries in profiles.values() for name, style in entries.items()}
+for name in ("homepod.fill", "homepodmini.fill"):
+    mask = f"{name}@semibold-mask.png"
+    expected.add(mask)
+    art = root / "assets/ui/home-symbols"
+    assert QImage(str(art / "optical" / mask)).size() == QImage(
+        str(art / "hierarchy" / f"{name}@semibold.png")).size()
 assert expected == {p.name for p in (root / "assets/ui/home-symbols/optical").glob("*.png")}
 engine = QQmlApplicationEngine()
 engine.loadData(b"""

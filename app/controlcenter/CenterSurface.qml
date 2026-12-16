@@ -20,16 +20,18 @@ ShaderEffect {
     property size px: Qt.size(width,height)
     property variant sharp: center.backdrop.sharp
     property variant soft: center.backdrop.soft
-    readonly property real rimBand: Styles.control.band
-    readonly property real rimBend: Styles.control.bend
-    readonly property real rimGain: Styles.control.rimGain
-    readonly property real rimWidth: Styles.control.rimWidth
-    readonly property real rimClarity: Styles.control.rimClarity
-    readonly property real flatRimOpacity: Styles.control.flatRimOpacity
-    readonly property vector3d tone: Styles.control.tone
+    property bool pictureControl: false
+    readonly property var material: pictureControl ? Styles.pictureControls : Styles.control
+    readonly property real rimBand: material.band
+    readonly property real rimBend: material.bend
+    readonly property real rimGain: material.rimGain
+    readonly property real rimWidth: material.rimWidth
+    readonly property real rimClarity: material.rimClarity
+    readonly property real flatRimOpacity: material.flatRimOpacity
+    readonly property vector3d tone: material.tone
     readonly property vector3d nestedTone: Styles.control.nestedTone
     property vector3d scrim: Styles.centerScrim
-    readonly property real transmissionAmount: Styles.control.transmission
+    readonly property real transmissionAmount: material.transmission
     property real blurProgress: center.reveal
     property bool sampled: center.sampledBackground
     property real sampleMix: center.backdrop.sampleMix
@@ -57,6 +59,7 @@ ShaderEffect {
         uniform highp float nested;
         uniform bool continuous;
         uniform bool powerRim;
+        uniform bool pictureControl;
         uniform highp float cornerProgress;
         uniform bool fromPill;
         uniform bool sampled;
@@ -95,6 +98,12 @@ ShaderEffect {
             lowp vec3 frosted = vec3(0.0);
             if (hasBackdrop) {
                 ray = (screen - sampleRect.xy - n * glassBend(depth,rimBand,rimBend)) / sampleRect.zw;
+                // Small PiP lenses gather light across the face. Keep the
+                // highlight at the physical edge, independent of the fill.
+                if (pictureControl && !pill) {
+                    highp vec2 centre = ((start+end)*.5-sampleRect.xy)/sampleRect.zw;
+                    ray = mix(centre,ray,.20);
+                }
                 frosted = texture2D(soft,ray).rgb;
                 if (blurProgress<1.0)
                     frosted = mix(texture2D(sharp,ray).rgb,frosted,blurProgress);
@@ -103,6 +112,14 @@ ShaderEffect {
             mediump vec3 grade = mix(tone, nestedTone, nested);
             lowp vec3 body = clamp(grade.x*luma + (frosted-luma)*grade.z + grade.y, 0.0, 1.0);
             lowp vec3 selected=clamp(vec3(0.922)+0.18*frosted-0.02*luma,0.0,1.0);
+            if (pictureControl) {
+                if (pill) body *= .84;
+                else {
+                    lowp float lift = smoothstep(.16,.42,luma);
+                    body = clamp(body + mix(-.057*smoothstep(.0,.13,luma),.09,lift),0.,1.);
+                }
+                selected = vec3(.912,.91,.922)+.045*frosted;
+            }
             if (depth<3.5*rimWidth) {
                 // The round and oblong controls reflect two crescents. The power tile
                 // also reflects along its vertical sides, equally on the left and right.
@@ -128,6 +145,10 @@ ShaderEffect {
                     mediump vec3 lift = 0.151+0.17*intensity+1.74*(transmitted-intensity);
                     reflection = min(vec3(1.0),body+lift);
                     reflectionOpacity = lip*strength;
+                }
+                if (pictureControl) {
+                    reflection = mix(vec3(1.),frosted,.16);
+                    reflectionOpacity = rimVisibility*(.075 + .17*max(0.,-n.y))*(1.-smoothstep(.45,2.4,depth));
                 }
                 body = clamp(mix(body,reflection,reflectionOpacity),0.0,1.0);
                 selected=mix(selected,vec3(1.0),strength*rimCoverage(depth,thickness));

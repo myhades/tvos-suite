@@ -5,6 +5,10 @@
 // Unmapped controls are custom tvOS artwork, at 4 px per layout unit.
 var controls = {
     "tv-speakers": ["tv.and.hifispeaker.fill", 55, 42],
+    speakerPod: ["hifispeaker.and.homepod.fill",52,44],
+    speakerMini: ["hifispeaker.and.homepodmini.fill",52,44],
+    homepodMix: ["homepod.and.homepodmini.fill",52,44],
+    speakerPair: ["hifispeaker.2.fill",52,44],
     homepod: ["homepod.fill", 36, 44],
     homepodPair: ["homepod.2.fill", 52, 44],
     homepodMini: ["homepodmini.fill", 42, 42],

@@ -9,7 +9,9 @@ import audioop
 import base64
 import hashlib
 import json
+from math import gcd
 import plistlib
+import re
 from collections import deque
 from statistics import median
 import time
@@ -19,7 +21,7 @@ import sys
 import pyatv
 from pyatv.const import Protocol
 from pyatv.protocols.airplay.auth import extract_credentials
-from pyatv.protocols.airplay.utils import AirPlayMajorVersion, get_protocol_version
+from pyatv.protocols.airplay.utils import AirPlayMajorVersion, get_protocol_version, dbfs_to_pct, pct_to_dbfs
 from pyatv.protocols.raop.protocols import StreamContext, airplayv1, airplayv2
 from pyatv.protocols.raop.stream_client import StreamClient
 from pyatv.settings import Settings
@@ -81,6 +83,9 @@ class LivePCM:
         self.buffer_ms = buffer_ms
         self.data = bytearray()
         self.converter = None
+        self.input_rate = 48000
+        self.clock_bias = 0.0
+        self.window = []
         self.primed = False
         self.depths = deque(maxlen=240)
         self.steady_ms = None
@@ -90,14 +95,33 @@ class LivePCM:
 
     def feed(self, pcm):
         self.last_input = time.monotonic()
-        if self.rate != 48000:
-            pcm, self.converter = audioop.ratecv(pcm, 2, 2, 48000, self.rate, self.converter)
+        pcm, self.converter = audioop.ratecv(pcm, 2, 2, self.input_rate, self.rate, self.converter)
         self.data.extend(audioop.byteswap(pcm, 2))
         target = self.rate * self.buffer_ms // 1000
         excess = len(self.data) // 4 - target
         if excess > self.rate * 80 // 1000:
             del self.data[:4 * excess]
             self.dropped += excess
+
+    def track_clock(self, depth):
+        # C5 MixerCapture can deliver ~47.5 kframes/s even at nominal 48 kHz.
+        # Estimate clock error from consumed packets, not individual arrival times.
+        self.window.append(depth)
+        if len(self.window) < 60:
+            return
+        error = median(self.window) - self.buffer_ms
+        self.window.clear()
+        if abs(error) < 2:
+            error = 0
+        self.clock_bias = max(-800, min(800, self.clock_bias + 3 * error))
+        desired = 48000 + round(self.clock_bias + 22 * error)
+        rate = max(47040, min(48960, desired))
+        if self.converter is not None and rate != self.input_rate:
+            # ratecv stores fractional phase in units reduced by gcd.
+            phase, history = self.converter
+            phase = round(phase * gcd(self.input_rate, self.rate) / gcd(rate, self.rate))
+            self.converter = (min(-1, phase), history)
+        self.input_rate = rate
 
     async def readframes(self, frames):
         size = frames * 4
@@ -112,6 +136,7 @@ class LivePCM:
             self.underflows += 1
             return bytes(size)
         self.depths.append(len(self.data) * 250 / self.rate)
+        self.track_clock(self.depths[-1])
         block = bytes(self.data[:size])
         del self.data[:size]
         self.ready.set()
@@ -132,6 +157,9 @@ class Receiver:
         self.config = config
         self.timing = timing
         self.reader = None
+        self.level = None
+        self.volume_lock = asyncio.Lock()
+        self.last_query = -10.0
         self.ready = asyncio.Event()
         self.task = asyncio.create_task(self.play())
 
@@ -152,6 +180,10 @@ class Receiver:
                 await client.initialize(service.properties)
                 if (context.channels, context.bytes_per_channel) != (2, 2):
                     raise ValueError("Receiver does not support stereo S16")
+                self.client = client
+                initial = client.info.get("initialVolume")
+                if isinstance(initial, (int, float)) and -144 <= initial <= 0:
+                    self.level = round(dbfs_to_pct(initial))
                 self.reader = LivePCM(context.sample_rate, self.timing["buffer_ms"])
                 self.reader.ready = self.ready
                 await client.send_audio(self.reader)
@@ -159,6 +191,34 @@ class Receiver:
                 client.close()
         finally:
             connection.close()
+
+    async def volume(self, delta=0):
+        async with self.volume_lock:
+            if self.task.done() or not self.ready.is_set():
+                return
+            if time.monotonic() - self.last_query > 1:
+                self.last_query = time.monotonic()
+                await self.read_level()
+            if not delta or self.level is None or self.task.done():
+                return
+            value = max(0, min(100, self.level + delta))
+            if value != self.level:
+                await asyncio.wait_for(self.client.set_volume(pct_to_dbfs(value)), 2)
+                self.level = value
+
+    async def read_level(self):
+        try:
+            reply = await asyncio.wait_for(self.session.exchange(
+                "GET_PARAMETER", content_type="text/parameters", body="volume\r\n",
+                allow_error=True), 1.2)
+            body = reply.body
+            if isinstance(body, bytes):
+                body = body.decode("ascii", "ignore")
+            match = re.search(r"volume:\s*(-?[0-9.]+)", body or "")
+            if reply.code == 200 and match and -144 <= float(match[1]) <= 0:
+                self.level = round(dbfs_to_pct(float(match[1])))
+        except (OSError, ValueError, asyncio.TimeoutError):
+            pass
 
     def feed(self, pcm):
         if self.reader:
@@ -177,6 +237,19 @@ def output_glyph(config):
     return "speaker"
 
 
+def update_devices(devices, seen, updated, sinks, now):
+    # Keep one missed discovery round, but never evict a connected sink.
+    for key in list(devices):
+        if key not in sinks and now - seen.get(key, 0) >= 45:
+            devices.pop(key)
+            seen.pop(key, None)
+    for key, config in updated.items():
+        seen[key] = now
+        devices[key] = config
+    for key, sink in sinks.items():
+        devices.setdefault(key, sink.config)
+
+
 async def bridge(args, devices):
     proc = await asyncio.create_subprocess_exec(
         "python3", "-u", str(Path(__file__).with_name("airplay_tv.py")), args.capture, args.data,
@@ -187,17 +260,37 @@ async def bridge(args, devices):
         for key, sink in list(sinks.items()):
             if sink.task.done():
                 if not sink.task.cancelled():
-                    print(sink.config.name, sink.task.exception(), file=sys.stderr)
+                    error = error or sink.task.exception() is not None
                 del sinks[key]
         state = dict(devices={k: v.name for k, v in devices.items()},
                      glyphs={k: output_glyph(v) for k, v in devices.items()},
                      remote=[k for k, v in sinks.items() if v.ready.is_set()],
                      connecting=[k for k, v in sinks.items() if not v.ready.is_set()],
                      capture=bool(sinks), ack=ack, error=error)
+        state["volumes"] = {k: v.level for k,v in sinks.items()
+                            if v.ready.is_set() and getattr(v, "level", None) is not None}
         state["metrics"] = {k: dict(v.timing, render_ms=v.session.render_ms, steady_ms=v.reader.measure_queue(), queued_ms=round(len(v.reader.data)*250/v.reader.rate),
-                                    underflows=v.reader.underflows, dropped_frames=v.reader.dropped)
+                                    input_hz=v.reader.input_rate, underflows=v.reader.underflows, dropped_frames=v.reader.dropped)
                             for k, v in sinks.items() if v.reader}
         proc.stdin.write(json.dumps(state).encode() + b"\n")
+
+    async def adjust(key, delta):
+        sink = sinks.get(key)
+        if not sink or not sink.ready.is_set():
+            return
+        try:
+            await sink.volume(delta)
+        except Exception:
+            if not sink.task.done():
+                publish(error=True)
+            return
+        if sinks.get(key) is sink:
+            publish()
+
+    def schedule(coro):
+        task = asyncio.create_task(coro)
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
 
     async def toggle(action):
         command, _, target = action.partition("_")
@@ -226,6 +319,8 @@ async def bridge(args, devices):
             sink.task.cancel()
             sinks.pop(key, None)
         publish(not asynchronous, failed)
+        if not failed and hasattr(sink, "volume"):
+            schedule(adjust(key, 0))
 
     async def heartbeat():
         while True:
@@ -234,15 +329,17 @@ async def bridge(args, devices):
             await asyncio.sleep(1)
 
     async def refresh():
-        while True:
+        if devices:
             await asyncio.sleep(15)
+        seen = {key: time.monotonic() for key in devices}
+        while True:
             try:
-                updated = await discover()
-            except OSError:
-                continue
-            updated.update({k: v.config for k, v in sinks.items()})
-            devices.clear()
-            devices.update(updated)
+                updated = await asyncio.wait_for(discover(), timeout=7)
+            except (OSError, asyncio.TimeoutError):
+                updated = {}
+            update_devices(devices, seen, updated, sinks, time.monotonic())
+            publish()
+            await asyncio.sleep(15)
 
     tasks = {asyncio.create_task(heartbeat()), asyncio.create_task(refresh())}
     try:
@@ -254,10 +351,11 @@ async def bridge(args, devices):
                 pcm = base64.b64decode(msg["pcm"])
                 for sink in sinks.values():
                     sink.feed(pcm)
+            elif "volume" in msg:
+                for key in msg["volume"]:
+                    schedule(adjust(key, msg["delta"]))
             elif "toggle" in msg:
-                task = asyncio.create_task(toggle(msg["toggle"]))
-                tasks.add(task)
-                task.add_done_callback(tasks.discard)
+                schedule(toggle(msg["toggle"]))
             elif "sync" in msg:
                 print("ARC timing", msg["sync"], file=sys.stderr)
     finally:
@@ -275,10 +373,11 @@ async def main():
     parser.add_argument("--data", default="/var/lib/tvos-suite")
     parser.add_argument("--capture", choices=["MixerCapture", "SoundEngineCapture"], default="MixerCapture")
     args = parser.parse_args()
-    devices = await discover()
-    print({key: cfg.name for key, cfg in devices.items()}, flush=True)
-    if not args.list:
-        await bridge(args, devices)
+    if args.list:
+        devices = await discover()
+        print({key: cfg.name for key, cfg in devices.items()}, flush=True)
+    else:
+        await bridge(args, {})
 
 
 if __name__ == "__main__":

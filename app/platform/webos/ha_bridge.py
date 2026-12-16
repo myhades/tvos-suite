@@ -28,6 +28,7 @@ MAX_BODY = 6 * 1024 * 1024
 MAX_SNAPSHOT = 4 * 1024 * 1024
 PAIRING_SECONDS = 60
 ACTION_POLL_SECONDS = 20
+SCENE_TIMEOUT = 5
 CONTACT_TIMEOUT = ACTION_POLL_SECONDS + 5
 
 
@@ -59,6 +60,7 @@ class Bridge:
         self.next_pair = 0
         self.catalog = None
         self.feeds = {}
+        self.snapshot_cutoffs = {}
         self.ring = None
         self.visible_notice = ""
         self.notice_seen = 0
@@ -66,6 +68,7 @@ class Bridge:
         self.connected_until = 0
         self.events = deque(maxlen=16)
         self.actions = deque(maxlen=16)
+        self.scene_results = {}
         self.images = {}
         self.closed = threading.Event()
         self.local = BridgeServer(("127.0.0.1", ui_port), self.handler(local=True))
@@ -148,9 +151,11 @@ class Bridge:
         self.catalog = None
         self.connected_until = 0
         self.feeds.clear()
+        self.snapshot_cutoffs.clear()
         self.ring = None
         self.notice_visibility("")
         self.actions.clear()
+        self.scene_results.clear()
         self.events.clear()
         self.images.clear()
         shutil.rmtree(self.directory / "camera-snapshots", ignore_errors=True)
@@ -490,6 +495,8 @@ class Bridge:
         return {"timestamp": timestamp, "url": f"http://127.0.0.1:{self.local_port}/snapshots/{entity}/{timestamp}"}
 
     def write_snapshot(self, entity, file, picture, timestamp):
+        if timestamp <= self.snapshot_cutoffs.get(entity, 0):
+            return {}
         existing = self.snapshot_info(entity, file)
         if existing.get("timestamp", 0) >= timestamp:
             return existing
@@ -555,6 +562,14 @@ class Bridge:
                 return self.live_frame(path)
         if local and method == "POST" and path.startswith("/ui/camera-snapshot/"):
             entity = path.rsplit("/", 1)[-1]
+            if data.get("clear") is True:
+                with self.lock:
+                    file, _ = self.camera_snapshot(entity)
+                    if not file:
+                        return 404, {"error": "camera_unavailable"}
+                    self.snapshot_cutoffs[entity] = time.time_ns() // 1_000_000
+                    file.unlink(missing_ok=True)
+                    return 200, {}
             if data.get("capture") is True:
                 with self.lock:
                     file, _ = self.camera_snapshot(entity)
@@ -620,6 +635,14 @@ class Bridge:
                 return 401, {"error": "not_paired"}
             if method == "POST" and path == "/v1/unpair":
                 return (200, {}) if self.revoke_pairing() else (500, {"error": "save_failed"})
+            if method == "POST" and path == "/v1/scene-result":
+                key = data.get("request_id")
+                if not isinstance(key, str) or type(data.get("ok")) is not bool:
+                    return 400, {"error": "invalid_result"}
+                if key in self.scene_results and self.scene_results[key] is None:
+                    self.scene_results[key] = data["ok"]
+                    self.lock.notify_all()
+                return 200, {}
             if method == "GET" and path == "/v1/actions":
                 # The HA listener republishes its catalog when its long poll fails.
                 # A receiver restart can preserve pairing without interrupting the listener.
@@ -747,9 +770,18 @@ class Bridge:
         if method == "POST" and path == "/ui/scene":
             entity = data.get("id")
             if self.catalog and any(row["id"] == entity for row in self.catalog["scenes"]):
-                self.actions.append((time.monotonic() + 12, {"type": "scene", "entity_id": entity}))
+                key = uuid.uuid4().hex
+                self.scene_results[key] = None
+                self.actions.append((time.monotonic() + SCENE_TIMEOUT,
+                                     {"type": "scene", "entity_id": entity, "request_id": key}))
                 self.lock.notify_all()
-                return 200, {}
+                # Release the condition while HA executes. Late replies cannot complete a retry.
+                self.lock.wait_for(lambda: self.scene_results.get(key, False) is not None
+                                   or self.closed.is_set(), timeout=SCENE_TIMEOUT)
+                result = self.scene_results.pop(key, None)
+                if result is None:
+                    return 504, {"error": "scene_timeout"}
+                return 200, {"ok": result}
             return 404, {"error": "scene_not_exposed"}
         if method == "POST" and path == "/ui/accessory":
             camera_id, entity = data.get("camera_id"), data.get("id")

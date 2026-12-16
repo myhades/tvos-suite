@@ -51,3 +51,7 @@ function pinRect(w, h, corner) {
 
 function mix(a, b, p) { return a+(b-a)*p; }
 
+
+// 24 fps, frames 513–525 and 537–549. Normalized travel on either axis.
+var cornerMove = Curves.fromPoints([[0,0],[42,.166],[83,.493],[125,.66],[167,.83],
+    [208,.895],[250,.95],[292,.971],[333,.985],[417,.997],[500,1]]);

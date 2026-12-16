@@ -8,19 +8,48 @@ Item {
     property string pageName
     readonly property int contentHeight: pageName==='controls' ? 432 : pageName==='profile' ? 560 :
                                          pageName==='timer' ? center.timerChoices.length*90-10 :
-                                         pageName==='home' ? center.sceneTop + Math.ceil(Math.min(6,center.sceneCount)/2)*100 : pageName==='media' ? 288 : pageName==='audio' ? center.audioHeight : 80
+                                         pageName==='home' ? center.sceneTop + Math.ceil(Math.min(6,center.sceneCount)/2)*100 : pageName==='media' ? center.mediaPanelHeight : pageName==='audio' ? center.audioHeight : 80
     readonly property bool current: center.page===pageName
     property real slide: 0
     property bool ready: false
     // The opacity layer must draw back into the same rectangle it captures.
     // Include the profile card, focused scale and drop shadow in those bounds.
     readonly property int sideMargin: 64
-    readonly property int topMargin: 44
+    readonly property int topMargin: pageName==="audio" ? 136 : 44
     x: slide-sideMargin; y: -topMargin
-    width: 432+2*sideMargin; height: 680
+    width: 432+2*sideMargin; height: pageName==="audio" ? 1080 : 680
     opacity: 0; visible: opacity>0
     enabled: current && center.opened
-    layer.enabled: opacity>0 && opacity<1
+    readonly property bool scrollingAudio: pageName==="audio" && center.audioScroll>0
+    layer.enabled: scrollingAudio || (opacity>0 && opacity<1)
+    layer.mipmap: scrollingAudio
+    layer.effect: scrollingAudio ? audioFade : null
+    Component {
+        id: audioFade
+        ShaderEffect {
+            property variant source
+            fragmentShader: "varying highp vec2 qt_TexCoord0;
+                uniform sampler2D source;
+                uniform lowp float qt_Opacity;
+                void main() {
+                    highp vec2 uv=qt_TexCoord0;
+                    highp float y=uv.y*1080.;
+                    lowp vec4 pixel=texture2D(source,uv);
+                    if (y<136.) {
+                        highp float fade=1.-smoothstep(42.,136.,y);
+                        // Filter the moving list before decimation. Sample four
+                        // overlapping mip footprints instead of repeating glyphs.
+                        highp vec2 d=fade*vec2(4./560.,4./1080.);
+                        highp vec2 e=vec2(d.x,-d.y);
+                        highp float bias=log2(1.+10.*fade);
+                        pixel=.25*(texture2D(source,uv+d,bias)+texture2D(source,uv-d,bias)
+                                  +texture2D(source,uv+e,bias)+texture2D(source,uv-e,bias));
+                        pixel*=smoothstep(18.,136.,y)*smoothstep(30.,130.,y);
+                    }
+                    gl_FragColor=pixel*qt_Opacity;
+                }"
+        }
+    }
     layer.smooth: true
     layer.textureSize: center.layerSize(width,height,1)
     readonly property real motion: center.reveal + slide
@@ -131,17 +160,17 @@ Item {
         id: audioOutputs
         Item {
             id: audioList
-            readonly property int activeRow: panel.current ? panel.center.row : panel.center.detailRow
-            readonly property int first: Math.max(0,activeRow-4)
+            y: -panel.center.audioScroll
+            readonly property real scroll: -y
             readonly property int split: panel.center.speakerStart
             CenterText {
-                center: panel.center; motion: panel.motion
-                visible: panel.center.audioHeader>0 && audioList.split>=audioList.first && audioList.split<audioList.first+5
-                x: 4; y: (audioList.split-audioList.first)*106+12
+                center: panel.center; motion: panel.motion+audioList.scroll
+                visible: panel.center.audioHeader>0 && y+height>audioList.scroll-136
+                x: 4; y: panel.center.audioLayout[audioList.split]-panel.center.audioHeader+12
                 width: 424; height: 46; verticalAlignment: Text.AlignVCenter
                 text: Ui.text("Speakers").toUpperCase()
                 font.pixelSize: 24; font.weight: Font.DemiBold; opacity: .8
-                Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+                Behavior on y { SpeakerReflow {} }
             }
             CenterText {
                 anchors.centerIn:parent; visible:!center.device.outputs.length
@@ -149,17 +178,31 @@ Item {
             }
             Repeater {
                 model:panel.center.device.centerRoutes
-                delegate: CenterButton {
-                    visible: index>=audioList.first && index<audioList.first+5 && !(center.morphing && center.detailRow===index)
-                    connecting: center.device.outputPending(modelData.id)
-                    checkOpacity: 1
-                    y:center.audioY(index,audioList.activeRow)
-                    Behavior on y { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
-                    width:432; height:96; layout:'list'; glyph:center.outputGlyph(modelData); label:modelData.label
-                    center:panel.center; motion:panel.motion; selected:panel.current && center.row===index
-                    onPointed:if (panel.current && !center.morphing) center.row=index
-                    onActivated:if (panel.current && !center.morphing) {center.row=index;center.activate()}
-                    checkLevel:panel.center.device.outputChecked(modelData.id) ? 1 : 0
+                delegate: Item {
+                    width:432; height:96
+                    y:panel.center.audioLayout[index]
+                    Behavior on y { SpeakerReflow {} }
+                    visible: y-audioList.scroll > -340 && y-audioList.scroll < 1010 &&
+                             !(panel.center.morphing && panel.center.detailRow===index)
+                    SpeakerLevel {
+                        x:0; y:parent.height+5; width:parent.width
+                        device:panel.center.device; route:modelData.id
+                        expanded:device.showSlider(route)
+                        highlighted:panel.current && panel.center.row===index && panel.center.audioSlider.focused
+                        pointerEnabled:panel.current && panel.center.pointerEnabled && !panel.center.morphing
+                        onPointed: { panel.center.row=index; panel.center.audioSlider.enter(true); }
+                    }
+                    CenterButton {
+                        anchors.fill: parent
+                        interactive: parent.y-audioList.scroll >= -36
+                        connecting: center.device.outputPending(modelData.id)
+                        checkOpacity: 1
+                        layout:'list'; glyph:center.outputGlyph(modelData); label:modelData.label
+                        center:panel.center; motion:panel.motion+audioList.scroll+parent.y; selected:panel.current && center.row===index && !center.audioSlider.focused
+                        onPointed:if (panel.current && !center.morphing) {center.row=index;center.audioSlider.focused=false;}
+                        onActivated:if (panel.current && !center.morphing) {center.row=index;center.activate()}
+                        checkLevel:panel.center.device.outputChecked(modelData.id) ? 1 : 0
+                    }
                 }
             }
         }

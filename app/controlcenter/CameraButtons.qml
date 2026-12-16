@@ -1,5 +1,6 @@
 import QtQuick 2.9
 import "../ui"
+import "../design/materials/MaterialStyles.js" as Styles
 
 Row {
     id: buttons
@@ -8,6 +9,8 @@ Row {
     property real motion
     property var actions: []
     property int selectedIndex: -1
+    property bool compact: false
+    property real reveal: 1
     property real diameter: 80
     property bool pointerEnabled: true
     property bool interactive: true
@@ -24,6 +27,7 @@ Row {
 
     CameraBackdrop {
         id: backdrop
+        spread: buttons.compact ? Styles.pictureControls.blurSpread : Styles.control.blurSpread
         picture: buttons.picture
         pictureReady: buttons.pictureReady
         sampleRect: buttons.sampleRect
@@ -38,7 +42,7 @@ Row {
             property real focusAmount: selected ? 1 : 0
             Behavior on focusAmount { NumberAnimation { duration:135; easing.type:Easing.OutCubic } }
             width: buttons.diameter; height: width
-            scale: 1 + .12 * focusAmount
+            scale: buttons.reveal * (1 + (buttons.compact ? .17 : .12) * focusAmount)
             Accessible.role: Accessible.Button
             Accessible.name: Ui.text(action.name || "")
             CenterSurface {
@@ -53,7 +57,8 @@ Row {
                 // This texture is the camera itself. The overlay transmission
                 // correction would blend the footer gradient into the rim twice.
                 sampled: false
-                rimVisibility: 0.65 * (1 - button.focusAmount)
+                pictureControl: buttons.compact
+                rimVisibility: (buttons.compact ? 1 : .65) * (1 - button.focusAmount)
                 focusAmount: button.focusAmount
             }
             SymbolIcon {
@@ -61,8 +66,8 @@ Row {
                 visible: button.action.corner === undefined
                 profile: "camera"
                 readonly property bool pipAction: glyph === "camera-pip" || symbol === "pip.exit"
-                width: button.width * (pipAction ? .60 : glyph === "camera-grid" ? .525 : .40)
-                height: button.width * (pipAction ? .49 : glyph === "camera-grid" ? .43 : .40)
+                width: button.width * (pipAction ? (buttons.compact ? .54 : .60) : glyph === "camera-grid" ? .525 : buttons.compact ? .34 : .40)
+                height: button.width * (pipAction ? (buttons.compact ? .44 : .49) : glyph === "camera-grid" ? .43 : buttons.compact ? .34 : .40)
                 glyph: button.action.glyph || ""
                 symbol: button.action.symbol || ""
                 ink: button.selected ? "#101010" : "white"
@@ -71,12 +76,14 @@ Row {
                 anchors.centerIn: parent
                 visible: button.action.corner !== undefined
                 width: button.width * .49; height: width * .72; radius: 4
-                color: "transparent"; border.width: 2
+                antialiasing: true
+                color: "transparent"; border.width: buttons.compact ? 3 : 2
                 border.color: button.selected ? "#101010" : "white"
                 Rectangle {
                     width: parent.width * .36; height: parent.height * .38; radius: 1.5
-                    x: button.action.corner >= 2 ? 4 : parent.width-width-4
-                    y: button.action.corner === 1 || button.action.corner === 2 ? 4 : parent.height-height-4
+                    readonly property real inset: buttons.compact ? 6 : 4
+                    x: button.action.corner >= 2 ? inset : parent.width-width-inset
+                    y: button.action.corner === 1 || button.action.corner === 2 ? inset : parent.height-height-inset
                     color: parent.border.color
                 }
             }

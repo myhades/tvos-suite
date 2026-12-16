@@ -5,6 +5,7 @@ import "../design/materials/MaterialStyles.js" as Styles
 Item {
     id: capture
     property Item picture
+    property real spread: Styles.control.blurSpread
     property bool pictureReady
     property rect sampleRect
     readonly property alias sharp: rawPicture
@@ -21,14 +22,14 @@ Item {
         inputTexture: rawPicture
         textureSize: Qt.size(Math.max(1, Math.ceil(rawPicture.textureSize.width / 2)),
                              Math.max(1, Math.ceil(rawPicture.textureSize.height / 2)))
-        spread: Styles.control.blurSpread
+        spread: capture.spread
     }
     BlurPass {
         id: softPicture
         inputTexture: halfPicture
         textureSize: rawPicture.textureSize
         up: true
-        spread: Styles.control.blurSpread
+        spread: capture.spread
     }
 
 }

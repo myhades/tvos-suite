@@ -17,7 +17,7 @@ class Graphics:
         self.captured = Event()
         self.calls = []
 
-    def center_initial_sample(self, columns, patch):
+    def center_initial_sample_full(self, columns, patch):
         return 0
 
     def center_capture(self, phase, score):
@@ -25,7 +25,7 @@ class Graphics:
         self.captured.set()
         return 1
 
-    def center_decode(self, columns, plan, patch):
+    def center_decode_full(self, columns, plan, patch):
         self.calls.append((self.phase, plan[0]))
         patch[0] = plan[0]
         return 2
@@ -33,7 +33,7 @@ class Graphics:
 
 def check(columns):
     graphics = Graphics()
-    count = columns * (columns * 9 // 7)
+    count = columns * (columns * 45 // 28)
     stop = Event()
     with tempfile.TemporaryDirectory() as tmp:
         center_frames.CACHE = Path(tmp)

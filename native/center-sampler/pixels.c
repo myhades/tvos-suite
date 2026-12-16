@@ -28,7 +28,7 @@ static inline const uint8_t *local_tap(int x, int y);
 /* Each footprint uses the odd pixel centers in the upper-right crop.
  * Stage them once in normal RAM before spatial reconstruction. Phase
  * markers still read the captured surface directly. */
-enum { TAP_COLUMNS = (W-X)/2, TAP_ROWS = 288 };
+enum { TAP_COLUMNS = (W-X)/2, TAP_ROWS = H/2 };
 static uint32_t cached[TAP_ROWS][TAP_COLUMNS];
 static inline const uint8_t *local_tap(int x, int y) {
     return (const uint8_t *)&cached[y / 2][(x - X) / 2];
@@ -65,7 +65,7 @@ fail:
     center_close();
     return -1;
 }
-int center_initial_sample(int cols,uint8_t *out) {
+int center_initial_sample_full(int cols,uint8_t *out) {
     if (!frame || !supported_grid(cols)) return -1;
     stage_taps();
     return probe_initial(cols,out);
@@ -77,7 +77,7 @@ int center_capture(int phase,int *score) {
     *score=phase_score(phase);
     return *score>=9;
 }
-int center_decode(int cols,const uint8_t *plan,uint8_t *out) {
+int center_decode_full(int cols,const uint8_t *plan,uint8_t *out) {
     if (!frame || !supported_grid(cols)) return -1;
     stage_taps();
     return probe_reconstruct(cols,plan,out);

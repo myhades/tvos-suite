@@ -6,6 +6,7 @@ import re
 import socket
 import subprocess
 import time
+import threading
 
 APP = "com.myhades.tvossuite"
 DATA = Path("/var/lib/tvos-suite")
@@ -75,14 +76,25 @@ def start_sender():
         pass  # The native picker remains usable when the optional runtime is absent.
 
 
+def maintain_sender():
+    # Keep the RAOP catalog ready even when neither picker is visible.
+    while True:
+        if _sender is None or _sender.poll() is not None:
+            if call("com.webos.service.tvpower/power/getPowerState").get("state") in ("Active", "Screen Saver"):
+                if not bridge("read"):
+                    start_sender()
+        time.sleep(5)
+
+
 def handle(token):
-    active, routes = outputs()
     route = token.split(":")[1]
+    if route.startswith(("up_airplay_", "down_airplay_")):
+        bridge(route)
+        return
+    active, routes = outputs()
     error = ""
     state = bridge("read")
     if route == "discover":
-        if not state:
-            start_sender()
         route = "read"
     if route.startswith(("airplay_", "join_airplay_", "leave_airplay_")) or (route == active and state.get("remote")):
         action = "local" if route == active else route
@@ -120,7 +132,7 @@ def handle(token):
 def publish(token, active, routes, state, error):
     routes.update(state.get("devices", {}))
     value = {"token":token, "active":active, "routes":routes, "error":error,
-             "connecting":state.get("connecting", []),
+             "volumes":state.get("volumes", {}), "connecting":state.get("connecting", []),
              "glyphs":state.get("glyphs", {}), "remote":state.get("remote", []), "local":state.get("local", True)}
     tmp = DATA/"audio-outputs.tmp"
     tmp.write_text(json.dumps(value))
@@ -128,6 +140,8 @@ def publish(token, active, routes, state, error):
 
 
 def main():
+    if (DATA / "airplay-start.sh").is_file():
+        threading.Thread(target=maintain_sender, daemon=True).start()
     request = {**KEY, "keys":["audioRequest"]}
     last = ""
     if not call(SETTINGS+"getSystemSettings", request).get("settings", {}).get("audioRequest"):

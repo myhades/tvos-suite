@@ -1,6 +1,7 @@
 """On-TV calibration controls. Values are applied only to selected remote outputs."""
 import argparse
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -50,62 +51,182 @@ def local_steps(route, state, config):
     return min(60, max(0, (max(delays, default=0) + 2) // 5))
 
 
+def output_delay(route, graph=None):
+    """Match the live output link, never assume a particular DSP instance id."""
+    sink = {"tv_speaker": "speaker", "external_arc": "arc", "external_earc": "arc"}.get(route)
+    if not sink:
+        return None
+    if graph is None:
+        try:
+            graph = Path("/proc/aaudio/dsp1/dot_module_connection").read_text(errors="replace")
+        except OSError:
+            return None
+    links = re.findall(r"\b(outctrlbin_[0-9a-f]+)_\w+_out0\s*->\s*output_" + sink + r"_", graph)
+    if len(links) != 1:
+        return None
+    props = re.search(r"\b" + links[0] + r"_props\b[^\n]*?\bdelay=\(int\)(\d+)", graph)
+    return int(props[1]) if props else None
+
+
+def pcm_only(pipelines):
+    if not isinstance(pipelines, list):
+        return None
+    resources = {r.get("resource") for p in pipelines if p.get("is_foreground")
+                 for r in p.get("resource", []) if isinstance(r, dict)}
+    return resources == {"PCMMC"}
+
+
+def mixer_node(route, graph=None, root=Path("/proc/aaudio/instances")):
+    sink = {"tv_speaker": "speaker", "external_arc": "arc", "external_earc": "arc"}.get(route)
+    if not sink:
+        return None
+    if graph is None:
+        graph = Path("/proc/aaudio/dsp1/dot_module_connection").read_text(errors="replace")
+    matches = re.findall(r"\boutctrlbin_([a-f0-9]{8})_\w+_out0\s*->\s*output_" + sink + "_", graph)
+    if len(matches) != 1:
+        return None
+    node = root / matches[0]
+    if "name=outctrlbin_" + matches[0] not in (node / "status").read_text().splitlines():
+        return None
+    return node / "prop"
+
+
+class MixerDelay:
+    """The C5 PCMMC path ignores the media settings while a stream is active."""
+
+    def __init__(self):
+        self.node = self.original = self.applied = None
+        self.blocked = None
+
+    @staticmethod
+    def read(node):
+        match = re.search(r"^delay=\(int\)(\d+)$", node.read_text(), re.M)
+        return int(match[1]) if match else None
+
+    @staticmethod
+    def write(node, value):
+        if not 0 <= value <= 300:
+            raise ValueError("Invalid delay")
+        with node.open("wb", buffering=0) as f:
+            f.write(f"delay {value}\n".encode())
+
+    def restore(self):
+        if self.node is not None:
+            try:
+                if self.read(self.node) == self.applied:
+                    self.write(self.node, self.original)
+            except FileNotFoundError:
+                pass  # The output was physically detached.
+            self.node = self.original = self.applied = None
+
+    def apply(self, route, steps):
+        node = mixer_node(route) if steps else None
+        if self.node != node:
+            self.restore()
+        if not node:
+            self.blocked = None
+            return
+        current = self.read(node)
+        if current is None or current > 300 or self.blocked == node:
+            return
+        if self.node and current not in (self.applied, self.original):
+            self.blocked = node
+            self.restore()
+            return
+        original = self.original if self.node else current
+        target = min(300, original + steps * 5)
+        if current == target:
+            return
+        if self.node and current == self.applied and abs(target - current) < 15:
+            return
+        self.write(node, target)
+        self.node, self.original, self.applied = node, original, target
+
+
 class ArcDelay:
     """Preserve manual changes and restore the original input on disconnect."""
     def __init__(self, call, key="avSyncSpdif"):
         self.key = key
         self.call = call
         self.original = self.applied = self.source = None
+        self.repairs = 0
+        self.confirmed = False
+        self.blocked = False
 
-    def read(self):
+    def read(self, active=False):
         params = {"category": "sound", "keys": [self.key, "avSyncBypass", "avSync"]}
-        if self.source is not None:
+        if not active and self.source is not None:
             params["dimension"] = {"audioInput": self.source}
         reply = self.call("com.webos.settingsservice/getSystemSettings", params)
         values = reply.get("settings", {})
         # C5 omits the global bypass flag when an input dimension is supplied.
-        if self.source is not None and "avSyncBypass" not in values:
+        if "avSyncBypass" not in values and self.source is not None:
             global_reply = self.call("com.webos.settingsservice/getSystemSettings",
                                      {"category": "sound", "keys": ["avSyncBypass"]})
             values["avSyncBypass"] = global_reply.get("settings", {}).get("avSyncBypass")
         return reply.get("dimension", {}).get("audioInput"), values
 
-    def update(self, steps):
-        if not steps and self.original is None:
+    def update(self, steps, hardware=None):
+        if not steps:
+            self.blocked = False
+            self.repairs = 0
+        if self.blocked or (not steps and self.original is None):
             return
-        source, settings = self.read()
+        source, settings = self.read(active=bool(steps))
         current = settings.get(self.key)
         if isinstance(current, str) and current.isdecimal():
             current = int(current)
         if not source or type(current) is not int:
             return
-        if self.original is not None:
-            if source != self.source:
-                return
-            if current != self.applied:
-                # A manual edit takes precedence over this session.
-                if not steps:
-                    self.original = self.applied = self.source = None
-                return
+        if self.original is not None and source != self.source:
+            if steps:
+                self.update(0)
+            return
+        if self.original is not None and current != self.applied:
+            # Settings explicitly edited by the user. Only a hardware-only reset
+            # (the stored setting still matches ours) can be repaired safely.
+            self.original = self.applied = self.source = None
+            self.blocked = bool(steps)
+            self.confirmed = False
+            return
         if steps and (settings.get("avSyncBypass") != "off" or settings.get("avSync") != "on"):
+            self.confirmed = False
             return
         original = self.original if self.original is not None else current
         target = min(60, original + steps)
-        if current == target:
-            if not steps:
-                self.original = self.applied = self.source = None
+        if not steps and current == target:
+            self.original = self.applied = self.source = None
+            self.confirmed = False
             return
-        if self.call("com.webos.settingsservice/setSystemSettings",
-                     {"category": "sound", "dimension": {"audioInput": source},
-                      "settings": {self.key: target}}).get("returnValue"):
+        self.confirmed = hardware is None or hardware == current * 5
+        if current == target:
+            if self.applied is None or hardware != 0 or current <= 0 or self.repairs >= 3:
+                return
+            # A new mixer can lose the delay while settings still report it.
+            # Retry once directly, then use an adjacent step if identical writes
+            # are coalesced. Never accumulate an offset or write a different input.
+            self.repairs += 1
+            if self.repairs > 1 and current > original + 1:
+                if not self.write(source, current - 1):
+                    return
+                self.applied = current - 1
+        if self.write(source, target):
             if steps:
                 self.original, self.applied, self.source = original, target, source
+                self.confirmed = hardware is None or hardware == target * 5
             else:
                 self.original = self.applied = self.source = None
+                self.confirmed = False
+
+    def write(self, source, value):
+        return self.call("com.webos.settingsservice/setSystemSettings",
+                         {"category": "sound", "dimension": {"audioInput": source},
+                          "settings": {self.key: value}}).get("returnValue")
 
 
 class OutputSync:
     def __init__(self, call):
+        self.mixer = MixerDelay()
         self.controllers = {
             "tv_speaker": ArcDelay(call, "avSyncSpeaker"),
             "external_arc": ArcDelay(call),
@@ -115,17 +236,25 @@ class OutputSync:
         controller = self.controllers.get("external_arc" if route == "external_earc" else route)
         if not remote_only:
             steps = (controller.applied - controller.original
-                     if steps and controller and controller.original is not None else 0)
+                     if steps and controller and controller.confirmed and controller.original is not None else 0)
         video.apply(5 * steps)
 
-    def apply(self, route, steps):
+    def apply(self, route, steps, hardware=None, *, pcm=False):
+        if not pcm or not steps:
+            self.mixer.apply("", 0)
+        if pcm and steps:
+            for controller in self.controllers.values():
+                controller.update(0)
+            if not any(c.original is not None or c.blocked for c in self.controllers.values()):
+                self.mixer.apply(route, steps)
+            return
         if route == "external_earc":
             route = "external_arc"
         for name, controller in self.controllers.items():
             if name != route:
                 controller.update(0)
         if route in self.controllers:
-            self.controllers[route].update(steps)
+            self.controllers[route].update(steps, hardware)
 
 
 def main():

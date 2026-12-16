@@ -214,7 +214,7 @@ QtObject {
         if (id === 'audioOutput' || id === 'airplaySpeakers') {
             var device=host.deviceStatus, picker=id==='airplaySpeakers';
             var routes=(picker ? device.pickerRoutes : device.localRoutes).map(function(route) {
-                return {label:route.label, audioGlyph:device.outputGlyph(route.id), audioChoice:picker,
+                return {label:route.label, audioGlyph:device.outputGlyph(route.id), audioChoice:picker, audioRoute:picker ? route.id : "", audioDevice:device,
                     checked:picker ? device.outputChecked(route.id) : !host.selectingAirPlay && route.id===device.activeOutput,
                     note:picker ? '' : Ui.text('Play audio through %1.',route.label),
                     busy:device.outputPending(route.id), act:function(){

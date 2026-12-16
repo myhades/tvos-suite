@@ -37,6 +37,8 @@ Item {
     property int cameraIndex: 0
     property var companionScenes: null
     property var runScene
+    SceneFeedback { id: sceneFeedback; active: center.opened && center.page==="home" }
+    readonly property alias sceneActions: sceneFeedback
     signal cameraStep(int direction)
     readonly property int sceneCount: companionScenes === null ? 3 : companionScenes.length
     readonly property int homeItemCount: sceneCount + (hasHomeCamera ? 1 : 0)
@@ -54,6 +56,10 @@ Item {
     function closeCamera() { cameraView.close(); }
     property var device
     property var media: ({})
+    readonly property bool hasMediaTime: !!media && media.duration>0 && media.position>=0
+    readonly property int mediaPanelHeight: hasMediaTime ? 292 : 248
+    readonly property bool canToggleMedia: !!(media && media.canToggle)
+    onCanToggleMediaChanged: if (!canToggleMedia && page==='media' && row>0) row=0
     signal mediaToggleRequested()
     signal mediaAppRequested(string id)
     property string endTimeText
@@ -127,14 +133,15 @@ Item {
     property real cover: 0
     property real reveal: 0
     onOpenedChanged: {
-        if (!opened) confirmHeld=false;
+        if (!opened) { confirmHeld=false; speakerFocus.focused=false; }
         exposure.begin();
     }
     onPageChanged: {
         confirmHeld=false;
+        if (page==="audio") audioTarget=0;
         if (opened && page==="home") enteredHome=true;
     }
-    onRowChanged: confirmHeld=false
+    onRowChanged: { confirmHeld=false; followAudio(); }
     onCameraExpandedChanged: confirmHeld=false
     Timer {
         id: exposure
@@ -185,15 +192,56 @@ Item {
     property real detailElapsed: 0
     readonly property bool detailEntering: flight.entering
     property real detailFraction: 0
+    SpeakerFocus {
+        id: speakerFocus
+        device: center.device
+        route: center.page==='audio' && center.device.centerRoutes[center.row] ? center.device.centerRoutes[center.row].id : ""
+        onFocusedChanged: center.confirmHeld=false
+    }
+    readonly property alias audioSlider: speakerFocus
+    function stepAudio(key) {
+        if (speakerFocus.consume(key)) return;
+        var up=key===Qt.Key_Up;
+        if (!up && key!==Qt.Key_Down) return;
+        if (!up && row>=audioCount-1) return;
+        row+=up ? -1 : 1;
+        speakerFocus.enter(up);
+    }
     readonly property int audioCount: device.centerRoutes.length
     readonly property int speakerStart: device.localRoutes.length
     readonly property int audioHeader: device.speakers.length ? 76 : 0
-    readonly property int audioHeight: Math.max(96,Math.min(5,audioCount)*106-10+audioHeader)
-    onAudioCountChanged: if (page==='audio' && row>=audioCount) row=Math.max(0,audioCount-1)
-    function audioY(i, focus) {
-        var first=Math.max(0,focus-4);
-        return (i-first)*106+(i>=speakerStart && first<=speakerStart ? audioHeader : 0);
+    readonly property int audioViewport: 1080 - stage.y - 48
+    readonly property var audioLayout: {
+        var offsets=[], y=0;
+        for (var i=0; i<audioCount; ++i) {
+            if (i===speakerStart) y+=audioHeader;
+            offsets.push(y);
+            y+=106+(device.showSlider(device.centerRoutes[i].id) ? 66 : 0);
+        }
+        offsets.push(y);
+        return offsets;
     }
+    readonly property int audioHeight: Math.max(96,Math.min(1080-stage.y,audioLayout[audioCount]-10))
+    property real audioTarget: 0
+    property real audioScroll: audioTarget
+    Behavior on audioScroll {
+        enabled: center.page==='audio' && center.opened && !center.morphing
+        NumberAnimation { duration: 210; easing.type: Easing.OutCubic }
+    }
+    function followAudio() {
+        if (page!=='audio') return;
+        if (row>=audioCount) row=Math.max(0,audioCount-1);
+        if (row<=0 || !audioCount) { audioTarget=0; return; }
+        var top=audioLayout[row];
+        var bottom=top+96+(device.showSlider(device.centerRoutes[row].id) ? 66 : 0);
+        var limit=Math.max(0,audioLayout[audioCount]-10-audioViewport);
+        // Keep a row of travel in reserve for key repeats. At either end
+        // the list stops and the focus continues to the first or last item.
+        var margin=106;
+        audioTarget=Math.max(0,Math.min(limit,top-margin,Math.max(audioTarget,bottom+margin-audioViewport)));
+    }
+    onAudioLayoutChanged: followAudio()
+    onAudioCountChanged: if (page==='audio' && row>=audioCount) row=Math.max(0,audioCount-1)
     property int detailRow: 0
     property int detailSource: -1
     property string detailName: ''
@@ -291,9 +339,9 @@ Item {
             else if (homePageItem) homePageItem.selectScene(row-sceneStart);
         } else if (page==='media') {
             if (row===0 && media.app) mediaAppRequested(media.app);
-            else mediaToggleRequested();
+            else if (canToggleMedia) mediaToggleRequested();
         }
-        else if (page==='audio') device.chooseOutput(row);
+        else if (page==='audio' && !speakerFocus.focused) device.chooseOutput(row);
         else if (page==='timer' && timerChoices[row]) device.setTimer(timerChoices[row]);
         else if (page==='countdown') cancelTimer();
         else if (detailCard.visible) destinationRequested(page);
@@ -325,6 +373,8 @@ Item {
         if (row<0) {
             if (axis===1 && (page!=="home" || homeItemCount)) row=0;
             else if (axis===2 || axis===3) chooseTab(tab+(axis===2 ? -1 : 1));
+        } else if (page==='audio') {
+            stepAudio(key);
         } else if (page==='controls') row=neighbours[row][axis];
         else if (page==='home') {
             if (hasHomeCamera && row===0) {
@@ -341,14 +391,18 @@ Item {
             else if (axis===3 && i%2===0 && i+1<sceneCount) row++;
         }
         else if (axis===0) row=Math.max(-1,row-1);
-        else if (axis===1) row=Math.min(page==='media' && media.app ? 1 : page==='timer' ? timerChoices.length-1 : page==='audio' ? Math.max(0,audioCount-1) : 0,row+1);
+        else if (axis===1) row=Math.min(page==='media' && media.app && canToggleMedia ? 1 : page==='timer' ? timerChoices.length-1 : 0,row+1);
     }
 
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.AllButtons
         onClicked: center.dismiss()
-        onWheel: wheel.accepted=true
+        onWheel: {
+            if (center.page==="audio" && !center.morphing && center.audioCount && wheel.angleDelta.y)
+                center.stepAudio(wheel.angleDelta.y<0 ? Qt.Key_Down : Qt.Key_Up);
+            wheel.accepted=true;
+        }
     }
     CenterBackdrop {
         id: background; anchors.fill: parent
@@ -365,6 +419,7 @@ Item {
     // In the recording the header spreads from the avatar end as the tiles grow below it.
     Item {
         id: header
+        z: center.audioScroll>0 && center.detailName==="audio" ? 1 : 0
         x: 1420 + 390*(1-center.reveal); y: 50
         width: 432; height: 60; opacity: center.panelAlpha
         CenterText {
@@ -380,6 +435,7 @@ Item {
         model: center.tabs
         delegate: Item {
             id: tabIcon
+            z: header.z
             readonly property string role: modelData
             readonly property bool liveSymbol: role==='home' || role==='media'
             readonly property bool current: center.tab===index
@@ -590,7 +646,7 @@ Item {
             readonly property real p: center.detailFraction
             readonly property bool audio: center.detailName==='audio'
             readonly property var route: audio ? center.device.centerRoutes[center.detailRow] : null
-            x:(audio ? 0 : 224)*(1-p); y:224+((audio ? center.audioY(center.detailRow,center.detailRow) : 90*center.detailRow)-224)*p
+            x:(audio ? 0 : 224)*(1-p); y:224+((audio ? (center.audioLayout[center.detailRow] || 0)-center.audioScroll : 90*center.detailRow)-224)*p
             width:208+224*p; height:96-(audio ? 0 : 16)*p
             inkExtent:Qt.size(432,96)
             scale:center.morphSourceScale+(1.025-center.morphSourceScale)*p

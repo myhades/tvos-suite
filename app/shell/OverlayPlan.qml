@@ -2,7 +2,7 @@ import QtQuick 2.9
 import "../design/materials/BackdropRegion.js" as Region
 
 // Keep the original premultiplied RGB and opacity together through readback.
-// Both grids sample exactly the odd pixel centres of the same 448 x 576 crop.
+// Both grids sample exactly the odd pixel centres of the same 448 x 720 crop.
 ShaderEffect {
     property variant source
     property int columns: 56

@@ -16,8 +16,11 @@ var hierarchy = {
     "figure.walk.departure": true,
     "guitars.fill": true,
     "hifispeaker.2.fill": true,
+    "hifispeaker.and.homepod.fill": true,
+    "hifispeaker.and.homepodmini.fill": true,
     "hifispeaker.fill": true,
     "homepod.2.fill": true,
+    "homepod.and.homepodmini.fill": true,
     "homepod.fill": true,
     "homepodmini.2.fill": true,
     "homepodmini.fill": true,
@@ -39,6 +42,7 @@ var hierarchy = {
     "plus.circle": true,
     "speaker.slash.fill": true,
     "speaker.wave.2.fill": true,
+    "speaker.wave.3.fill": true,
     "suitcase.cart.fill": true,
     "sun.horizon.fill": true,
     "sunrise.fill": true,
@@ -53,7 +57,15 @@ var hierarchy = {
     "web.camera.fill": true,
     "wrench.and.screwdriver.fill": true,
     "xmark.circle": true,
-    "tv.and.hifispeaker.fill@semibold": true
+    "tv.and.hifispeaker.fill@semibold": true,
+    "homepod.fill@semibold": true,
+    "homepodmini.fill@semibold": true,
+    "homepod.2.fill@semibold": true,
+    "homepodmini.2.fill@semibold": true,
+    "homepod.and.homepodmini.fill@semibold": true,
+    "hifispeaker.and.homepod.fill@semibold": true,
+    "hifispeaker.and.homepodmini.fill@semibold": true,
+    "hifispeaker.2.fill@semibold": true
 }
 var color = {
     "accessibility": true,
@@ -108,8 +120,11 @@ var colorLight = {
 }
 var automatic = {
     "hifispeaker.2.fill": "hierarchy",
+    "hifispeaker.and.homepod.fill": "hierarchy",
+    "hifispeaker.and.homepodmini.fill": "hierarchy",
     "hifispeaker.fill": "hierarchy",
     "homepod.2.fill": "hierarchy",
+    "homepod.and.homepodmini.fill": "hierarchy",
     "homepod.fill": "hierarchy",
     "homepodmini.2.fill": "hierarchy",
     "homepodmini.fill": "hierarchy",
@@ -179,8 +194,11 @@ var names = [
     "guitars.fill",
     "heart.fill",
     "hifispeaker.2.fill",
+    "hifispeaker.and.homepod.fill",
+    "hifispeaker.and.homepodmini.fill",
     "hifispeaker.fill",
     "homepod.2.fill",
+    "homepod.and.homepodmini.fill",
     "homepod.fill",
     "homepodmini.2.fill",
     "homepodmini.fill",
@@ -230,6 +248,7 @@ var names = [
     "sparkles",
     "speaker.slash.fill",
     "speaker.wave.2.fill",
+    "speaker.wave.3.fill",
     "square.grid.2x2.fill",
     "star.fill",
     "suitcase.cart.fill",
@@ -286,7 +305,18 @@ var profiles = {
     },
     "outputs": {
         "tv.and.hifispeaker.fill": "medium@large",
-        "hifispeaker.fill": "medium@large"
+        "hifispeaker.fill": "medium@large",
+        "homepod.fill": "medium@large",
+        "homepodmini.fill": "medium@large",
+        "homepod.2.fill": "medium@large",
+        "homepodmini.2.fill": "medium@large",
+        "homepod.and.homepodmini.fill": "medium@large",
+        "hifispeaker.and.homepod.fill": "medium@large",
+        "hifispeaker.and.homepodmini.fill": "medium@large",
+        "hifispeaker.2.fill": "medium@large"
+    },
+    "volume": {
+        "tv": "semibold@medium"
     },
     "cameraBadge": {
         "web.camera": "semibold@small",

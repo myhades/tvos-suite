@@ -20,14 +20,16 @@ Item {
     readonly property alias soft: softened
     // The external overlay uses only the right-hand 640 pixels. Keep a 32 px
     // margin for the blur and refraction, aligned to all three downsample passes.
-    readonly property rect sampleRect: sampledBackground ? Region.field : Qt.rect(0, 0, 1920, 864)
+    readonly property rect sampleRect: sampledBackground
+        ? Qt.rect(Region.field.x,0,Region.field.width,scene ? scene.height : Region.field.height)
+        : Qt.rect(0,0,1920,1080)
 
     // Filtering at the measured grid keeps the broadest blur from collapsing
     // to 21 x 27 texels. Kernel offsets below are in screen pixels.
     readonly property int fieldColumns: sampledBackground && scene ? scene.fieldColumns || 56 : 56
     readonly property real filterScale: sampledBackground ? fieldColumns / sampleRect.width : 1
     function bufferSize(divisor) {
-        if (sampledBackground) return Region.grid(fieldColumns);
+        if (sampledBackground) return Qt.size(fieldColumns,Math.round(sampleRect.height*filterScale));
         return Qt.size(Math.ceil(sampleRect.width * filterScale / divisor),
                        Math.ceil(sampleRect.height * filterScale / divisor));
     }

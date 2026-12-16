@@ -9,7 +9,10 @@ ROOT = Path(__file__).resolve().parents[2]
 ART = ROOT / "assets/ui/home-symbols"
 MODES = ("mono", "hierarchy", "color")
 # Only export additional weights at sizes that benefit from them.
-WEIGHTED = ("tv.and.hifispeaker.fill@semibold",)
+SPEAKERS = ("homepod.fill", "homepodmini.fill", "homepod.2.fill", "homepodmini.2.fill",
+            "homepod.and.homepodmini.fill", "hifispeaker.and.homepod.fill",
+            "hifispeaker.and.homepodmini.fill", "hifispeaker.2.fill")
+WEIGHTED = tuple(name + "@semibold" for name in ("tv.and.hifispeaker.fill", *SPEAKERS))
 
 
 # Visible masks at 1080p. A profile overrides only named symbols, so custom
@@ -22,7 +25,8 @@ PROFILES = {
     "controls": {"power": "medium@medium", "airplayaudio": "semibold@large",
                  "accessibility": "medium@large", "magnifyingglass": "medium@large",
                  "checkmark": "bold@medium"},
-    "outputs": {"tv.and.hifispeaker.fill": "medium@large", "hifispeaker.fill": "medium@large"},
+    "outputs": dict.fromkeys(("tv.and.hifispeaker.fill", "hifispeaker.fill", *SPEAKERS), "medium@large"),
+    "volume": {"tv": "semibold@medium"},
     "cameraBadge": {"web.camera": "semibold@small", "video.doorbell.fill": "medium@small",
                     "video.fill": "regular@small"},
     "camera": {"web.camera": "semibold@medium", "video.doorbell.fill": "medium@medium",
@@ -73,6 +77,8 @@ def pack(source):
     for name in WEIGHTED:
         index["hierarchy"].append(name)
         files[ART / "hierarchy" / f"{name}.png"] = source / f"hierarchy-{name}.png"
+    for name in ("homepod.fill", "homepodmini.fill"):
+        files[ART / "optical" / f"{name}@semibold-mask.png"] = source / f"mono-{name}@semibold.png"
     for variant in optical_symbols():
         name = variant.split("@")[0]
         mode = dict(index["automatic"]).get(name, "mono")
