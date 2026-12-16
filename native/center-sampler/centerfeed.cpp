@@ -150,9 +150,9 @@ private:
             if(sock<0)return;
             if(::connect(sock,reinterpret_cast<sockaddr *>(&addr),sizeof(addr))<0){::close(sock);return;}
             // Leave room for one full-resolution RGBA plan in a single packet.
-            int sendBuffer=2*(columns*(columns*9/7)*4+1024);
+            int sendBuffer=2*(columns*(columns*45/28)*4+1024);
             ::setsockopt(sock,SOL_SOCKET,SO_SNDBUF,&sendBuffer,sizeof(sendBuffer));
-            const uchar hello[]={'G',uchar(columns)};
+            const uchar hello[]={'H',uchar(columns)};
             if(::send(sock,hello,sizeof(hello),MSG_NOSIGNAL)!=sizeof(hello)){::close(sock);return;}
             { QMutexLocker lock(&socketMutex); fd=sock; }
             notifier=new QSocketNotifier(fd,QSocketNotifier::Read,this);
@@ -183,9 +183,9 @@ public:
         QByteArray packet(5,'\0');
         packet[0]='P';
         qToLittleEndian<quint32>(ticket,reinterpret_cast<uchar *>(packet.data()+1));
-        if(image.size()==QSize(columns,columns*9/7)) {
+        if(image.size()==QSize(columns,columns*45/28)) {
             const auto data=image.convertToFormat(QImage::Format_RGBA8888_Premultiplied);
-            packet.append(reinterpret_cast<const char *>(data.constBits()),columns*(columns*9/7)*4);
+            packet.append(reinterpret_cast<const char *>(data.constBits()),columns*(columns*45/28)*4);
         }
         // A short plan reports a failed readback and lets this capture be discarded.
         sendPart(ticket,packet);
@@ -204,8 +204,8 @@ private:
         scheduleCapture();
     }
     void receive() {
-        std::array<uchar,5+168*216*3> buf;
-        const int rows=columns*9/7,bytes=columns*rows*3;
+        std::array<uchar,5+168*270*3> buf;
+        const int rows=columns*45/28,bytes=columns*rows*3;
         ssize_t n=::recv(fd,buf.data(),buf.size(),0);
         if(n<1){stop();return;}
         if(n==1 && buf[0]=='U') {stop();emit initialFrameReady();return;}

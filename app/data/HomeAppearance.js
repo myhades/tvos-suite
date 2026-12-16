@@ -218,6 +218,7 @@ function style(entity, preferences, camera, online) {
         originalTitle: entity.title || entity.id,
         symbol: label(choices, saved.icon) ? saved.icon : camera ? "video.fill" : "house.fill",
         tint: label(colors, tint) ? tint : colors[0][0],
+        available: (camera || online !== false) && entity.available !== false,
         image: entity.image,
         stream: entity.stream,
         room: camera ? saved.room || "" : "",

@@ -42,3 +42,10 @@ function fromPoints(points) {
     }
     return timingForSamples(times, values);
 }
+
+// SwiftUI .blurReplace removal, default withAnimation, tvOS 27.2.
+// Median white level over black across four 4K takes, converted to progress.
+var blurRemoval = fromPoints([[0,0],[17,.024],[33,.067],[50,.145],[67,.204],
+    [83,.294],[100,.367],[117,.443],[133,.514],[150,.573],[167,.627],
+    [183,.682],[200,.722],[217,.765],[250,.824],[267,.851],[300,.894],
+    [333,.925],[383,.957],[433,.976],[483,.988],[550,.995],[600,1]]);

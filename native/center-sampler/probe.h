@@ -6,7 +6,7 @@
 #ifndef PROBE_TAP
 #define PROBE_TAP at
 #endif
-enum { W=1280, H=720, X=832, MAX_N=168*216 };
+enum { W=1280, H=720, X=832, MAX_N=168*270 };
 static int supported_grid(int cols) { return cols==56 || cols==112 || cols==168; }
 
 /* At 168 columns the output grid covers 4/3 by 4/3 physical taps per
@@ -34,7 +34,7 @@ static void footprint(int x,int y,int cols,int sum[3]) {
 }
 static int probe_initial(int cols,uint8_t *out) {
     if(!supported_grid(cols)) return -1;
-    int rows=cols*9/7,taps=cols==112 ? 4 : 16;
+    int rows=cols*45/28,taps=cols==112 ? 4 : 16;
     int bright=0;
     for(int y=0;y<rows;++y) for(int x=0;x<cols;++x) {
         int k=y*cols+x;
@@ -75,7 +75,7 @@ typedef struct {
     uint8_t weight;
 } ProbeColor;
 
-enum { LEVELS=9, PYRAMID_SIZE=MAX_N+84*108+42*54+21*27+11*14+6*7+3*4+2*2+1 };
+enum { LEVELS=10, PYRAMID_SIZE=MAX_N+84*135+42*68+21*34+11*17+6*9+3*5+2*3+1*2+1 };
 static ProbeColor pyramid[PYRAMID_SIZE];
 
 static int observe(int x,int y,int cols,int taps,const uint8_t *plan,ProbeColor *point) {
@@ -125,7 +125,7 @@ static void fill_level(ProbeColor *dst,int w,int h,const ProbeColor *src) {
 
 static int probe_reconstruct(int cols,const uint8_t *plan,uint8_t *out) {
     if(!supported_grid(cols) || !plan) return -1;
-    int rows=cols*9/7,taps=cols==112 ? 4 : 16;
+    int rows=cols*45/28,taps=cols==112 ? 4 : 16;
 
     int valid=0,bright=0;
     for(int y=0;y<rows;++y) for(int x=0;x<cols;++x) {
@@ -140,8 +140,8 @@ static int probe_reconstruct(int cols,const uint8_t *plan,uint8_t *out) {
     // only the cells touched by those taps from their unmarked neighbours.
     for(int i=0;i<16;++i) {
         int tx=64+32*(i%4),ty=48+32*(i/4);
-        int lastX=((tx+2)*cols-1)/224,lastY=((ty+1)*rows-1)/288;
-        for(int y=ty*rows/288;y<=lastY;++y)
+        int lastX=((tx+2)*cols-1)/224,lastY=((ty+1)*rows-1)/(H/2);
+        for(int y=ty*rows/(H/2);y<=lastY;++y)
             for(int x=tx*cols/224;x<=lastX;++x) pyramid[y*cols+x].weight=0;
     }
     if(valid<cols*rows/32) return 0;

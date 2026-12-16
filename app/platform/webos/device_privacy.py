@@ -99,7 +99,7 @@ def active(unit):
 
 
 def healthy():
-    return (any(active(n) for n in ("tvos-suite-shell", "atlauncher-shell"))
+    return (active("tvos-suite-shell")
             and all(active(n) for n in ("ls-hubd", "sam", "surface-manager-daemon", "settings-service",
                                         "contentminer", "rec-info-adapter")))
 

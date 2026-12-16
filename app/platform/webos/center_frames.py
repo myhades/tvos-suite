@@ -105,12 +105,12 @@ class CenterFrames:
             return
         client.settimeout(1)
         hello = client.recv(3)
-        if len(hello) != 2 or hello[:1] != b'G' or hello[1] not in (56, 112, 168):
+        if len(hello) != 2 or hello[:1] != b'H' or hello[1] not in (56, 112, 168):
             return
         columns = hello[1]
-        client.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, columns * (columns * 9 // 7) * 3 + 1024)
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, columns * (columns * 45 // 28) * 3 + 1024)
         pixels = ctypes.CDLL(str(LIBRARY))
-        patch = ctypes.create_string_buffer(columns * (columns * 9 // 7) * 3)
+        patch = ctypes.create_string_buffer(columns * (columns * 45 // 28) * 3)
         if pixels.center_open():
             client.send(b'U')
             return
@@ -127,8 +127,8 @@ class CenterFrames:
         previous = None
         misses = 0
         try:
-            client.send(b'R' + patch.raw if seed and pixels.center_initial_sample(columns, patch) else b'D')
-            plan_bytes = columns * (columns * 9 // 7) * 4
+            client.send(b'R' + patch.raw if seed and pixels.center_initial_sample_full(columns, patch) else b'D')
+            plan_bytes = columns * (columns * 45 // 28) * 4
             ticket = plan = captured = None
             while not stop.is_set():
                 try:
@@ -171,7 +171,7 @@ class CenterFrames:
                 # One transaction owns the capture surface. Its foreground can
                 # arrive before or after presentation, even after a tap retry.
                 decode_start = time.monotonic_ns() if trace else 0
-                rc = pixels.center_decode(columns, plan, patch) if captured and plan else 0
+                rc = pixels.center_decode_full(columns, plan, patch) if captured and plan else 0
                 end = time.monotonic_ns()
                 ticket = plan = captured = None
                 if rc < 0 or stop.is_set():

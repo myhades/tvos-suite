@@ -12,6 +12,57 @@ QtObject {
     property string activeOutput: ''
     property var remoteOutputs: []
     property bool localEnabled: true
+    property var outputVolumes: ({})
+    readonly property int outputCount: remoteOutputs.length+(localEnabled ? 1 : 0)
+    function showSlider(id) {
+        return outputCount>=2 && isAirPlay(id) && remoteOutputs.indexOf(id)>=0;
+    }
+    function volumeOf(id) {
+        var n=outputVolumes[id];
+        return typeof n==='number' ? n : previewAudio ? 35 : -1;
+    }
+    function stepPreviewVolume(primary,delta) {
+        if (!previewAudio) return volumeOf(primary);
+        var levels=Object.assign({},outputVolumes);
+        var before=volumeOf(primary);
+        levels[primary]=Math.max(0,Math.min(100,before+delta));
+        remoteOutputs.forEach(function(id){
+            if (id!==primary) levels[id]=Math.max(0,Math.min(100,device.volumeOf(id)+levels[primary]-before));
+        });
+        outputVolumes=levels;
+        return levels[primary];
+    }
+    function adjustSpeaker(id,delta) {
+        if (!showSlider(id) || volumeOf(id)<0 || switchingAudio) return;
+        var copy={};
+        Object.keys(outputVolumes).forEach(function(k){copy[k]=device.outputVolumes[k];});
+        copy[id]=Math.max(0,Math.min(100,volumeOf(id)+delta));
+        outputVolumes=copy;
+        if (!previewAudio && transport) {
+            var token=Date.now()+':'+(delta>0?'up_':'down_')+id+':'+Math.floor(Math.random()*1000000);
+            transport.call(settingsUri+'setSystemSettings',{app_id:'com.myhades.tvossuite',category:'tvos-suite',
+                           settings:{audioRequest:token}},function(){});
+            levelRefresh.restart();
+        }
+    }
+    property Timer levelRefresh: Timer {
+        interval: 450
+        onTriggered: device.refreshAudio()
+    }
+    function mixGlyph(route) {
+        if (route.indexOf("mastervolume_")===0) route=activeOutput || route;
+        if (!remoteOutputs.length) return outputGlyph(route);
+        var icons=remoteOutputs.map(function(k){ return device.outputGlyph(k); });
+        if (!localEnabled && icons.length===1) return icons[0];
+        var mini=icons.indexOf("homepodMini")>=0, pod=icons.indexOf("homepod")>=0;
+        if (mini && pod) return "homepodMix";
+        if (icons.length>=2 && icons.every(function(g){return g==="homepod";})) return "homepodPair";
+        if (icons.length>=2 && icons.every(function(g){return g==="homepodMini";})) return "homepodMiniPair";
+        if (localEnabled && /^(tv_speaker|internal_speaker|tv)$/.test(route) && (mini || pod)) return mini?"tvMini":"tvPod";
+        if (mini || pod) return mini?"speakerMini":"speakerPod";
+        if (icons.length===1 && /Pair$/.test(icons[0])) return icons[0];
+        return "speakerPair";
+    }
     readonly property var localRoutes: outputs.filter(function(r){return !device.isAirPlay(r.id);})
     readonly property var speakers: outputs.filter(function(r){return device.isAirPlay(r.id);})
     readonly property var pickerRoutes: localRoutes.filter(function(r){return r.id===device.activeOutput;}).concat(speakers)
@@ -68,10 +119,14 @@ QtObject {
             if (!outputs.length) outputs=[{id:'tv_speaker',label:Ui.text('TV Speakers')},{id:'external_arc',label:'HDMI ARC'},
                 {id:'airplay_dining',label:Ui.text('Dining Room'),glyph:'homepodMiniPair'},
                 {id:'airplay_homepod',label:'HomePod',glyph:'homepod'},
-                {id:'airplay_mac',label:'MacBook Air',glyph:'laptop'}];
+                {id:'airplay_mac',label:'MacBook Air',glyph:'laptop'}].concat(
+                ['Backyard','Bedroom','Den','Family Room','Guest Room','Hallway','Kitchen','Library',
+                 'Living Room','Office','Patio','Studio','Terrace','Workshop'].map(function(name,i) {
+                    return {id:'airplay_demo_'+i,label:name,glyph:['homepodMini','homepod','speaker','homepodPair'][i%4]};
+                }));
             return;
         }
-        requestAudio(audioPickerOpen ? 'discover' : 'read');
+        requestAudio('read');
     }
     function chooseOutput(index) {
         var route=centerRoutes[index];
@@ -120,6 +175,7 @@ QtObject {
         var waiting=connectingOutputs;
         audioResult.stop(); readingAudio=false; switchingAudio=false; audioRequest='';
         if (data) {
+            if (!levelRefresh.running) outputVolumes=data.volumes || {};
             var pending=data.connecting || [];
             if (JSON.stringify(pending)!==JSON.stringify(waiting)) connectingOutputs=pending;
             activeOutput=data.active || '';
@@ -241,7 +297,7 @@ QtObject {
     onWatchingNetworkChanged: if (watchingNetwork) refreshNetwork()
     onWatchingTimerChanged: if (watchingTimer && transport) { readChoices(); refreshTimer(); }
     property Timer poll: Timer {
-        interval:5000; running:device.watchingNetwork || device.watchingTimer || device.audioPickerOpen; repeat:true
+        interval:device.audioPickerOpen && device.outputCount>=2 ? 1100 : 5000; running:device.watchingNetwork || device.watchingTimer || device.audioPickerOpen; repeat:true
         onTriggered: {
             if (device.audioPickerOpen) device.refreshAudio();
             if (device.watchingNetwork) device.refreshNetwork();

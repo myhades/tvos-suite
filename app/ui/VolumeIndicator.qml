@@ -333,10 +333,6 @@ Item {
                     filled += .12*max(art-panelLuma(art)*.55, vec3(0.))*smoothstep(.15,.55,length(art-panelLuma(art)));
                     highp float rails = exp(-.62*(depth-1.25)*(depth-1.25))*abs(n.x);
                     filled += mix(.18*lip*side, (.145+.017*n.x)*rails, slim)*(1.0-filled);
-                    // Keep the inner bevel consistent across backgrounds and widths.
-                    highp float seam = exp(-1.55*(depth-.76)*(depth-.76));
-                    highp float roll = 1.-smoothstep(.0, min(radius*.65,6.), depth);
-                    filled *= 1.-.115*seam-.055*roll;
                     filled += .085*exp(-1.4*(depth-2.25)*(depth-2.25))*(.4+.6*side);
                     filled = mix(filled, track, .55*shadeAmount);
                     mediump vec3 lit = mix(track,filled,amount);
@@ -353,6 +349,10 @@ Item {
                         glow += .17 * smoothstep(.18,.54,glow);
                         lit += glow * (1.-clamp(lit,0.,1.));
                     }
+                    // Outline the entire capsule after compositing the track, fill and CEC pulse.
+                    highp float seam = exp(-1.55*(depth-.76)*(depth-.76));
+                    highp float roll = 1.-smoothstep(.0, min(radius*.65,6.), depth);
+                    lit *= 1.-.115*seam-.055*roll;
                     gl_FragColor = ditherSdr(vec4(clamp(lit, 0.0, 1.0) * alpha, alpha));
                 }"
         }
@@ -361,13 +361,23 @@ Item {
             // for the TV + speaker and cap the wider Bluetooth silhouette.
             width: glyph === "bluetooth-speaker" ? 40 : 36
             height: 27
-            weight: glyph === "tv-speakers" ? "semibold" : "regular"
+            weight: "semibold"
             mipBias: -.45
             anchors.centerIn: parent
             anchors.verticalCenterOffset: (parent.height - parent.width) / 2
             scale: parent.width / 78
             opacity: 1 - hud.narrow
-            glyph: hud.muted ? "volume-muted" : hud.outputGlyph
+            readonly property bool combo: !hud.muted && (hud.outputGlyph==="tvPod" || hud.outputGlyph==="tvMini")
+            glyph: hud.muted ? "volume-muted" : combo ? "" : hud.outputGlyph
+            Loader {
+                anchors.fill: parent
+                active: parent.combo
+                property color tint: parent.ink
+                sourceComponent: StackedOutputIcon {
+                    mini: hud.outputGlyph === "tvMini"
+                    ink: parent.tint
+                }
+            }
             ink: !hud.muted && hud.displayedLevel > .18 ? "#484848" : "#fafafa"
         }
     }

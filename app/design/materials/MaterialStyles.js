@@ -30,6 +30,10 @@ var folderRim = {band: 14, bend: 15, trim: 1, rimGain: 1};
 var centerScrim = Qt.vector3d(0.50, 0.30, 180);
 // Tone is (luminance gain, lift, chroma). External transmission accounts
 // for the compositor's contribution and does not apply to a local scene.
+// Small controls over live PiP use a shallower lens and retain local colour.
+var pictureControls = {band: 10, bend: 9, rimGain: 1.15, rimWidth: 1, blurSpread: 9,
+                       rimClarity: .15, flatRimOpacity: .18, transmission: 0,
+                       tone: Qt.vector3d(.69, .09, .78)};
 var control = {band: 20, bend: 44, rimGain: 1, rimWidth: 1, blurSpread: 6.4, rimClarity: 0.25, flatRimOpacity: 0.18,
                tone: Qt.vector3d(0.541, 0.096, 0.876),
                nestedTone: Qt.vector3d(0.50, 0.123, 1.18), transmission: 0.26};

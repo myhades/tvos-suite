@@ -196,11 +196,11 @@ Item {
         menuDepth: controlCenter.opened && controlCenter.item ? controlCenter.item.focusContext : folderMenu.shown ? 2 : appMenu.shown ? 1 : 0
         selection: {
             if (nameDialog.visible) return '';
-            if (controlCenter.opened) return controlCenter.item.page + '/' + controlCenter.item.row;
+            if (controlCenter.opened) return controlCenter.item.page + '/' + controlCenter.item.row + (controlCenter.item.audioSlider.focused ? '/volume' : '');
             if (confirmDialog.prepared) return 'button' + confirmDialog.choice;
             if (folderMenu.shown) return 'row' + folderMenu.index;
             if (appMenu.shown) return 'row' + appMenu.index;
-            if (settings.open) return 'row' + settingsView.index;
+            if (settings.open) return 'row' + settingsView.index + (settingsView.currentPanel.audioSlider.focused ? '/volume' : '');
             if (inFolder) return 'member' + home.folderGrid.selected;
             if (home.carouselFull) return 'button' + home.pill;
             if (onWall) return 'poster' + home.card;
@@ -357,37 +357,69 @@ Item {
     property url aerialPlayer: Qt.resolvedUrl('../screensaver/AerialPlayer.qml')
     property var media: ({})
     property bool previewMedia: false
-    property bool mediaAvailable: true
     property int mediaEpoch: 0
+    property string rejectedTransport: ""
+    property string pendingTransport: ""
+    property int transportSerial: 0
+    function transportKey(session) {
+        return session.id ? JSON.stringify([session.app,session.id,session.playing]) : "";
+    }
+    function publishSession(session) {
+        var key=transportKey(session);
+        if (key!==rejectedTransport) rejectedTransport="";
+        if (key!==pendingTransport) { pendingTransport=""; transportTimeout.stop(); }
+        if (!key || rejectedTransport===key) session.canToggle=false;
+        media=session;
+    }
     function refreshMedia() {
-        if (!luna || previewMedia || !mediaAvailable) return;
+        if (!luna || previewMedia) return;
         var epoch=++mediaEpoch;
-        call('luna://com.webos.media/getActivePipelines',{},function(r){
-            if (epoch!==mediaEpoch || previewMedia) return;
-            if (r && r.returnValue===false) {mediaAvailable=false;media={};return;}
-            var session=MediaSessions.current(r,media.id,appById,appId);
-            if (!session.active || !controlCenter.opened) {media=session;return;}
-            if (session.id!==media.id) media=session;
-            call('luna://com.webos.media/getPipelineState',{mediaId:session.id},function(result){
-                if (epoch!==mediaEpoch || previewMedia) return;
-                media=MediaSessions.withTiming(session,result);
+        function stale() { return epoch!==mediaEpoch || previewMedia; }
+        call('luna://com.webos.media/getForegroundAppInfo',{},function(reply){
+            if (stale()) return;
+            var foreground=MediaSessions.current(reply,media.id,appById,appId);
+            if (foreground.active && !controlCenter.opened) { publishSession(foreground); return; }
+            // Publish a new source immediately. Never show the previous app's art while waiting.
+            if (foreground.active && (foreground.app!==media.app || foreground.id!==media.id))
+                publishSession(Object.assign({},foreground));
+            call('luna://com.webos.media/getActivePipelines',{},function(pipes){
+                if (stale()) return;
+                var session=foreground.active ? MediaSessions.supplement(foreground,pipes)
+                    : MediaSessions.current(pipes,media.id,appById,appId);
+                if (!controlCenter.opened || !session.id) { publishSession(session); return; }
+                call('luna://com.webos.media/getPipelineState',{mediaId:session.id},function(result){
+                    if (!stale()) publishSession(MediaSessions.withTiming(session,result));
+                });
             });
         });
     }
     function toggleMediaPlayback() {
-        if (!mediaActive || !media.id) return;
+        if (!mediaActive || !media.canToggle || !media.id || pendingTransport) return;
         if (previewMedia) {
-            var changed={};Object.keys(media).forEach(function(key){changed[key]=media[key];});
-            if (changed.playing && changed.sampledAt)
+            var changed=Object.assign({},media);
+            if (changed.playing && changed.sampledAt && changed.position>=0 && changed.duration>0)
                 changed.position=Math.min(changed.duration,changed.position+Date.now()-changed.sampledAt);
             changed.sampledAt=Date.now(); changed.playing=!changed.playing; media=changed; return;
         }
+        var key=transportKey(media), serial=++transportSerial;
+        pendingTransport=key;
+        transportTimeout.restart();
         call('luna://com.webos.media/'+(media.playing?'pause':'play'),{mediaId:media.id},function(r){
+            if (serial!==transportSerial || pendingTransport!==key || key!==transportKey(media)) return;
             if (r && r.returnValue) refreshMedia();
-            else {controlCenter.dismiss();confirmDialog.alert(Ui.text('Now Playing'),serviceErrorDetail(r) || Ui.text('This TV doesn’t support this action.'));}
+            else rejectTransport();
         });
     }
-    Timer { interval:5000;running:home.onTv && !home.away && home.mediaAvailable && !home.previewMedia && !!home.luna;repeat:true;onTriggered:home.refreshMedia() }
+    function rejectTransport() {
+        if (!pendingTransport || pendingTransport!==transportKey(media)) return;
+        transportTimeout.stop();
+        rejectedTransport=pendingTransport;
+        pendingTransport="";
+        media=Object.assign({},media,{canToggle:false});
+    }
+    // A successful service reply can still leave the player unchanged.
+    Timer { id: transportTimeout; interval: 4000; onTriggered: home.rejectTransport() }
+    Timer { interval:controlCenter.opened ? 2000 : 5000;triggeredOnStart:true;running:home.onTv && (!home.away || controlCenter.opened) && !home.previewMedia && !!home.luna;repeat:true;onTriggered:home.refreshMedia() }
     readonly property bool mediaActive: !!(media && media.active)
     readonly property alias screenSaver: saver
     property bool nativeSaverActive: false
@@ -649,7 +681,6 @@ Item {
             away = false;
             handoff.returnCard();
         }
-        mediaAvailable = true;
         refreshMedia();
     }
     onAwayChanged: if (away) { activatedFromAppAt = 0; appMotion.wentAway(); }
@@ -682,6 +713,8 @@ Item {
         id: localOverlay
         active: !home.away && !home.externalCenter && (controlCenter.active || passive.noticeActive)
         sourceComponent: LocalOverlayScene {
+            fullHeight: !!controlCenter.item && controlCenter.item.detailName==="audio" &&
+                        (controlCenter.item.page==="audio" || controlCenter.item.morphing) && controlCenter.item.audioHeight>700
             scene: underlying
             fieldColumns: home.previewReturn && home.shellWindow ? home.shellWindow.sampleColumns : Region.columns
             sampleInterval: home.previewReturn && home.shellWindow ? Math.round(1000 / home.shellWindow.sampleHz) : Region.interval
@@ -694,7 +727,7 @@ Item {
     PassiveHudHost {
         id: passive
         cameraHost: home
-        outputGlyph: device.outputGlyph(home.volumeRoute || device.activeOutput || "tv_speaker")
+        outputGlyph: device.mixGlyph(home.volumeRoute || device.activeOutput || "tv_speaker")
         buttonHint: home.prefs.buttonHint || "LG Magic Remote"
         doNotDisturb: !!home.prefs.doNotDisturb
         cameraFeed: cameraFeedLoader
@@ -1657,6 +1690,8 @@ Item {
         render();
     }
     function settingsKey(key, back) {
+        var slider=settingsView.currentPanel.audioSlider;
+        if (!back && !settingsView.transitioning && (slider.consume(key) || (slider.focused && isOk(key)))) return true;
         if (!back && !isOk(key) && key !== Qt.Key_Up && key !== Qt.Key_Down)
             return key === Qt.Key_Left || key === Qt.Key_Right;
         if (settingsView.transitioning) {
@@ -1681,7 +1716,7 @@ Item {
             var step = key === Qt.Key_Up ? -1 : 1;
             var to = level.index + step;
             while (to >= 0 && to < n && (settingsView.page.rows[to].plain || settingsView.page.rows[to].hidden)) to += step;
-            if (to >= 0 && to < n) { level.index = to; settingsView.selectRow(to); }
+            if (to >= 0 && to < n) { level.index = to; settingsView.selectRow(to); slider.enter(step<0); }
             else settingsView.currentPanel.scrollReadOnly(step);
         } else if (isOk(key)) {
             var info = settingsView.page.rows[level.index];
@@ -1856,7 +1891,7 @@ Item {
         weather: typeof companion.environment.weather === 'string' ? companion.environment.weather : ''
     })
     readonly property bool companionSettingsReady: !!companion.settings
-    onCompanionSettingsChanged: if (!companionSettings.paired) cameraSnapshots = ({})
+    onCompanionSettingsChanged: if (!companionSettings.paired) { cameraSnapshots = ({}); offlineCameras = ({}); }
     property bool companionSaving: false
     property bool privacySaving: false
     property bool previewPrivacy: false
@@ -1898,11 +1933,25 @@ Item {
     readonly property bool hasHomeCamera: !!companionCamera
     readonly property string cameraSnapshotId: companionCamera && !companionCamera.preview ? companionCamera.id : ""
     property var cameraSnapshots: ({})
+    property var offlineCameras: ({})
+    function setCameraOffline(id, offline) {
+        if (!id || !!offlineCameras[id] === offline) return;
+        var flags = Object.assign({},offlineCameras);
+        if (offline) flags[id]=true;
+        else delete flags[id];
+        offlineCameras=flags;
+        if (!offline) return;
+        var snapshots=Object.assign({},cameraSnapshots);
+        delete snapshots[id];
+        cameraSnapshots=snapshots;
+        if (pinnedId===id) pinnedStill=null;
+        companion.cameraSnapshot(id,{clear:true});
+    }
     readonly property var cameraSnapshot: companionCamera && companionCamera.preview ?
         companionCamera.snapshot : cameraSnapshots[cameraSnapshotId] || ({})
     onCameraSnapshotIdChanged: if (controlCenter.item && controlCenter.item.cameraInUse) refreshCameraSnapshot()
     function storeCameraSnapshot(id, result) {
-        if (!result || !result.timestamp ||
+        if (offlineCameras[id] || !result || !result.timestamp ||
             !companionCameras.some(function(camera) { return camera.id === id; })) return;
         var old = cameraSnapshots[id];
         if (old && old.timestamp >= result.timestamp) return;
@@ -1911,12 +1960,12 @@ Item {
         cameraSnapshots = updated;
     }
     function fetchCameraSnapshot(id, refresh) {
-        if (!id) return;
+        if (!id || offlineCameras[id]) return;
         companion.cameraSnapshot(id, refresh ? {} : null, function(result) { home.storeCameraSnapshot(id, result); });
     }
     function refreshCameraSnapshot() {
         var id = cameraSnapshotId;
-        if (!id) return;
+        if (!id || offlineCameras[id]) return;
         companion.cameraSnapshot(id, null, function(result) {
             home.storeCameraSnapshot(id, result);
             if (result && !result.timestamp && id === home.cameraSnapshotId &&
@@ -2374,7 +2423,7 @@ Item {
             if (settings.open) {
                 okSuppress = true;
                 if (settingsView.transitioning) settingsKey(key, false);
-                else settingsView.holdRow();
+                else if (!settingsView.currentPanel.audioSlider.focused) settingsView.holdRow();
                 return true;
             }
             if (editing) { okSuppress = true; finishEditing(); return true; }
@@ -3340,18 +3389,31 @@ Item {
             id: cameraFeeds
             model: Math.max(1, home.viewerCameras.length)
             delegate: CameraStream {
+                id: viewedFeed
                 readonly property var device: home.viewerCameras[index] || null
                 readonly property bool current: device ? !!home.companionCamera && device.id === home.companionCamera.id :
                                                         !home.companionCamera
                 readonly property bool focused: current && !!controlCenter.item && controlCenter.item.page==="home" && controlCenter.item.row===0
                 width: current && (home.centerCameraExpanded || home.doorbellExpanded || focused) ? 1920 : 568
                 height: width*9/16
-                endpoint: device ? device.stream : home.cameraStream
+                readonly property bool reportedOffline: !!device && device.available===false
+                readonly property bool offline: reportedOffline || (!!device && !!home.offlineCameras[device.id])
+                readonly property bool live: !!item && item.hasFrame && !reportedOffline
+                onLiveChanged: if (live && snapshotId) home.setCameraOffline(snapshotId,false)
+                onDeviceChanged: if (device && device.available===false) home.setCameraOffline(device.id,true)
+                // Allow the local JPEG bridge its full 15 s first-frame wait.
+                Timer {
+                    interval: 16000
+                    running: viewedFeed.requested && !!viewedFeed.snapshotId && !viewedFeed.live && !viewedFeed.offline
+                    onTriggered: home.setCameraOffline(viewedFeed.snapshotId,true)
+                }
+                endpoint: reportedOffline ? "" : device ? device.stream : home.cameraStream
                 requested: home.cameraPinned && !!device && device.id===home.pinnedId || !!controlCenter.item && controlCenter.item.cameraInUse &&
                            (current || controlCenter.item.gridActive)
                 nativePlayer: home.cameraPlayer
                 snapshotId: device && !device.preview ? device.id : ""
                 onSnapshotReady: function(cameraId, snapshot) {
+                    if (home.offlineCameras[cameraId]) return;
                     companion.cameraSnapshot(cameraId, snapshot, function(result) { home.storeCameraSnapshot(cameraId, result); });
                 }
             }
@@ -3366,6 +3428,8 @@ Item {
     }
     CameraPictureInPicture {
         id: pinnedCamera
+        buttonHint: home.prefs.buttonHint || "LG Magic Remote"
+        pinned: home.cameraPinned
         parent: passive.hudSurface
         corner:home.pinCorner; controlsVisible:home.pinControlsActive; pointerEnabled:home.pointerEnabled
         cameraName:home.cameraName; videoFeed:cameraFeedLoader
@@ -3375,11 +3439,12 @@ Item {
         onControlsRequested: home.activatePinControls()
         onDismissControlsRequested: home.dismissPinControls()
         onCloseRequested: home.closeCameraPin()
+        onClosed: home.cameraPinned=false
         onExpandRequested: home.openPinnedCamera()
         onCornerRequested: home.pinCorner=nextCorner
     }
     function activatePinControls() {
-        if (!cameraPinned || !cameraPiPEnabled || controlCenter.opened) return false;
+        if (!cameraPinned || pinnedCamera.closing || !cameraPiPEnabled || controlCenter.opened) return false;
         if (pinControlsActive) return true;
         pinControlsActive=true;
         if (away && nativeCameraControls) shellWindow.mountPinControls();
@@ -3391,9 +3456,11 @@ Item {
         if (nativeCameraControls) shellWindow.unmountPinControls();
     }
     function closeCameraPin() {
-        dismissPinControls();
+        if (pinnedCamera.closing) return;
         pinReturnOrigin=Qt.rect(0,0,0,0);
-        cameraPinned=false;
+        if (pinnedCamera.visible) pinnedCamera.close();
+        else cameraPinned=false;
+        dismissPinControls();
     }
     function openPinnedCamera() {
         if (!cameraPinned || !cameraPiPEnabled || pinReturnOrigin.width>0) return;
