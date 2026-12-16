@@ -23,6 +23,12 @@ Item {
     readonly property real listOpacity: current ? Math.pow(host.titleMix, 0.61)
                                                : Math.pow(Math.max(0, 1 - host.titleMix / 0.50), 1.70)
     readonly property var selection: page.rows[rowIndex] || ({})
+    SpeakerFocus {
+        id: speakerFocus
+        route: panel.selection.audioRoute || ""
+        device: panel.selection.audioDevice
+    }
+    readonly property alias audioSlider: speakerFocus
     readonly property int rowHeight: page.twoLineRows ? 120 : 66
     function heightFor(index) {
         var entry=page.rows[index];
@@ -131,7 +137,9 @@ Item {
             if (page.rows[i].group) y += (i === 0 ? 45 : 80) * shown;
             if (page.rows[i].speakerGap) y += 14 * shown;
             offsets.push(y);
-            y += (heightFor(i) + rowGap) * shown;
+            var route=page.rows[i].audioRoute;
+            var extra=route && page.rows[i].audioDevice.showSlider(route) ? 76 : 0;
+            y += (heightFor(i) + rowGap + extra) * shown;
         }
         return {offsets: offsets, end: y};
     }
@@ -208,6 +216,10 @@ Item {
                         z: item && item.highlighted ? 2 : item && item.focusFill > 0 ? 1 : (opacity < 1 ? -1 : 0)
                         // Keep one extra row on each side for the focus and scroll animations.
                         active: opacity > 0 && y + track.y < listWindow.height + height + 58 && y + track.y > -2 * height - 58
+                        Behavior on y {
+                            enabled: panel.pageId==="airplaySpeakers" && panel.interactive
+                            SpeakerReflow {}
+                        }
                         sourceComponent: settingsRow
                     }
                 }
@@ -217,7 +229,20 @@ Item {
                         id: row
                         readonly property int itemIndex: parent ? parent.modelIndex : -1
                         readonly property var info: panel.page.rows[itemIndex] || ({})
-                        readonly property bool highlighted: !info.plain && !info.hidden && itemIndex === panel.rowIndex && panel.focusVisible
+                        readonly property bool highlighted: !info.plain && !info.hidden && itemIndex === panel.rowIndex && panel.focusVisible && !speakerFocus.focused
+                        Loader {
+                            active: !!row.info.audioRoute
+                            x: 16; y: row.height+6; width: row.width-32; height: 66
+                            sourceComponent: SpeakerLevel {
+                                route: row.info.audioRoute || ""
+                                device: row.info.audioDevice
+                                expanded: !!device && device.showSlider(route)
+                                highlighted: row.itemIndex===panel.rowIndex && panel.focusVisible && speakerFocus.focused
+                                pointerEnabled: panel.interactive && panel.host.pointerEnabled
+                                onPointed: { panel.host.hovered(row.itemIndex); speakerFocus.enter(true); }
+                                light: panel.host.light
+                            }
+                        }
                         readonly property color accessoryInk: highlighted ? panel.host.focusedSecondary : panel.host.secondaryColor
                         // tvOS dims disabled action text by appearance and focus. Plain rows report progress at normal contrast.
                         readonly property real labelOpacity: !info.busy || info.plain || info.audioChoice ? 1 :
@@ -377,9 +402,10 @@ Item {
                                 var last = panel.host.lastPointer;
                                 if (Math.abs(p.x - last.x) < 0.5 && Math.abs(p.y - last.y) < 0.5) return;
                                 panel.host.lastPointer = p;
+                                speakerFocus.focused=false;
                                 panel.host.hovered(row.itemIndex);
                             }
-                            onPressed: panel.host.hovered(row.itemIndex)
+                            onPressed: { speakerFocus.focused=false; panel.host.hovered(row.itemIndex); }
                             onClicked: if (!row.info.readOnly) panel.host.clicked(row.itemIndex)
                         }
                     }
