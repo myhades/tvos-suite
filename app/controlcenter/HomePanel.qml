@@ -18,11 +18,8 @@ Item {
     readonly property int sceneY: center.sceneTop
     function selectScene(index) {
         if (index<0 || index>=scenes.length) return;
-        function confirm() { feedback.index=index; feedback.restart(); }
-        if (paired && center.runScene) center.runScene(scenes[index].id, confirm);
-        else confirm();
+        center.sceneActions.start(scenes[index],paired ? center.runScene : null);
     }
-    Timer { id: feedback; interval: 540; property int index: -1; onTriggered: index=-1 }
     // The image itself is the same item from the tile through to full screen.
     MouseArea {
         width: 432; height: 243; enabled: panel.center.hasHomeCamera && panel.current
@@ -37,25 +34,69 @@ Item {
         font.pixelSize: 22; font.weight: Font.DemiBold; verticalAlignment: Text.AlignVCenter
     }
     Repeater {
-        model: panel.visibleScenes
+        model: panel.visibleScenes.length
         delegate: CenterButton {
+            id: tile
+            readonly property var scene: panel.visibleScenes[index] || ({})
+            readonly property var frame: panel.center.sceneActions.frame(scene)
+            readonly property color tint: scene.tint || "#f4f3f5"
+            readonly property bool white: Qt.colorEqual(tint, "#f4f3f5") || Qt.colorEqual(tint, "white")
+            readonly property real mixLevel: !white && frame ? frame.color : 0
+            readonly property color neutral: Qt.rgba(1-.91*emphasis,1-.91*emphasis,1-.90*emphasis,1)
+            function blend(level) {
+                return Qt.rgba(neutral.r+(tint.r-neutral.r)*level, neutral.g+(tint.g-neutral.g)*level,
+                               neutral.b+(tint.b-neutral.b)*level,1);
+            }
             readonly property int sceneIndex: panel.pageStart + index
             readonly property int homeRow: panel.center.sceneStart + sceneIndex
             x: (index%2)*224; y: panel.sceneY+Math.floor(index/2)*100; width: 208; height: 88
             center: panel.center; motion: panel.motion; selected: panel.current && panel.center.row===homeRow
-            Accessible.name: panel.paired ? modelData.title : Ui.text(modelData.title)
+            readonly property string title: panel.paired ? scene.title : Ui.text(scene.title)
+            readonly property string statusText: panel.center.sceneActions.failures[scene.id || scene.title] === true
+                ? Ui.text("Failed") : scene.available === false ? Ui.text("No Response") : ""
+            Accessible.name: title + (statusText ? ", " + statusText : "")
             onPointed: if (panel.current) panel.center.row=homeRow
             onActivated: if (panel.current) { panel.center.row=homeRow; panel.center.activate(); }
-            SymbolIcon { x: 15; anchors.verticalCenter: parent.verticalCenter; width: 38; height: 36
-                glyph: modelData.glyph || "scene-home"; symbol: modelData.symbol || ""
-                ink: parent.selected ? Qt.darker(modelData.tint || "#ffd067", 1.5) : modelData.tint || "#ffd067"
-                visible: feedback.index !== parent.sceneIndex }
-            SymbolIcon { x: 17; width: 34; height: 23; anchors.verticalCenter: parent.verticalCenter
-                visible: feedback.index===parent.sceneIndex; profile: "scene"; symbol: "checkmark"
-                ink: parent.selected ? "#222222" : "white" }
-            UiText { x: 65; width: parent.width-x-9; height: parent.height; text: panel.paired ? modelData.title : Ui.text(modelData.title)
-                font.pixelSize: 22; font.weight: Font.Medium; color: parent.selected ? "#242424" : "white"
-                verticalAlignment: Text.AlignVCenter; wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight }
+            SymbolIcon {
+                x: 18; width: 38; height: 36; anchors.verticalCenter: parent.verticalCenter
+                glyph: tile.scene.glyph || "scene-home"; symbol: tile.scene.symbol || ""
+                mode: "mono"; ink: tile.blend(tile.mixLevel)
+            }
+            ShaderEffect {
+                x: 6; width: 62; height: 62; anchors.verticalCenter: parent.verticalCenter
+                property real progress: tile.frame ? tile.frame.arc : 0
+                property color ink: tile.blend(tile.mixLevel)
+                opacity: tile.frame ? tile.frame.opacity : 0
+                visible: opacity>0 && progress>0
+                fragmentShader: "varying highp vec2 qt_TexCoord0;
+                    uniform highp float progress;
+                    uniform lowp vec4 ink;
+                    uniform lowp float qt_Opacity;
+                    void main() {
+                        highp vec2 p = (qt_TexCoord0-.5)*62.;
+                        highp float angle = 6.2831853*progress;
+                        highp float a = mod(atan(p.x,-p.y)+6.2831853,6.2831853);
+                        highp vec2 endPoint = vec2(sin(angle),-cos(angle))*27.;
+                        highp float d = a<=angle ? abs(length(p)-27.) :
+                            min(length(p-vec2(0.,-27.)),length(p-endPoint));
+                        gl_FragColor = ink * qt_Opacity * (1.-smoothstep(1.75,3.05,d));
+                    }"
+            }
+            Column {
+                x: 73; width: parent.width-x-9; anchors.verticalCenter: parent.verticalCenter
+                UiText {
+                    width: parent.width; text: tile.title; textFormat: Text.PlainText
+                    font.pixelSize: 22; font.weight: Font.Medium; color: tile.neutral
+                    wrapMode: Text.WordWrap; maximumLineCount: tile.statusText ? 1 : 2
+                    elide: Text.ElideRight
+                }
+                UiText {
+                    width: parent.width; height: 27; visible: !!tile.statusText
+                    text: tile.statusText; textFormat: Text.PlainText
+                    font.pixelSize: 20; font.weight: Font.Medium; color: tile.neutral; opacity: .65 - .15*tile.emphasis
+                    verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
+                }
+            }
         }
     }
 }

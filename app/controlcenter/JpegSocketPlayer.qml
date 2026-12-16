@@ -10,7 +10,17 @@ Item {
     property int front: -1
     property bool decoding: false
     property double nextDecode: 0
-    readonly property bool presentedFrame: front >= 0 && socket.status === WebSocket.Open
+    readonly property bool presentedFrame: front >= 0 && fresh.running && socket.status === WebSocket.Open
+    Timer { id: fresh; interval: 3000 }
+    Timer {
+        id: watchdog
+        interval: 16000
+        onTriggered: {
+            socket.active=false;
+            reconnect.restart();
+        }
+    }
+    Timer { id: reconnect; interval: 1800; onTriggered: socket.active=true }
     readonly property Item frameTexture: front === 1 ? second : first
     readonly property bool hasFrame: presentedFrame
     readonly property real frameAspect: {
@@ -49,14 +59,25 @@ Item {
         return {jpeg: image.source.toString().slice("data:image/jpeg;base64,".length), timestamp: image.frameTime};
     }
     function complete(index, status) {
-        if (status === Image.Ready) front = index;
+        if (status === Image.Ready) { front = index; fresh.restart(); watchdog.restart(); }
         if (status === Image.Ready || status === Image.Error) decoding = false;
     }
     WebSocket {
         id: socket
         url: player.source
         active: url.toString() !== ""
-        onStatusChanged: if (status === WebSocket.Open && player.subscribe) sendTextMessage(player.subscribe)
+        onStatusChanged: {
+            if (status === WebSocket.Open) {
+                watchdog.restart();
+                if (player.subscribe) sendTextMessage(player.subscribe);
+            }
+            if ((status === WebSocket.Error || status === WebSocket.Closed) && active) {
+                watchdog.stop();
+                fresh.stop();
+                active=false;
+                reconnect.restart();
+            }
+        }
         onBinaryMessageReceived: player.receive(message)
     }
     Image {

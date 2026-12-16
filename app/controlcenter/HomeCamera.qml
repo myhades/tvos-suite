@@ -94,9 +94,14 @@ Item {
         if (gridIndex !== index && host) host.cameraFocusSound((index % columns + .5)/columns);
         gridIndex = index;
     }
+    function offlineAt(index) {
+        var feed = center.gridFeed(index);
+        return !!feed && feed.offline === true;
+    }
     function choose(index) {
         if (flight.running || mode!=="grid" || index >= center.cameraChoices) return;
         highlight(index);
+        if (offlineAt(index)) return;
         if (index !== center.cameraIndex) center.cameraStep(index-center.cameraIndex);
         // A camera with no nearby accessories has one fewer button.
         action=hasAccessories ? 1 : 0;
@@ -140,6 +145,7 @@ Item {
         flight.path=path; flight.started=started; flight.start();
     }
     function open() {
+        if (frame.offline || waitingStep) return;
         action=0; transition("full",Motion.expand);
         center.cameraOpened();
     }
@@ -179,7 +185,10 @@ Item {
         if (mode==="tile" || mode==="pip" || mode==="pinned") return;
         if (back && !repeat) {
             if (mode==="full") close();
-            else if (mode==="grid") transition("full",Motion.enlargeGrid);
+            else if (mode==="grid") {
+                if (frame.offline) close();
+                else transition("full",Motion.enlargeGrid);
+            }
             else mode="full";
         } else if (okay && !repeat && !flight.running) {
             if (mode==="grid") choose(gridIndex);
@@ -266,7 +275,7 @@ Item {
                     sourceItem: viewer.center.scene
                     // The external probe only covers the upper-right field. Crop to
                     // the screen aspect before blurring instead of stretching it.
-                    sourceRect: Qt.rect(Region.field.x,Region.field.y+(Region.field.height-Region.field.width*9/16)/2,
+                    sourceRect: Qt.rect(Region.field.x,Region.field.y+(Region.compactHeight-Region.field.width*9/16)/2,
                                         Region.field.width,Region.field.width*9/16)
                     readonly property int columns: sourceItem && sourceItem.fieldColumns || Region.columns
                     textureSize: Qt.size(columns,Math.round(columns*9/16)); smooth: true; visible: false
@@ -300,6 +309,8 @@ Item {
                 readonly property rect bounds: Motion.gridRect(viewer.width,viewer.height,index,viewer.columns,lift.amount)
                 x: bounds.x; y: bounds.y; width: bounds.width; height: bounds.height
                 z: lift.amount
+                scale: viewer.offlineAt(index) && (peerMouse.pressed || (viewer.gridIndex===index && viewer.center.confirmHeld)) ? .96 : 1
+                Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
                 PosterFocusMotion {
                     id: lift
                     focused: viewer.gridIndex===index
@@ -311,7 +322,7 @@ Item {
                     blur: 55; dy: 17; strength: .32; opacity: lift.amount
                 }
                 CameraFrame {
-                    anchors.fill: parent; corner: 32; bottomBadges: true
+                    anchors.fill: parent; corner: 32; gridBadge: true
                     visible: index !== viewer.center.cameraIndex
                     videoFeed: visible ? viewer.center.gridFeed(index) : null
                     cameraName: slot.device ? slot.device.title : ""
@@ -322,6 +333,7 @@ Item {
                 }
                 MouseArea {
                     anchors.fill: parent; hoverEnabled: viewer.center.pointerEnabled
+                    id: peerMouse
                     onPositionChanged: viewer.highlight(index)
                     onClicked: viewer.choose(index)
                 }
@@ -358,6 +370,10 @@ Item {
     }
     Item {
         id: card
+        scale: frame.offline && (viewer.mode==="grid" ? viewer.gridIndex===viewer.center.cameraIndex :
+               viewer.mode==="tile" && viewer.center.row===0 && viewer.center.page==="home") &&
+               (cardMouse.pressed || viewer.center.confirmHeld) ? .96 : 1
+        Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
         z: 2
         x:viewer.surface.x; y:viewer.surface.y; width:viewer.surface.width; height:viewer.surface.height
         clip: true
@@ -378,9 +394,10 @@ Item {
             pageIndex: viewer.turnProgress < .5 ? viewer.oldIndex : viewer.center.cameraIndex
             onPageRequested: viewer.step(direction)
             badgeOpacity: viewer.mode==="pip" || (viewer.fromDoorbell && !viewer.inGrid) ? 0 : 1-Math.min(1,viewer.chrome*5)
-            bottomBadges: viewer.inGrid && viewer.layout!=="tile"
+            gridBadge: viewer.inGrid && viewer.layout!=="tile"
             MouseArea {
                 anchors.fill:parent; hoverEnabled: viewer.center.pointerEnabled
+                id: cardMouse
                 onPositionChanged: {
                     if (viewer.mode==="grid") viewer.highlight(viewer.center.cameraIndex);
                     else if (!viewer.expanded && viewer.center.page==="home") viewer.center.row=0;
@@ -427,7 +444,7 @@ Item {
                 Row {
                     x:title.x; anchors.bottom:parent.bottom; spacing:18
                     UiText { height:38; verticalAlignment:Text.AlignVCenter; font.pixelSize:30; color:"#b3ffffff"
-                        text:Ui.text(frame.streaming ? "Streaming" : frame.hasStill ? "Snapshot" : "No Response") }
+                        text:frame.streaming ? Ui.text("Streaming") : frame.hasStill ? Ui.text("Snapshot") : "" }
                     Rectangle {
                         visible:frame.streaming; width:live.implicitWidth+25; height:38; radius:19; color:"#ff9500"
                         UiText { id:live; anchors.centerIn:parent; text:Ui.text("LIVE"); font.pixelSize:25; font.weight:Font.DemiBold; color:"white" }
