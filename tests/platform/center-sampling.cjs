@@ -6,10 +6,10 @@ const path = require('node:path');
 const wasm = fs.readFileSync(path.resolve(__dirname, '../../tools/preview/probe.wasm'));
 const { memory, input, output, plan, initial, sample } =
     new WebAssembly.Instance(new WebAssembly.Module(wasm)).exports;
-const width = 448, height = 576;
+const width = 448, height = 720;
 const columns = Number(process.argv[2] || 56);
 assert.ok([56, 112, 168].includes(columns));
-const rows = columns * 9 / 7;
+const rows = columns * 45 / 28;
 const frame = new Uint8Array(memory.buffer, input(), width * height * 4);
 const metadata = new Uint8Array(memory.buffer, plan(), columns * rows * 4);
 const field = new Uint8Array(memory.buffer, output(), columns * rows * 3);

@@ -1,5 +1,7 @@
 """Verify offline display across receiver restarts without a real HA account."""
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -23,6 +25,38 @@ with TemporaryDirectory() as root:
                 {"id": "light.hall", "title": "Hall", "type": "light", "on": True}]}]}
         assert bridge.route(False, "POST", "/v1/config", catalog, auth)[0] == 200
         assert "private-url" not in bridge.state_path.read_text()
+        file, _ = bridge.camera_snapshot("camera.entry")
+        bridge.write_snapshot("camera.entry", file, b"old", 1000)
+        assert file.exists()
+        path = "/ui/camera-snapshot/camera.entry"
+        assert bridge.route(True, "POST", path, {"clear": True}, "") == (200, {})
+        assert not file.exists()
+        assert not bridge.write_snapshot("camera.entry", file, b"late", 2000)
+        assert not file.exists()
+        assert bridge.write_snapshot("camera.entry", file, b"fresh", bridge.snapshot_cutoffs["camera.entry"] + 1)
+        assert file.read_bytes() == b"fresh"
+
+        def click():
+            return bridge.route(True, "POST", "/ui/scene", {"id": "scene.night"}, "")
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            for success in (True, False):
+                pending = pool.submit(click)
+                _, result = bridge.route(False, "GET", "/v1/actions", {}, auth)
+                request = result["actions"][0]
+                assert request["entity_id"] == "scene.night" and not pending.done()
+                reply = {"request_id": request["request_id"], "ok": success}
+                assert bridge.route(False, "POST", "/v1/scene-result", reply, "")[0] == 401
+                assert not pending.done()
+                bridge.route(False, "POST", "/v1/scene-result", reply, auth)
+                assert pending.result(timeout=1) == (200, {"ok": success})
+            with patch("ha_bridge.SCENE_TIMEOUT", .15):
+                pending = pool.submit(click)
+                _, result = bridge.route(False, "GET", "/v1/actions", {}, auth)
+                assert pending.result(timeout=1)[0] == 504
+                bridge.route(False, "POST", "/v1/scene-result",
+                             {"request_id": result["actions"][0]["request_id"], "ok": True}, auth)
+                assert not bridge.scene_results
         bridge.connected_until = 0
         assert bridge.display_catalog() == catalog
 
