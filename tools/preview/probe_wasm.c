@@ -1,10 +1,10 @@
-/* Desktop binding for the TV decoder. Only the right 448 x 576 pixels of the
+/* Desktop binding for the TV decoder. Only the right 448 x 720 pixels of the
  * 1280 x 720 graphics plane are addressable by the probe. Rebuild with
  * clang --target=wasm32 -Oz -nostdlib -fno-builtin -Wl,--no-entry -Wl,--strip-all
  *   -Wl,--export-dynamic tools/preview/probe_wasm.c -o tools/preview/probe.wasm
  * (zig cc -target wasm32-freestanding can be used in place of clang). */
 #include <stdint.h>
-static uint8_t crop[448*576*4];
+static uint8_t crop[448*720*4];
 static const uint8_t *at(int x,int y) { return crop+4*(y*448 + x-832); }
 #include "../../native/center-sampler/probe.h"
 

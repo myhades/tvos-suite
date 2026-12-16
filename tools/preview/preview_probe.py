@@ -112,7 +112,7 @@ class PreviewFeed(QQuickPaintedItem):
             return
         changed = bool(data) != self.hasImage
         self.previous = data
-        self.image = QImage(data, cols, cols*9//7, cols*3, QImage.Format_RGB888).copy() if data else QImage()
+        self.image = QImage(data, cols, cols*45//28, cols*3, QImage.Format_RGB888).copy() if data else QImage()
         self.update()
         if changed:
             self.imageChanged.emit()
@@ -234,7 +234,7 @@ class PreviewFeed(QQuickPaintedItem):
     def grab(self, frame, cols):
         generation = self.session
         self.plane.refreshBackground()
-        grab = self.plane.grabToImage(QSize(448, 576))
+        grab = self.plane.grabToImage(QSize(448, 720))
         if not grab:
             self.stop()
             if frame is None:
@@ -248,7 +248,7 @@ class PreviewFeed(QQuickPaintedItem):
                 return
             self.pending = None
             image = grab.image()
-            if image.size() != QSize(448,576):
+            if image.size() != QSize(448,720):
                 self.stop()
                 if frame is None:
                     self.initialFrameReady.emit()
@@ -284,8 +284,8 @@ class PreviewFeed(QQuickPaintedItem):
 
         def reconstruct():
             image = pixels.convertToFormat(QImage.Format_RGB32)
-            ctypes.memmove(self.src, int(image.constBits()), 448*576*4)
-            rows = cols*9//7
+            ctypes.memmove(self.src, int(image.constBits()), 448*720*4)
+            rows = cols*45//28
             if frame is None:
                 rc = 2 if self.initial(self.store,cols) == 1 else 1
             elif frame.plan.size() == QSize(cols,rows):
