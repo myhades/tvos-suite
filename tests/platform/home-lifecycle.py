@@ -86,6 +86,26 @@ class ReturnCoverTests(unittest.TestCase):
 
 
 class Lifecycle(unittest.TestCase):
+    @patch.object(session.subprocess, "run")
+    @patch.object(session, "call")
+    def test_device_restart_only_for_fresh_foreground_request(self, call, run):
+        stamp = str(int(time.time()*1000))
+        token = "reboot:" + stamp
+        for previous, asleep in [(None, False), (token, False), ("idle", True)]:
+            session.request_reboot(token, previous, asleep)
+        for invalid in ("reboot:1000000000000", "reload:"+stamp, stamp, None, "reboot:"):
+            session.request_reboot(invalid, "idle", False)
+        session.request_standby(token, "idle", False)
+        self.assertIsNone(session.begin_reload(token, "idle", False))
+        call.assert_not_called()
+        call.return_value = {"appId": "other"}
+        session.request_reboot(token, "idle", False)
+        run.assert_not_called()
+        call.return_value = {"appId": session.APP}
+        session.request_reboot(token, "idle", False)
+        run.assert_called_once_with(["systemctl", "--no-block", "reboot"], check=True, timeout=4)
+
+
     @patch.object(session, "call")
     def test_reload_only_once_from_visible_home(self, call):
         token = f"reload:{int(time.time()*1000)}"

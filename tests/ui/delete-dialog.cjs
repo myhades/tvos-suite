@@ -19,13 +19,25 @@ const settle = {
     start() { this.running = true; },
     stop() { this.running = false; }
 };
-const dialog = vm.createContext({ settle, initialFocus: {stop() {}}, dismissed() {}, shown: false, notices: [], Ui: {text: key => key} });
+const Qt = { Key_Left: 1, Key_Right: 2, Key_Up: 3, Key_Down: 4 };
+const dialog = vm.createContext({ Qt, settle, initialFocus: {stop() {}}, dismissed() {}, shown: false, notices: [], Ui: {text: key => key} });
 Object.defineProperty(dialog,'active',{get(){return !!this.prepared;}});
 Object.defineProperty(dialog,'singleButton',{get(){return this.actionRole==='notice';}});
-methods('ui/ConfirmDialog.qml', ['prepare', 'present', 'dismiss', 'alert', 'showNextNotice'], dialog);
+Object.defineProperty(dialog,'stacked',{get(){return !!this.stackedActions?.length;}});
+methods('ui/ConfirmDialog.qml', ['prepare', 'navigate', 'presentActions', 'present', 'dismiss', 'alert', 'showNextNotice'], dialog);
+
+let confirmed = 0;
+dialog.presentActions('Reset', '', [{act() { confirmed++; }}], {});
+assert.equal(dialog.choice, 1);
+dialog.shown = true;
+dialog.navigate(Qt.Key_Left);
+assert.equal(dialog.choice, 1);
+dialog.navigate(Qt.Key_Up);
+assert.equal(dialog.choice, 0);
+dialog.dismiss(true);
+assert.equal(confirmed, 1);
 
 const app = { id: 'test-player', name: 'Player' };
-const Qt = { Key_Left: 1, Key_Right: 2 };
 const home = vm.createContext({
     renameAfterMenu: '',
     Qt, Ui: {text: s => s, appName: a => a.name}, settings: {open: false}, deleteApp: a => removed.push(a.id), okDown: false, confirmDialog: dialog, appMenu: { rows: [{ id: 'delete' }], index: 0, visible: true },
