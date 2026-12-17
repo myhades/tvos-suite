@@ -1,6 +1,7 @@
 """Run with the system Python on Linux, without speakers or pyatv."""
 from pathlib import Path
 import json
+import shutil
 import socket
 import subprocess
 import sys
@@ -15,7 +16,8 @@ class IdleBridge(unittest.TestCase):
         from unittest.mock import patch
         root = Path(__file__).resolve().parents[2]
         with patch.object(sys, "argv", ["test", "MixerCapture", str(root / "app/platform/webos")]):
-            sys.path.insert(0, str(root / "tools/audio"))
+            sys.path.insert(0, str(root / "app/platform/webos"))
+            sys.path.insert(0, str(root / "components/airplay"))
             from airplay_tv import VolumeReports
         reports = VolumeReports()
         def master(route, value):
@@ -38,11 +40,14 @@ class IdleBridge(unittest.TestCase):
     def test_idle_heartbeat_and_catalog(self):
         with tempfile.TemporaryDirectory() as root:
             data = Path(root)
-            (data / "audio_routes.py").write_text(
+            (data / "audio_bus.py").write_text(
                 "from pathlib import Path\nDATA = Path(__file__).parent\n"
                 "def call(*args): return dict(state='Active')\n"
                 "def current(): return 'tv_speaker'\n")
-            helper = Path(__file__).resolve().parents[2] / "tools/audio/airplay_tv.py"
+            helper = Path(__file__).resolve().parents[2] / "components/airplay/airplay_tv.py"
+            for module in ("airplay_tv.py", "airplay_timing.py", "airplay_video.py"):
+                shutil.copyfile(helper.with_name(module),data/module)
+            helper=data/"airplay_tv.py"
             with subprocess.Popen([sys.executable, "-B", str(helper), "MixerCapture", root],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
                 try:

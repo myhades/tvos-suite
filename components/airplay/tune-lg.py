@@ -18,7 +18,7 @@ changes = {k:v for k,v in vars(args).items() if v is not None and k.endswith(("_
 checked(changes)
 target = args.tv or subprocess.check_output(
     ["git","config","--local","tvos-suite.tv"],cwd=Path(__file__).resolve().parents[2],text=True).strip()
-command = ["python3","/mnt/lg/appstore/tvos-suite-airplay/airplay_timing.py"]
+command = ["python3","/mnt/lg/appstore/tvos-suite-airplay/adapter/airplay_timing.py"]
 if args.reset:
     command.append("--reset")
 if args.preset:
