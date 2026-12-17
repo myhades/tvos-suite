@@ -32,3 +32,9 @@ function set(key, value) {
         db.transaction(function (tx) { tx.executeSql('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', [key, JSON.stringify(value)]); });
     } catch (e) {}
 }
+
+function forgetMedia() {
+    Object.keys(cache).forEach(function(k) {
+        if (k === 'tmdb' || k.indexOf('tmdb:') === 0 || k.indexOf('nativeShelfMatch:') === 0) delete cache[k];
+    });
+}

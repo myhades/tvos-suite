@@ -40,6 +40,7 @@ Item {
     property string appId: 'com.myhades.tvossuite'
     property var launchParams: ({})
     property string version: ''
+    property string previewBuild: ''
     // Test only ({"art": "4k"}): decode backdrops at 3840x2160 instead of 1920x1080.
     property bool art4k: false
     property var shellWindow: null
@@ -161,13 +162,13 @@ Item {
         directory: home.soundDirectory
         clicksEnabled: home.prefs.navigationClicks !== false
         effectsEnabled: home.prefs.soundEffectsAndMusic !== false
-        screenSaverAudio: saver.playing && saver.voiced && saver.sceneVolume > 0
+        screenSaverAudio: saver.soundEnabled
         foreground: !!home.Window.window && home.Window.window.active
         readonly property bool inFolder: home.folderGrid.shown
         readonly property bool onWall: home.mode === 'shelf' && home.style === 'row'
         focusX: {
             if (controlCenter.opened) return 0.84;
-            if (confirmDialog.prepared) return confirmDialog.singleButton ? 0.5 : (confirmDialog.choice ? 0.58 : 0.42);
+            if (confirmDialog.prepared) return confirmDialog.singleButton || confirmDialog.stacked ? 0.5 : (confirmDialog.choice ? 0.58 : 0.42);
             if (folderMenu.shown) return (folderMenu.x + folderMenu.width / 2) / home.width;
             if (appMenu.shown) return (appMenu.x + appMenu.width / 2) / home.width;
             if (settings.open) return 0.69;
@@ -419,7 +420,7 @@ Item {
     }
     // A successful service reply can still leave the player unchanged.
     Timer { id: transportTimeout; interval: 4000; onTriggered: home.rejectTransport() }
-    Timer { interval:controlCenter.opened ? 2000 : 5000;triggeredOnStart:true;running:home.onTv && (!home.away || controlCenter.opened) && !home.previewMedia && !!home.luna;repeat:true;onTriggered:home.refreshMedia() }
+    Timer { interval:saver.playing && saver.voiced ? 1000 : controlCenter.opened ? 2000 : 5000;triggeredOnStart:true;running:home.onTv && (!home.away || controlCenter.opened || (saver.playing && saver.voiced)) && !home.previewMedia && !!home.luna;repeat:true;onTriggered:home.refreshMedia() }
     readonly property bool mediaActive: !!(media && media.active)
     readonly property alias screenSaver: saver
     property bool nativeSaverActive: false
@@ -499,18 +500,18 @@ Item {
                                             Ui.text('Unable to Delete “%1”',saver.aerials.title(saver.aerials.entry(id))),
                                             Ui.text('Try again later.'))
     }
-    function tryScreenSaver(mode) {
+    function tryScreenSaver(mode, mediaPlaying) {
         if (nativeSaverActive || saver.playing || controlCenter.blocking || confirmDialog.blocking || nameDialog.visible) return false;
         var error = mode && saver.missingContent(mode);
         if (error) { saverMessage(error); return false; }
         var origin = away ? 'external' : settings.open ? 'settings' :
                      recentTasks.visible || folderGrid.blocking || mode === 'shelf' ? 'surface' : 'home';
         if (origin === 'external' && onTv && !previewReturn) {
-            if (!shellWindow || shellWindow.visible || !saver.start(mode, origin, false)) return false;
+            if (!shellWindow || shellWindow.visible || !saver.start(mode, origin, false, mediaPlaying)) return false;
             shellWindow.mountSaver();
             return true;
         }
-        return saver.start(mode, origin, grid);
+        return saver.start(mode, origin, grid, mediaPlaying);
     }
     ScreenSavers {
         id: saver
@@ -750,9 +751,48 @@ Item {
     Timer {
         id: reloadTimeout; interval: 8000
         onTriggered: {
-            if (settings.open) home.refreshSettings();
-            home.reportFailure(Ui.text('Unable to Reload Launcher'), {errorText:'timeout'});
+            if (settings.open) Qt.callLater(function() { if (settings.open) home.refreshSettings(); });
+            home.reportFailure(Ui.text('Unable to Restart Launcher'), {errorText:'timeout'});
         }
+    }
+    function backupPassword(callback, confirm, importing) {
+        // Explicitly accepting an empty field is different from backing out.
+        var submitted = null;
+        function afterClose() {
+            nameDialog.closed.disconnect(afterClose);
+            callback(settings.open ? submitted : null);
+        }
+        nameDialog.closed.connect(afterClose);
+        nameDialog.edit('', 128, function(value) { submitted = value; },
+                        Ui.text(confirm ? 'Confirm Backup Password' : 'Backup Password'),
+                        confirm || importing ? '' : Ui.text('Leave blank to skip password protection.'), false, true);
+    }
+    function forgetMedia() {
+        Store.forgetMedia();
+        cacheFresh = false; tmdbRequest++; tmdbDates = {}; tmdbItems = {}; tmdbAsked = false;
+        shelfLibrary.clearCachedMedia();
+        // Prevent the persisted artwork request being replayed at service restart.
+        call('luna://com.webos.settingsservice/setSystemSettings', {
+            app_id: appId, category: 'tvos-suite', settings: {shelfCache: ''}
+        }, function() {});
+        saver.aerials.rotation.endRound();
+        saver.aerials.refreshAutomatic();
+    }
+    function maintenanceRequest(action, data, done) {
+        if (!onTv || previewReturn || !companionAddress) { done(null); return; }
+        var path = '/ui/maintenance';
+        data.action = action;
+        if (action === 'info') { companion.request(path, data, done); return; }
+        companion.request(path + '/prepare', {action:action}, function(reply) {
+            if (!reply || !reply.token) { done(null); return; }
+            data.token = reply.token;
+            call('luna://com.webos.settingsservice/setSystemSettings', {
+                app_id: appId, category: 'tvos-suite', settings: {powerRequest: 'maintenance:' + data.token}
+            }, function(result) {
+                if (result && result.returnValue) companion.request(path, data, done);
+                else done(null);
+            });
+        });
     }
     function reloadLauncher() {
         if (reloadingLauncher) return;
@@ -765,7 +805,34 @@ Item {
             if (result && result.returnValue) return;
             reloadTimeout.stop();
             if (settings.open) home.refreshSettings();
-            home.reportFailure(Ui.text('Unable to Reload Launcher'), result);
+            home.reportFailure(Ui.text('Unable to Restart Launcher'), result);
+        });
+    }
+    property bool restartingDevice: false
+    Timer {
+        id: deviceRestartTimeout
+        interval: home.previewReturn || !home.onTv ? 900 : 15000
+        onTriggered: {
+            home.restartingDevice = false;
+            if (settings.open) home.refreshSettings();
+            if (home.onTv && !home.previewReturn)
+                home.reportFailure(Ui.text('Unable to Restart Device'), {errorText:'timeout'});
+        }
+    }
+    function restartDevice() {
+        if (restartingDevice) return;
+        restartingDevice = true;
+        deviceRestartTimeout.start();
+        refreshSettings();
+        if (previewReturn || !onTv) return;
+        call('luna://com.webos.settingsservice/setSystemSettings', {
+            app_id: appId, category: 'tvos-suite', settings: {powerRequest: 'reboot:' + Date.now()}
+        }, function(result) {
+            if (result && result.returnValue) return;
+            deviceRestartTimeout.stop();
+            home.restartingDevice = false;
+            if (settings.open) home.refreshSettings();
+            home.reportFailure(Ui.text('Unable to Restart Device'), result);
         });
     }
     function requestStandby() {
@@ -902,7 +969,6 @@ Item {
     /* Each user brings their own TMDB API key (free, themoviedb.org/settings/api): Cat.DATA_DIR/tmdb.key on the TV,
        or .preview/tmdb.key on a computer. Without one the Top Shelf shows the apps' own splashes. */
     property string tmdbKey: ''
-    readonly property string tmdbNotice: Ui.text('This product uses the TMDB API but is not endorsed or certified by TMDB.')
     function loadTmdbKey() {
         [onTv ? 'file://' + Cat.DATA_DIR + '/tmdb.key' : Qt.resolvedUrl('../../.preview/tmdb.key')].forEach(function (url) {
             var xhr = new XMLHttpRequest();
@@ -1491,7 +1557,19 @@ Item {
         });
     }
     property var loadPreviewIcons: null
-    function updateIconResources() { iconRefresh.begin(); }
+    property bool fetchingPack: false
+    property bool packFailed: false
+    function updateIconResources() {
+        if (fetchingPack || iconRefresh.busy) return;
+        if (!onTv || previewReturn) { iconRefresh.begin(); return; }
+        fetchingPack = true;
+        refreshSettings();
+        maintenanceRequest('icons', {}, function(reply) {
+            packFailed = !reply || !reply.icons;
+            fetchingPack = false;
+            iconRefresh.begin();
+        });
+    }
     Timer {
         id: previewIconLoad
         // Give the local preview one worker poll, as on TV, before reading its snapshot.
@@ -1542,6 +1620,7 @@ Item {
             });
         }
         onCompleted: {
+            if (home.packFailed && outcome === 'updated') outcome = 'partial';
             if (outcome === 'updated' || outcome === 'partial') { home.readApps(); home.updateApps(); }
             if (outcome === 'preview' || outcome === 'updated') {
                 confirmDialog.alert(Ui.text('Icon Resources Updated'), outcome === 'preview'
@@ -1576,6 +1655,8 @@ Item {
     }
     function refreshSettings(direction) {
         var level = settings.stack[settings.stack.length - 1];
+        if (direction && /^(about|maintenance|backups|speaker-component|updates)$/.test(level.page))
+            settingsPages.maintenance.loadInfo(level.page);
         var pg;
         if (level.parentPage) {
             var owner = settingsPages.pageFor(level.parentPage).rows[level.parentIndex];
@@ -1610,9 +1691,33 @@ Item {
         settingsView.present(level.page, pg, level.index, direction || 0, level.scrollOffset);
     }
     readonly property alias deviceStatus: device
-    readonly property string audioSettingsPage: settings.open && settings.stack.length ? settings.stack[settings.stack.length-1].page || '' : ''
+    readonly property string currentSettingsPage: settings.open && settings.stack.length ? settings.stack[settings.stack.length-1].page || '' : ''
     property bool selectingAirPlay: false
-    readonly property bool inAudioPicker: audioSettingsPage==='audioOutput' || audioSettingsPage==='airplaySpeakers'
+    property int audioCheck: 0
+    function selectAirPlayOutput() {
+        var request = ++audioCheck;
+        function checked(reply) {
+            if (request !== audioCheck || currentSettingsPage !== 'audioOutput') return;
+            if (!reply || reply.error) {
+                confirmDialog.alert(Ui.text('Unable to Complete Request'), Ui.text('Try again later.'));
+                return;
+            }
+            if (!reply.component) {
+                confirmDialog.alert(Ui.text('AirPlay Speakers Not Installed'),
+                    Ui.text('The AirPlay Speakers component is required to play audio over AirPlay.'));
+                return;
+            }
+            selectingAirPlay = true;
+            refreshSettings();
+        }
+        if (previewReturn) checked({component:settingsPages.maintenance.installed});
+        else maintenanceRequest('info', {page:'airplay'}, checked);
+    }
+    onCurrentSettingsPageChanged: {
+        ++audioCheck;
+        if (currentSettingsPage !== 'preferences' && legalLoader.item) legalLoader.item.opened = false;
+    }
+    readonly property bool inAudioPicker: currentSettingsPage==='audioOutput' || currentSettingsPage==='airplaySpeakers'
     onInAudioPickerChanged: if (!inAudioPicker) selectingAirPlay=false
     function refreshOutputPage() {
         if (inAudioPicker) refreshSettings();
@@ -1624,7 +1729,7 @@ Item {
         transport: home.luna
         watchingNetwork: controlCenter.opened || home.networkPageOpen
         previewAudio: !!home.previewReturn
-        watchingAudio: controlCenter.opened || home.audioSettingsPage==='av' || home.inAudioPicker
+        watchingAudio: controlCenter.opened || home.currentSettingsPage==='av' || home.inAudioPicker
         audioPickerOpen: home.inAudioPicker || (controlCenter.opened && controlCenter.item.page==='audio')
         onOutputsChanged: Qt.callLater(home.refreshOutputPage)
         onActiveOutputChanged: Qt.callLater(home.refreshOutputPage)
@@ -1668,6 +1773,7 @@ Item {
         if (!settings.open) navigationFeedback.applicationStep(true);
         settingsView.reset();
         settings.stack = [{ page: id, index: 0 }];
+        if (/^(about|maintenance|backups|speaker-component|updates)$/.test(id)) settingsPages.maintenance.loadInfo(id);
         var tile = launchTile(Cat.SETTINGS_ID);
         var bounds = forceFree ? null : launchBounds(tile);
         var entry = appById[Cat.SETTINGS_ID] || {id:Cat.SETTINGS_ID,name:Ui.text('Settings')};
@@ -1688,6 +1794,10 @@ Item {
         settingsFade.animated = !instant && !animates;
         settings.open = false;
         render();
+    }
+    function openLegal() {
+        legalLoader.active = true;
+        legalLoader.item.opened = true;
     }
     function settingsKey(key, back) {
         var slider=settingsView.currentPanel.audioSlider;
@@ -1895,11 +2005,21 @@ Item {
     property bool companionSaving: false
     property bool privacySaving: false
     property bool previewPrivacy: false
-    readonly property bool privacyEnabled: onTv ? !!companionSettings.privacyEnabled : previewPrivacy
+    readonly property bool privacyEnabled: onTv && !previewReturn ? !!companionSettings.privacyEnabled : previewPrivacy
+    Timer {
+        id: previewPrivacySave
+        interval: 800
+        onTriggered: {
+            home.previewPrivacy = !home.previewPrivacy;
+            home.privacySaving = false;
+            home.refreshCompanionSettings();
+        }
+    }
     function togglePrivacy() {
         if (privacySaving) return;
-        if (!onTv) {
-            previewPrivacy = !previewPrivacy;
+        if (!onTv || previewReturn) {
+            privacySaving = true;
+            previewPrivacySave.start();
             refreshCompanionSettings();
             return;
         }
@@ -1997,7 +2117,7 @@ Item {
     function refreshCompanionSettings() {
         if (!settings.open || !settings.stack.length) return;
         var current = settings.stack[settings.stack.length-1];
-        if (current.page === "system" || current.page.indexOf("companion-") === 0 ||
+        if (current.page === "preferences" || current.page.indexOf("companion-") === 0 ||
             (current.parentPage || "").indexOf("companion-") === 0) refreshSettings();
     }
     function changeCompanionSetting(field, value) {
@@ -2355,13 +2475,18 @@ Item {
                 if (okGap.running) okGap.stop();
                 else if (!repeat && !okDown && !okSuppress) {
                     okSuppress = true;
-                    if (confirmDialog.shown) confirmDialog.dismiss(confirmDialog.choice === 1);
+                    if (confirmDialog.shown) confirmDialog.dismiss(true);
                 }
-            } else if (confirmDialog.shown && !confirmDialog.singleButton && (key === Qt.Key_Left || key === Qt.Key_Right))
-                confirmDialog.choice = key === Qt.Key_Right ? 1 : 0;
+            } else confirmDialog.navigate(key);
             return true;
         }
         if (confirmDialog.active) return true;
+        if (legalLoader.item && legalLoader.visible) {
+            if (back) legalLoader.item.opened = false;
+            else if (key === Qt.Key_Up || key === Qt.Key_Down)
+                legalLoader.item.advance(key === Qt.Key_Down ? 1 : -1);
+            return true;
+        }
         if (restoringMenuFocus) {
             if (appMenu.visible || repeat) return true;
             menuFocusDelay.stop();
@@ -3258,6 +3383,7 @@ Item {
     // ---- Settings ----
     SettingsPages {
         id: settingsPages
+        dialog: confirmDialog
         host: home
         view: settingsView
         refreshTask: iconRefresh
@@ -3281,6 +3407,20 @@ Item {
         onHovered: if (settings.open) { var level = settings.stack[settings.stack.length - 1]; level.index = row; settingsView.selectRow(row); }
         onClicked: if (settings.open) { hovered(row); home.settingsKey(Qt.Key_Return, false); }
         TimedBlend { id: settingsFade; active: settings.open; inMs: 250; outMs: 300 }
+    }
+
+    Loader {
+        id: legalLoader
+        parent: underlying
+        anchors.fill: parent
+        z: 2.5
+        active: false
+        visible: active
+        sourceComponent: LegalReader {
+            scene: settingsView
+            light: settingsView.light
+            onFinished: legalLoader.active = false
+        }
     }
 
     ConfirmDialog {
@@ -3481,28 +3621,6 @@ Item {
     readonly property bool volumeVisible: passive.volumeVisible
     function displayVolume(value,delta,receiver,muted,pending) { passive.displayVolume(value,delta,receiver,muted,pending); }
 
-    /* One-time import of an arrangement, e.g. from another launcher: DATA_DIR/import.json with
-       { "id": "<any new value>", "order": [app ids], "hidden": [app ids], "prefs": {...} }. Applied once per "id". */
-    function importArrangement() {
-        var xhr = new XMLHttpRequest();
-        xhr.onreadystatechange = function () {
-            if (xhr.readyState !== XMLHttpRequest.DONE) return;
-            var m;
-            try { m = JSON.parse(xhr.responseText); } catch (e) { return; }
-            if (!m || !m.id || Store.get('importId', '') === m.id) return;
-            Store.set('importId', m.id);
-            if (m.order) Store.set('order', m.order);
-            if (m.hidden) Store.set('hidden', m.hidden);
-            if (m.prefs) {
-                var p = prefs; for (var k in m.prefs) p[k] = m.prefs[k];
-                prefs = p; Store.set('prefs', p);
-            }
-            updateApps();
-        };
-        xhr.open('GET', onTv ? 'file://' + Cat.DATA_DIR + '/import.json' : Qt.resolvedUrl('../../.preview/import.json'));
-        try { xhr.send(); } catch (e) {}
-    }
-
     /* Load the optional local profile initial. */
     property string profileDefault: ''
     readonly property string initial: typeof prefs.profileInitial === 'string' ? prefs.profileInitial : profileDefault
@@ -3542,7 +3660,6 @@ Item {
         readSources();
         updateApps();
         readApps();
-        importArrangement();
         var p = launchParams || {};
         if (launchFocus(p) >= 0) openAt(launchFocus(p)); else openAt(0);
         if (p.activateType === 'recents') Qt.callLater(function(){openRecentTasks(p.origin || '');});

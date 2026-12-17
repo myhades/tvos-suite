@@ -8,6 +8,12 @@ ShaderEffect {
     property real pageScale: 1
     property real iconInk: 0
     property real iconShrink: .16
+    property bool openingIcon: false
+    property bool emptyPage: false
+    // A cold launch has no app pixels. Let the title dissolve into its own
+    // background first, then hand the full window to the launch surface.
+    property real artworkInk: openingIcon ? 1 - Motion.blend(.06, .60, travel) : iconInk
+    property real backgroundInk: openingIcon ? (emptyPage ? 1 - Motion.blend(.38, .96, travel) : artworkInk) : 0
     property variant icon
     property variant surface
 
@@ -31,6 +37,9 @@ ShaderEffect {
     property real originAspect: origin.width / Math.max(1, origin.height)
     property real corner: (1-travel) * (originRadius + 100*travel)
     property real iconSize: 1 - iconShrink * Motion.blend(.05, .59, travel)
+    // The captured artwork already has antialiased corners. Hand coverage back
+    // to it as the card seats, including the transparent pixels at its edges.
+    property real faceCoverage: poster ? 0 : 1 - Motion.blend(.05, .14, travel)
     fragmentShader: "
         varying highp vec2 qt_TexCoord0;
         uniform sampler2D icon;
@@ -42,8 +51,10 @@ ShaderEffect {
         uniform highp float posterRadius;
         uniform highp float corner;
         uniform highp float originAspect;
-        uniform highp float iconInk;
+        uniform highp float artworkInk;
+        uniform highp float backgroundInk;
         uniform highp float iconSize;
+        uniform highp float faceCoverage;
         uniform highp float pageScale;
         uniform lowp float qt_Opacity;
         highp float rounded(highp vec2 point, highp vec2 size, highp float r) {
@@ -57,16 +68,29 @@ ShaderEffect {
             // Keep the icon and app content undistorted as the card changes aspect.
             highp float aspect = sizePx.x / sizePx.y;
             highp vec2 appUV = (qt_TexCoord0-.5)*vec2(min(1.0,aspect/(16.0/9.0)),min(1.0,(16.0/9.0)/aspect))+.5;
-            // The page backs the icon throughout the dissolve. Its interior stays opaque.
+            // Keep the destination separate from the shrinking artwork.
             highp vec4 page = texture2D(surface, clamp((appUV-.5)/pageScale+.5, 0.0, 1.0));
             highp vec4 tile = vec4(0.0);
-            if (iconInk > 0.0) {
+            highp vec4 face = vec4(0.0);
+            highp vec4 fill = vec4(0.0);
+            if (backgroundInk > 0.0) {
+                // Inset past the rounded corners, outside the central mark.
+                highp vec4 left = mix(texture2D(icon, vec2(.05,.18)), texture2D(icon, vec2(.05,.82)), qt_TexCoord0.y);
+                highp vec4 right = mix(texture2D(icon, vec2(.95,.18)), texture2D(icon, vec2(.95,.82)), qt_TexCoord0.y);
+                fill = mix(left, right, qt_TexCoord0.x);
+            }
+            if (artworkInk > 0.0) {
                 highp vec2 tileUV = poster ? (point - posterOffset) / posterPx + .5 :
                     point / (sizePx * iconSize) * vec2(min(1.0,aspect/originAspect),min(1.0,originAspect/aspect)) + .5;
                 highp float tileEdge = poster ? rounded(point - posterOffset, posterPx, posterRadius) :
                     rounded(point, sizePx*iconSize, corner*iconSize);
-                tile = texture2D(icon, tileUV) * (tileEdge * iconInk);
+                face = texture2D(icon, tileUV);
+                tile = face * (tileEdge * artworkInk);
             }
-            gl_FragColor = (tile + (1.0-tile.a)*page) * (edge*qt_Opacity);
+            // Only the window mask cuts the fill. Never expose a dark rim
+            // between the inner artwork and the expanding window.
+            highp vec4 art = tile + fill * max(0.0, backgroundInk - tile.a);
+            highp vec4 card = (art + (1.0-art.a)*page) * edge;
+            gl_FragColor = mix(card, face, faceCoverage) * qt_Opacity;
         }"
 }

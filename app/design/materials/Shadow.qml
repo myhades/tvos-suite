@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import "Dither.js" as Dither
 
 /* A soft drop shadow for a rounded rectangle (CSS box-shadow 0 dy blur rgba(0,0,0,strength)), one shader pass.
    Place it over the shape's own rectangle; it draws `blur` px beyond it on every side. */
@@ -9,6 +10,9 @@ ShaderEffect {
     property real blur: 40
     property real dy: 22
     property real strength: 0.5
+    // Black alpha is multiplied by the backdrop at blend time. Round at its
+    // effective number of SDR levels, keeping tiny shadow tails unbiased.
+    property real ditherLevels: 0
     // The shape's size; the item itself is larger by the blur.
     property real shapeW: 250
     property real shapeH: 150
@@ -21,7 +25,7 @@ ShaderEffect {
     property size px: Qt.size(width, height)
     property size shape: Qt.size(shapeW, shapeH)
 
-    fragmentShader: "
+    fragmentShader: (ditherLevels > 0 ? Dither.threshold : "") + "
         varying highp vec2 qt_TexCoord0;
         uniform lowp float qt_Opacity;
         uniform highp vec2 px;
@@ -29,15 +33,18 @@ ShaderEffect {
         uniform highp float radius;
         uniform highp float rightRadius;
         uniform highp float blur;
-        uniform lowp float strength;
+        uniform highp float strength;
+        uniform highp float ditherLevels;
         void main() {
             highp vec2 p = qt_TexCoord0 * px - px * 0.5;
             highp float r = p.x < 0.0 ? radius : rightRadius;
             highp vec2 q = abs(p) - (shape * 0.5 - vec2(r));
             highp float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
             // CSS blur is a Gaussian with sigma = blur / 2: approximated by a smoothstep over +-blur/2... widened.
-            lowp float a = 1.0 - smoothstep(-blur * 0.5, blur * 0.75, d);
-            gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0) * a * a * strength * qt_Opacity;
+            highp float a = 1.0 - smoothstep(-blur * 0.5, blur * 0.75, d);
+            highp float alpha = a * a * strength * qt_Opacity;
+            " + (ditherLevels > 0 ? "alpha = floor(alpha * ditherLevels + sdrThreshold()) / ditherLevels;" : "") + "
+            gl_FragColor = vec4(0.0, 0.0, 0.0, alpha);
         }
     "
 }

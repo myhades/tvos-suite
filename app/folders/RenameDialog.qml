@@ -9,17 +9,19 @@ Item {
     property bool lightAppearance: false
     property string heading: ''
     property string subtitle: ''
+    property bool password: false
     property bool numeric: false
     property var commit
     property bool departing: false
     signal closed()
 
-    function edit(value, limit, callback, title, note, digitsOnly) {
+    function edit(value, limit, callback, title, note, digitsOnly, secret) {
         fade.stop();
         keyboardClosed.stop();
         heading = title || '';
         subtitle = note || '';
         numeric = !!digitsOnly;
+        password = !!secret;
         commit = callback;
         departing = false;
         editor.opacity = 0;
@@ -31,7 +33,7 @@ Item {
         if (!visible || departing) return;
         departing = true;
         if (save) Qt.inputMethod.commit();
-        var value = editor.item.value.trim();
+        var value = password ? editor.item.value : editor.item.value.trim();
         var callback = commit;
         commit = null;
         forceActiveFocus();
@@ -58,7 +60,7 @@ Item {
         id: keyboardClosed
         interval: 0
         // Give the input method time to deliver its final composition.
-        onTriggered: if (!Qt.inputMethod.visible) dialog.finish(true)
+        onTriggered: if (!Qt.inputMethod.visible) dialog.finish(!dialog.password)
     }
     MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
     Loader {
@@ -74,7 +76,9 @@ Item {
             subtitle: dialog.subtitle
             backKeys: dialog.backKeys
             numeric: dialog.numeric
+            password: dialog.password
             onAccepted: dialog.finish(true)
+            onCancelled: dialog.finish(false)
         }
     }
 }

@@ -1,35 +1,17 @@
 """Handle the launcher's local, app-scoped audio picker requests."""
 import json
-import os
 from pathlib import Path
 import re
-import socket
 import subprocess
 import time
 import threading
 
+from audio_bus import DATA, ADAPTER, bridge, call, current
+
 APP = "com.myhades.tvossuite"
-DATA = Path("/var/lib/tvos-suite")
+OUTPUT_PROVIDER = Path("/mnt/lg/appstore/tvos-suite-airplay/adapter/start.sh")
 SETTINGS = "com.webos.settingsservice/"
-ADAPTER = "com.webos.service.apiadapter/"
 KEY = {"category":"tvos-suite", "app_id":APP}
-
-
-def call(uri, params=None):
-    read, write = os.pipe()
-    try:
-        result = subprocess.run(["luna-send", "-w", "1800", "-n", "1", "luna://" + uri,
-                                 json.dumps(params or {})], stdin=read, capture_output=True, timeout=3)
-        return json.loads(result.stdout)
-    except (ValueError, subprocess.SubprocessError):
-        return {}
-    finally:
-        os.close(read)
-        os.close(write)
-
-
-def current():
-    return call(ADAPTER + "audio/getSoundOutput").get("soundOutput", "")
 
 
 def outputs():
@@ -49,24 +31,12 @@ def outputs():
     return active, routes
 
 
-def bridge(action):
-    try:
-        with socket.socket(socket.AF_UNIX) as peer:
-            peer.settimeout(1 if action == "read" else 8)
-            peer.connect(str(DATA / "airplay.sock"))
-            peer.sendall((action + "\n").encode())
-            with peer.makefile("rb") as stream:
-                return json.loads(stream.readline(16384))
-    except (OSError, ValueError):
-        return {}
-
-
 _sender = None
 
 
 def start_sender():
     global _sender
-    launcher = DATA / "airplay-start.sh"
+    launcher = OUTPUT_PROVIDER
     if not launcher.is_file() or (_sender and _sender.poll() is None):
         return
     try:
@@ -79,7 +49,7 @@ def start_sender():
 def maintain_sender():
     # Keep the RAOP catalog ready even when neither picker is visible.
     while True:
-        if _sender is None or _sender.poll() is not None:
+        if OUTPUT_PROVIDER.is_file() and (_sender is None or _sender.poll() is not None):
             if call("com.webos.service.tvpower/power/getPowerState").get("state") in ("Active", "Screen Saver"):
                 if not bridge("read"):
                     start_sender()
@@ -140,8 +110,7 @@ def publish(token, active, routes, state, error):
 
 
 def main():
-    if (DATA / "airplay-start.sh").is_file():
-        threading.Thread(target=maintain_sender, daemon=True).start()
+    threading.Thread(target=maintain_sender, daemon=True).start()
     request = {**KEY, "keys":["audioRequest"]}
     last = ""
     if not call(SETTINGS+"getSystemSettings", request).get("settings", {}).get("audioRequest"):

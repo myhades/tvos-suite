@@ -9,9 +9,14 @@ Item {
     property var backKeys: []
     property string heading: ''
     property string subtitle: ''
+    property bool password: false
     property bool numeric: false
     readonly property alias value: field.text
     signal accepted()
+    signal cancelled()
+    function back() {
+        if (password) cancelled(); else accepted();
+    }
 
     function begin(label, limit) {
         field.maximumLength = limit;
@@ -24,7 +29,7 @@ Item {
     MaterialBlur { anchors.fill: parent; scene: editor.backgroundItem; material: editor.lightAppearance ? Styles.lightEditor : Styles.darkEditor }
     MouseArea {
         anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onClicked: if (mouse.button === Qt.RightButton) editor.accepted()
+        onClicked: if (mouse.button === Qt.RightButton) editor.back()
     }
     Column {
         id: caption
@@ -57,14 +62,15 @@ Item {
             selectByMouse: true; activeFocusOnPress: true
             Accessible.name: editor.heading
             Accessible.description: editor.subtitle
-            inputMethodHints: editor.numeric ? Qt.ImhDigitsOnly : Qt.ImhNone
+            echoMode: editor.password ? TextInput.Password : TextInput.Normal
+            inputMethodHints: editor.password ? (Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText) : editor.numeric ? Qt.ImhDigitsOnly : Qt.ImhNone
             validator: editor.numeric ? digits : null
             RegExpValidator { id: digits; regExp: /[0-9]*/ }
             EnterKey.type: Qt.EnterKeyDone
             onAccepted: if (!inputMethodComposing) editor.accepted()
             Keys.onPressed: {
                 if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back || editor.backKeys.indexOf(event.key) >= 0) {
-                    editor.accepted(); event.accepted = true;
+                    editor.back(); event.accepted = true;
                 } else if (event.key === Qt.Key_Select && !inputMethodComposing) {
                     Qt.inputMethod.show(); event.accepted = true;
                 } else event.accepted = false;

@@ -169,28 +169,7 @@ def restore():
     (RUN / "active").unlink(missing_ok=True)
 
 
-HOOK = Path("/var/lib/webosbrew/init.d/70-tvos-suite-privacy")
-SCRIPT = DATA / "device_privacy.py"
-HOOK_BODY = """#!/bin/sh
-dir=/var/lib/tvos-suite/privacy
-[ -f "$dir/enabled" ] && [ ! -e "$dir/DISABLE" ] && [ -f "$dir/device_privacy.py" ] || exit 0
-systemd-run --no-block --collect --unit=tvos-suite-privacy --property=RuntimeMaxSec=180 \\
-    /usr/bin/python3 "$dir/device_privacy.py" boot >/dev/null 2>&1 || :
-"""
-
-
-def install(path, content):
-    tmp = path.with_suffix(".new")
-    tmp.write_bytes(content)
-    tmp.chmod(0o755)
-    tmp.replace(path)
-
-
 def execute(action):
-    if action == "install":
-        install(SCRIPT, Path(__file__).read_bytes())
-        install(HOOK, HOOK_BODY.encode())
-        return
     if action == "audit":
         print(json.dumps({"supported": supported(), "healthy": healthy(), "feeds": baseline(),
                           "options": {c: settings(c, keys) for c, keys in OPTIONS.items()}}))

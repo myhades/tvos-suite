@@ -2,6 +2,7 @@ import QtQuick 2.9
 import "../design/materials/MaterialStyles.js" as Styles
 import "../design/materials"
 import "."
+import "../design/materials/Dither.js" as Dither
 import "../design/materials/MenuBlur.js" as MenuBlur
 import "../design/materials/GlassLighting.js" as Lighting
 
@@ -23,6 +24,10 @@ Item {
     property string message: ""
     property string actionLabel: ""
     property string actionRole: "normal"
+    property var stackedActions: []
+    property string dismissLabel: ""
+    property string dismissRole: "primary"
+    readonly property bool stacked: stackedActions.length > 0
     property bool shown: false
     property int choice: 0
     readonly property bool singleButton: actionRole === "notice"
@@ -32,6 +37,7 @@ Item {
 
     function prepare(title, detail, action, role, callback) {
         settle.stop();
+        stackedActions = [];
         heading = title;
         message = detail;
         actionLabel = action;
@@ -40,6 +46,23 @@ Item {
         choice = 0;
         acceptAction = callback;
         prepared = true;
+    }
+    function presentActions(title, detail, actions, options) {
+        prepare(title, detail, '', 'normal', null);
+        stackedActions = actions;
+        dismissRole = options && options.dismissRole || "primary";
+        dismissLabel = options && options.dismissLabel || Ui.text("Cancel");
+        choice = options && options.focusFirst ? 0 : actions.length;
+        present(false);
+    }
+    function navigate(key) {
+        if (!shown || singleButton) return;
+        if (stacked) {
+            if (key === Qt.Key_Up) choice = Math.max(0, choice - 1);
+            if (key === Qt.Key_Down) choice = Math.min(stackedActions.length, choice + 1);
+        } else if (key === Qt.Key_Left || key === Qt.Key_Right) {
+            choice = key === Qt.Key_Right ? 1 : 0;
+        }
     }
     function alert(title, detail) {
         if ((prepared && singleButton && heading === title && message === detail) ||
@@ -62,7 +85,11 @@ Item {
     }
     function dismiss(accept) {
         var wasShown = shown;
-        var callback = shown && accept && choice === 1 ? acceptAction : null;
+        var callback = null;
+        if (shown && accept) {
+            if (stacked && choice < stackedActions.length) callback = stackedActions[choice].act;
+            else if (!stacked && choice === 1) callback = acceptAction;
+        }
         settle.stop();
         initialFocus.stop();
         shown = false;
@@ -107,7 +134,7 @@ Item {
     Item {
         id: panel
         anchors.centerIn: parent
-        width: dialog.singleButton ? 502 : 586; height: content.y + content.height + 31
+        width: dialog.singleButton || dialog.stacked ? 502 : 586; height: content.y + content.height + 31
         // Prepare the text atlas and live sample during the dimmer and menu handoff.
         // Under one output code value, the panel is visually transparent but participates in Qt's render pass.
         opacity: dialog.prepared ? Math.max(0.002, dialog.reveal) : dialog.reveal
@@ -115,6 +142,7 @@ Item {
         Shadow {
             shapeW: panel.width; shapeH: panel.height
             radius: 65; blur: 266; dy: 4; strength: 0.24
+            ditherLevels: dialog.lightAppearance ? 85 : 51
         }
         GlassSample {
             id: sample
@@ -139,7 +167,7 @@ Item {
             property real zoom: panel.scale
             property real dimmer: veil.opacity
             property bool light: dialog.lightAppearance
-            property real cornerExtent: dialog.singleButton ? 92 : 90
+            property real cornerExtent: dialog.singleButton || dialog.stacked ? 92 : 90
             fragmentShader: "
                 varying highp vec2 qt_TexCoord0;
                 uniform sampler2D source;
@@ -153,7 +181,7 @@ Item {
                 uniform highp float rimBand;
                 uniform mediump vec3 tone;
                 uniform lowp float qt_Opacity;
-                " + MenuBlur.dialogShader + Lighting.shader + Lighting.panelTone + Lighting.alertRim + "
+                " + MenuBlur.dialogShader + Lighting.shader + Lighting.panelTone + Lighting.alertRim + Dither.shader + "
                 void main() {
                     highp vec2 halfSize = sizePx * 0.5;
                     highp vec2 p = (qt_TexCoord0 - 0.5) * sizePx;
@@ -172,13 +200,13 @@ Item {
                     // coefficients are calibrated with its settled 45% scrim.
                     mediump vec3 body = transmitPanel(ground * ((1.0 - dimmer) / 0.55), tone);
                     body = alertReflection(body, ground, normal, depth, light);
-                    gl_FragColor = vec4(clamp(body, 0.0, 1.0) * a, a);
+                    gl_FragColor = ditherSdr(vec4(clamp(body, 0.0, 1.0) * a, a));
                 }"
         }
         Column {
             id: content
             readonly property int textInset: 16
-            x: 31; y: dialog.singleButton ? 48 : 46; width: parent.width - 2 * x
+            x: 31; y: dialog.singleButton || dialog.stacked ? 48 : 46; width: parent.width - 2 * x
             spacing: 16
             UiText {
                 x: content.textInset; width: parent.width - 2 * x
@@ -190,21 +218,25 @@ Item {
             UiText {
                 x: content.textInset; width: parent.width - 2 * x
                 horizontalAlignment: Text.AlignLeft
-                font.pixelSize: dialog.singleButton ? 25 : 26; font.weight: Font.Medium
+                font.pixelSize: dialog.singleButton || dialog.stacked ? 25 : 26; font.weight: Font.Medium
                 color: dialog.lightAppearance ? Qt.rgba(0, 0, 0, 0.75) : Qt.rgba(1, 1, 1, 0.65); text: dialog.message; textFormat: Text.PlainText
                 wrapMode: Text.Wrap
             }
-            Row {
+            Grid {
                 id: buttons
-                width: parent.width; spacing: 24; topPadding: dialog.singleButton ? 25 : 22
+                columns: dialog.stacked || dialog.singleButton ? 1 : 2
+                width: parent.width; spacing: dialog.stacked ? 16 : 24; topPadding: dialog.singleButton ? 25 : 22
                 Repeater {
-                    model: dialog.singleButton ? [dialog.actionLabel] : [Ui.text("Cancel"), dialog.actionLabel]
+                    model: dialog.stacked ? dialog.stackedActions.map(function(a){return a.label;}).concat([dialog.dismissLabel]) :
+                           dialog.singleButton ? [dialog.actionLabel] : [Ui.text("Cancel"), dialog.actionLabel]
                     delegate: Item {
                         id: button
-                        readonly property bool action: index === 1
-                        readonly property bool neutral: !action || dialog.actionRole === "normal"
-                        readonly property color accent: dialog.actionRole === "destructive" ? (dialog.lightAppearance ? "#ff383c" : "#ff4245") : "#0091ff"
-                        readonly property color ink: dialog.actionRole === "destructive" ? (dialog.lightAppearance ? Qt.rgba(accent.r, accent.g, accent.b, 0.75) : "#ff4f53")
+                        readonly property string role: dialog.stacked ?
+                            (index < dialog.stackedActions.length ? dialog.stackedActions[index].role : dialog.dismissRole) :
+                            (index === 1 ? dialog.actionRole : "normal")
+                        readonly property bool neutral: role === "normal"
+                        readonly property color accent: button.role === "destructive" ? (dialog.lightAppearance ? "#ff383c" : "#ff4245") : "#0091ff"
+                        readonly property color ink: button.role === "destructive" ? (dialog.lightAppearance ? Qt.rgba(accent.r, accent.g, accent.b, 0.75) : "#ff4f53")
                                                                                          : (dialog.lightAppearance ? "#003d72" : "#00aeff")
                         readonly property bool highlighted: dialog.showFocus && dialog.choice === index
                         readonly property real emphasis: focusMotion.progress
@@ -214,7 +246,7 @@ Item {
                             animated: dialog.shown
                             inMs: 96; outMs: 195
                         }
-                        width: dialog.singleButton ? content.width : (content.width - buttons.spacing) / 2; height: 66
+                        width: buttons.columns === 1 ? content.width : (content.width - buttons.spacing) / 2; height: 66
                         Item {
                             anchors.centerIn: parent
                             width: parent.width + 8 * button.emphasis
@@ -255,7 +287,7 @@ Item {
                         UiText {
                             anchors.centerIn: parent; text: modelData
                             font.pixelSize: 29; font.weight: Font.DemiBold
-                            scale: 1 + 0.025 * button.emphasis
+                            scale: Math.min(1 + 0.025 * button.emphasis, (button.width - 30) / Math.max(1, implicitWidth))
                             color: {
                                 var idle = button.neutral ? (dialog.lightAppearance ? Qt.rgba(0,0,0,1) : Qt.rgba(1,1,1,1)) : button.ink;
                                 var on = button.neutral ? 0 : 1;
@@ -267,7 +299,7 @@ Item {
                         MouseArea {
                             anchors.fill: parent; enabled: dialog.shown; hoverEnabled: true
                             onPositionChanged: dialog.choice = index
-                            onClicked: { dialog.choice = index; dialog.dismiss(index === 1); }
+                            onClicked: { dialog.choice = index; dialog.dismiss(true); }
                         }
                     }
                 }

@@ -239,10 +239,16 @@ def request_screen_saver(automatic=False):
         seconds, allow_audio = saver_settings()
         if not seconds:
             return
-        kind = saver_policy.playback(owner, APP, call(saver_policy.MEDIA), call(saver_policy.VIDEO),
+        media = call(saver_policy.MEDIA)
+        kind = saver_policy.playback(owner, APP, media, call(saver_policy.VIDEO),
                                      call(saver_policy.PIPELINES))
         if kind != "idle" and not (allow_audio and kind == "audio"):
             return
+    else:
+        try:
+            media = call(saver_policy.MEDIA)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            media = {}
     token = f"{time.monotonic_ns()}.saver"
     running = call(RUNNING).get("running", [])
     snapshot = safe_sample(owner) if owner != APP else None
@@ -253,6 +259,7 @@ def request_screen_saver(automatic=False):
         path.unlink(missing_ok=True)
     publish(CACHE/"saver.json", {"token": token, "app": owner, "image": snapshot or "",
                                 "automatic": automatic,
+                                "mediaPlaying": (automatic and kind == "audio") or saver_policy.media_playing(media, APP),
                                 "expires": round(time.time()*1000)+12000})
     if owner == APP or any(v.get("id") == APP for v in running):
         (requests/token).touch()
@@ -260,11 +267,26 @@ def request_screen_saver(automatic=False):
         launch(APP, "shellSaver")
 
 
-def begin_reload(token, previous, asleep):
+def fresh_home_request(token, previous, asleep, action):
     # The settings subscription replays its last value on every service start.
-    if (previous is None or token == previous or asleep or not isinstance(token, str)
-            or not re.fullmatch(r"reload:[0-9]{13}", token)
-            or not 0 <= time.time()*1000-int(token[7:]) < 4000):
+    return (previous is not None and token != previous and not asleep and isinstance(token, str)
+            and re.fullmatch(action + r":[0-9]{13}", token) is not None
+            and 0 <= time.time()*1000-int(token.split(":")[1]) < 4000)
+
+
+def request_reboot(token, previous, asleep):
+    if not fresh_home_request(token, previous, asleep, "reboot"):
+        return
+    try:
+        if call(SAM).get("appId") != APP:
+            return
+        subprocess.run(["systemctl", "--no-block", "reboot"], check=True, timeout=4)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print("Device restart refused:", error, flush=True)
+
+
+def begin_reload(token, previous, asleep):
+    if not fresh_home_request(token, previous, asleep, "reload"):
         return None
     try:
         if call(SAM).get("appId") != APP:
@@ -347,6 +369,18 @@ def adjust_volume(kind, queued):
     print("Audio command failed, returning volume keys to LG", flush=True)
 
 
+def update_task(script, action):
+    path = (INSTALL / "app/platform/webos/maintenance" if action == "automatic" else Path("/var/lib/tvos-suite/lifecycle")) / script
+    if not path.is_file():
+        return
+    try:
+        subprocess.Popen(["systemd-run", "--no-block", "--collect",
+                          "--unit=tvos-suite-" + action, sys.executable, "-B", str(path), action],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as exc:
+        print("Update worker unavailable:", exc, flush=True)
+
+
 def run():
     os.umask(0o077)
     CACHE.mkdir(exist_ok=True, mode=0o700)
@@ -397,6 +431,7 @@ def run():
     relay_fd = None
     idle_proc = None
     idle_config = 0
+    updates_due = time.monotonic() + 90
     idle_due = time.monotonic()
     idle_attempt = None
     native_marker = requests / "active.native-saver"
@@ -518,6 +553,8 @@ def run():
             if app == active:
                 return
             active = app
+            if app == APP and Path("/var/lib/tvos-suite/lifecycle/transaction.json").is_file():
+                update_task("recover.py", "confirm-trial")
             if external(app):
                 tasks = ([app] + [v for v in tasks if v != app])[:MAX_TASKS]
                 visits[app] = time.monotonic_ns()//1000
@@ -653,7 +690,7 @@ def run():
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 print("Standby listener unavailable:", error, flush=True)
             while STATE.is_file():
-                deadlines = [d for d in (recent_due, missing_due, verify_center, idle_due, warm.due, returning.deadline, reload_deadline) if d is not None]
+                deadlines = [d for d in (recent_due, missing_due, verify_center, idle_due, updates_due, warm.due, returning.deadline, reload_deadline) if d is not None]
                 timeout = max(0,min(deadlines)-time.monotonic()) if deadlines else None
                 for key,_ in sel.select(timeout):
                     which = key.data
@@ -665,9 +702,12 @@ def run():
                             continue
                         token = reply.get("settings", {}).get("powerRequest", "")
                         if reload_deadline is None:
-                            reload_deadline = begin_reload(token, last_power, asleep)
-                            if reload_deadline is None:
-                                request_standby(token, last_power, asleep)
+                            if isinstance(token, str) and token.startswith("reboot:"):
+                                request_reboot(token, last_power, asleep)
+                            else:
+                                reload_deadline = begin_reload(token, last_power, asleep)
+                                if reload_deadline is None:
+                                    request_standby(token, last_power, asleep)
                         last_power = token
                         continue
                     if which == "install":
@@ -778,6 +818,9 @@ def run():
                             if isinstance(defaults, dict) and not defaults.get("home") and STATE.exists():
                                 select(APP)
                         elif which == POWER:
+                            if (reply.get("state") == "Active Standby"
+                                    and power_state.get("state") != "Active Standby"):
+                                update_task("next.py", "standby")
                             power_state = reply
                             native_saver_changed()
                             if reply.get("state") and asleep != (reply["state"] != "Active"):
@@ -789,6 +832,10 @@ def run():
                                 elif not native_marker.exists():
                                     hook()
                 now = time.monotonic()
+                if now >= updates_due:
+                    updates_due = now + (300 if asleep else 3600)
+                    if not asleep and Path("/var/lib/tvos-suite/automatic-updates").is_file():
+                        update_task("service.py", "automatic")
                 returning.observe(now, windows_state, asleep or native_marker.exists() or bool(saver_token))
                 # Wait for the old process to leave SAM before relaunching.
                 # Never reuse a previous settings request after sleep or restart.

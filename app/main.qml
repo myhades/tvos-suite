@@ -147,7 +147,26 @@ WebOSWindow {
     property var gaps: []
     property double last: 0
     property bool counting: false
+    property bool deploymentAcknowledged: false
     onFrameSwapped: {
+        if (ready && active && !deploymentAcknowledged) {
+            deploymentAcknowledged = true;
+            var probe = parsed(launchParams).suiteProbe;
+            if (typeof probe === "string" && /^[0-9a-f]{32}$/.test(probe)) {
+                Qt.callLater(function() {
+                    var request = new XMLHttpRequest();
+                    request.open("GET", "http://127.0.0.1:47992/presented/" + probe);
+                    request.send();
+                });
+            } else {
+                Qt.callLater(function() {
+                    var request = new XMLHttpRequest();
+                    request.open("POST", home.companionAddress + "/ui/presented");
+                    request.setRequestHeader("Content-Type","application/json");
+                    request.send("{}");
+                });
+            }
+        }
         if (ready && win.active && home.waitingForReturnFrame && !handoffWindow.engaged) {
             if (handoffWindow.holdingReturn) handoffWindow.dropReturn();
             home.returnFramePresented();
@@ -225,7 +244,6 @@ WebOSWindow {
         luna: lunaClient
         appId: win.appId
         launchParams: win.parsed(win.launchParams)
-        version: '1.0.5'
         backKeys: [WebOS.Key_webOS_Back]
         focus: true
         Component.onCompleted: {
