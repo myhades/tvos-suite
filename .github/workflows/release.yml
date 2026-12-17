@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -27,12 +27,31 @@ jobs:
             exit 1
           fi
 
+      - name: Check deployment and recovery
+        run: |
+          python3 tests/platform/lifecycle.py
+          python3 tests/platform/qml-permissions.py
+          python3 -m pip install cryptography uv==0.12.16
+          python3 tests/platform/portable.py
+          python3 tests/platform/maintenance.py
+          python3 tests/platform/updates.py
+          node tests/settings/settings-edit.cjs
+          node tests/home/app-launch.cjs
+
       - name: Build
         run: REPO="$GITHUB_REPOSITORY" sh tools/release/build.sh
+
+      - name: Package AirPlay
+        run: bash tools/release/airplay.sh
+
+      - name: Sign release
+        env:
+          TVOS_SUITE_SIGNING_KEY: ${{ secrets.TVOS_SUITE_SIGNING_KEY }}
+        run: python3 tools/release/sign.py
 
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --title "tvos-suite ${GITHUB_REF_NAME#v}" --generate-notes --latest \
-            dist/*.ipk dist/repo.json dist/sha256sums dist/description.html dist/app-icon-large.png
+            dist/*.ipk dist/*.zip dist/release.json dist/repo.json dist/sha256sums dist/description.html dist/app-icon-large.png
