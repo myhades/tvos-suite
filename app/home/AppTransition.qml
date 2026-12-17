@@ -105,6 +105,8 @@ AppTransitionSession {
                 visible: !freeMotion.visible
                 travel: motion.travel
                 iconInk: motion.iconInk
+                openingIcon: motion.phase === "opening" && !motion.posterTarget
+                emptyPage: layers.pageTexture === contentTexture && !motion.destination
                 iconShrink: motion.phase === "closing" ? .075 : .16
                 icon: iconTexture
                 surface: layers.pageTexture

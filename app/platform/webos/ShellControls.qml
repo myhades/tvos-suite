@@ -126,13 +126,13 @@ WebOSWindow {
             });
             if (foreground) {
                 if (record.app === home.appId) {
-                    if (home.screenSaver.canIdle) home.tryScreenSaver('');
+                    if (home.screenSaver.canIdle) home.tryScreenSaver('', record.mediaPlaying);
                     return;
                 }
                 var canUseImage = record.image === record.app + '-0.jpg' || record.image === record.app + '-1.jpg';
                 saverSnapshot = canUseImage ? 'file:///tmp/tvos-suite-app-frames/' + record.image : '';
                 home.away = true;
-                if (!home.tryScreenSaver('')) saverSnapshot = '';
+                if (!home.tryScreenSaver('', record.mediaPlaying)) saverSnapshot = '';
             }
         });
     }

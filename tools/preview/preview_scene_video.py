@@ -12,6 +12,7 @@ from PyQt5.QtQuick import QQuickPaintedItem
 
 import preview_snoopy_raster
 
+from snoopy.audio_fade import AudioFade
 from snoopy.snoopy_renderer import Ambience, RATE, SAMPLES, YardPlayback, pictures, soundtrack
 from snoopy.snoopy_timeline import FPS
 
@@ -92,6 +93,7 @@ class SceneVideo(QQuickPaintedItem):
         self.written = 0
         self.started = None
         self.volume = volume
+        self.fade = AudioFade(volume)
         lock = threading.Lock()
         self.schedule = library.schedule()
         self.updateEnvironment(environment)
@@ -100,6 +102,11 @@ class SceneVideo(QQuickPaintedItem):
             threading.Thread(target=produce, args=(scenes, lock, packets, self.errors, self.stop_event, is_video),
                              daemon=True).start()
         self.timer.start()
+
+    @pyqtSlot(bool)
+    def setSound(self, enabled):
+        if self.schedule is not None:
+            self.fade.set_enabled(enabled, time.monotonic())
 
     def start_audio(self):
         fmt = QAudioFormat()
@@ -112,7 +119,7 @@ class SceneVideo(QQuickPaintedItem):
         output = QAudioDeviceInfo.defaultOutputDevice()
         if self.volume and not output.isNull() and output.isFormatSupported(fmt):
             self.audio = QAudioOutput(output, fmt, self)
-            self.audio.setVolume(self.volume)
+            self.audio.setVolume(0.0)
             self.audio.setBufferSize(BUFFER_FRAMES * FRAME_BYTES)
             self.device = self.audio.start()
         self.started = time.monotonic()
@@ -145,6 +152,10 @@ class SceneVideo(QQuickPaintedItem):
             if self.pictures.qsize() < BUFFER_FRAMES or self.sounds.qsize() < BUFFER_FRAMES:
                 return
             self.start_audio()
+        if self.device:
+            gain = self.fade.gain(time.monotonic())
+            if abs(self.audio.volume() - gain) > 0.00001:
+                self.audio.setVolume(gain)
         if self.device and self.audio.error() in (QAudio.FatalError, QAudio.IOError):
             self.timer.stop()
             self.failed.emit("The audio output device stopped.")

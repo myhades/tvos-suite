@@ -18,7 +18,7 @@
 | 4 | [HomeMotion.js](../app/home/HomeMotion.js) 为取通用插值而导入 ShelfMotion；航拍卡从 shelf 导入海报焦点，航拍侧栏从 settings 导入行焦点；音量 HUD 从 controlcenter 导入 HomeSymbol。 | 让被多个功能实际使用的部件向下沉到 design。只属于某个功能的轨道留在该功能，避免把全部动画塞进一个全局 Style。 |
 | 5 | [Home.qml](../app/home/Home.qml) 同时执行遥控输入仲裁、焦点恢复、启动分派和媒体读取。[AppTransition.qml](../app/home/AppTransition.qml) 同时管理画面、外部回执和失败恢复；[LaunchCover.qml](../app/platform/webos/LaunchCover.qml) 还要根据窗口映射和 splash 状态释放。 | 分开「目标是谁、请求是否完成」「这一帧怎么画」「窗口何时交还」。系统报告已映射只证明目标窗口出现，不能当作视频首帧或系统缩放结束的证明。原有 token、超时和失焦恢复须逐条移交。 |
 | 6 | [providers.py](../app/shelf/providers.py)、[storeicons.py](../app/platform/webos/storeicons.py)、[download.py](../app/screensaver/download.py) 各自发 HTTP 请求；[Tmdb.js](../app/data/Tmdb.js) 使用 QML XHR，图片和播放器还有各自的加载路径。 | 单改一个 Python 代理配置无法涵盖整套体验。先盘点每条请求的执行进程、路由和缓存，再按媒体类型迁移。保留航拍下载的来源及证书校验。 |
-| 7 | [setup-inventory.sh](../app/platform/webos/setup-inventory.sh) 跨目录复制多个模块到电视数据目录；[stage.py](../tools/release/stage.py) 当前按 app、assets 等白名单根目录收集文件。 | 目录移动也是安装协议变化。每一批移动都要比较最终运行文件清单、启动钩子、QML 相对路径、Python 导入和原生插件 qmldir。未来 HA 的 Python 集成不属于电视发布包。 |
+| 7 | [运行时清单](../tools/device/payload.py) 统一管理服务文件和启动脚本；[stage.py](../tools/release/stage.py) 当前按 app、assets 等白名单根目录收集文件。 | 目录移动也是安装协议变化。每一批移动都要比较最终运行文件清单、启动钩子、QML 相对路径、Python 导入和原生插件 qmldir。未来 HA 的 Python 集成不属于电视发布包。 |
 
 ## 3. 动效审查：哪些真的能统一
 

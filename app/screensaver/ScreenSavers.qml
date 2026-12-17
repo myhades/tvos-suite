@@ -60,6 +60,9 @@ Item {
     property bool voiced: false
     readonly property string snoopySound: host.prefs.snoopySound || 'On'
     readonly property real sceneVolume: snoopySound === 'Off' ? 0 : snoopySound === 'Reduced' ? 0.25 : 1
+    property bool silentSession: false
+    readonly property bool soundEnabled: voiced && sceneVolume > 0 && !silentSession &&
+        !(host.media && host.media.playing) && (entering || phase === 'playing')
     property var snoopy: host.snoopySource
     readonly property var snoopyPackages: ({base:'Base Scenes',theater:'Voiced Theater',extra:'Additional Scenes'})
     function snoopyPackageName(key) { return Ui.text(snoopyPackages[key] || 'Snoopy'); }
@@ -101,7 +104,7 @@ Item {
         if (mode === 'Shuffle') return shuffleModes.length ? '' : 'Download aerials or Snoopy, or add photos to use Shuffle.';
         return aerials.playable.length ? '' : 'Download and include at least one aerial first.';
     }
-    function start(only, from, drawerInGrid) {
+    function start(only, from, drawerInGrid, mediaPlaying) {
         if (playing || host.nativeSaverActive) return false;
         var mode = only || selection;
         if (mode === 'Shuffle') {
@@ -110,6 +113,9 @@ Item {
         }
         if (missingContent(mode)) return false;
         voiced = mode === 'Snoopy';
+        // Do not open an audio output over an existing media session.
+        silentSession = !!mediaPlaying || !!(host.media && host.media.playing);
+        if (voiced && host.onTv && !host.previewReturn) host.refreshMedia();
         video = mode !== 'Memories & Slideshows';
         var list = [];
         if (mode === 'Aerials') list = aerials.playable.slice();

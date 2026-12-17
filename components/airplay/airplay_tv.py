@@ -17,11 +17,11 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, sys.argv[2])
-from audio_routes import DATA, call, current
+from audio_bus import call, current
 from airplay_video import VideoSync
 from airplay_timing import OutputSync, load_timing, local_steps, output_delay, pcm_only
 
+DATA = Path(sys.argv[2]) if __name__ == "__main__" else Path("/var/lib/tvos-suite")
 ADDRESS = DATA / "airplay.sock"
 
 
@@ -160,7 +160,7 @@ class VolumeReports:
 
 def run(name):
     os.umask(0o077)
-    lock = open(DATA / "audio_routes.py", "rb")
+    lock = open(DATA / "airplay.lock", "a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     try:
         log.setLevel(logging.INFO)

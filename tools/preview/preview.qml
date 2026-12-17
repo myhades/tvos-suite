@@ -241,7 +241,8 @@ Window {
                 }
                 luna: lunaStub
                 appId: 'com.myhades.tvossuite'
-                version: 'preview'
+                version: win.snapshot ? win.snapshot.version : 'preview'
+                previewBuild: win.snapshot ? win.snapshot.build : '—'
                 companionAddress: typeof previewCompanionAddress === 'undefined' ? "" : previewCompanionAddress
                 fallbackCameraImage: win.snapshot && win.snapshot.doorbellImage || ""
                 previewCameras: win.sampleCameras(win.manyCameras ? Math.max(0,9-companionCameras.length) : 1)

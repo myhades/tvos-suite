@@ -14,7 +14,7 @@ data = sys.argv[1]
 icons = os.path.join(data, "appicons")
 os.makedirs(icons, exist_ok=True)
 apps = json.load(sys.stdin)["apps"]
-keys = ("id", "title", "iconColor", "folderPath", "visible", "systemApp", "defaultWindowType")
+keys = ("id", "title", "version", "vendor", "appsize", "iconColor", "folderPath", "visible", "systemApp", "defaultWindowType")
 
 def copy(app, fields, name):
     """Copy the first existing image among `fields` to appicons/<name>.<ext>; return its path relative to data."""

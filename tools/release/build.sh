@@ -12,8 +12,9 @@ rm -rf "$DIST"; mkdir -p "$STAGE"
 
 python3 "$ROOT/tools/release/stage.py" "$STAGE"
 
-npx --yes -p @webos-tools/cli ares-package --no-minify "$STAGE" -o "$DIST" >/dev/null
+npx --yes -p @webos-tools/cli@3.2.6 ares-package --no-minify "$STAGE" -o "$DIST" >/dev/null
 IPK=$(cd "$DIST" && ls *.ipk)
+python3 "$ROOT/tools/device/check_ipk.py" "$DIST/$IPK"
 rm -rf "$STAGE"
 (cd "$DIST" && shasum -a 256 "$IPK" > sha256sums)
 cp "$ROOT/assets/ui/launcher/app-icon-large.png" "$DIST/app-icon-large.png"
@@ -34,7 +35,7 @@ json.dump(repo_json, open(os.path.join(dist, 'repo.json'), 'w'), indent=2)
 open(os.path.join(dist, 'description.html'), 'w').write(f"""<h1>tvos-suite {version}</h1>
 <p>{desc} Dock, app grid, Liquid Glass, a Top Shelf with each app's splash or popular shows from TMDB (your own API
 key), Settings, and Home-button takeover. Requires root (Homebrew Channel).</p>
-<p>After installing, run <code>sh /media/developer/apps/usr/palm/applications/{app_id}/app/platform/webos/home-service.sh enable</code>
+<p>After installing, run <code>python3 /media/developer/apps/usr/palm/applications/{app_id}/bootstrap/lifecycle.py install-local</code>
 as root to make tvos-suite the Home app. See <a href="https://github.com/{repo}">github.com/{repo}</a>.</p>
 <p>This product uses the TMDB API but is not endorsed or certified by TMDB. Not affiliated with LG or Apple.</p>
 """)

@@ -7,6 +7,16 @@ import saver_policy
 
 
 class SaverPolicy(unittest.TestCase):
+    def test_saver_sound(self):
+        def playing(app, state):
+            return saver_policy.media_playing({"foregroundAppInfo": [{"appId": app, "playState": state}]}, "home")
+
+        self.assertTrue(playing("spotify-beehive", "playing"))
+        self.assertTrue(playing("video", "MEDIA_PLAYING"))
+        self.assertFalse(playing("spotify-beehive", "paused"))
+        self.assertFalse(playing("home", "playing"))
+        self.assertFalse(saver_policy.media_playing({}, "home"))
+
     def test_native_overlay_wins_even_with_active_power_and_underlying_app(self):
         windows = [
             {"appId": "netflix", "primary": True, "displayId": 0, "windowType": "_WEBOS_WINDOW_TYPE_CARD"},

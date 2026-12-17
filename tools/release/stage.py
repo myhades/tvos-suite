@@ -1,32 +1,36 @@
 """Stage runtime files with the same relative paths as the source tree."""
-import os
-from pathlib import Path
-import subprocess
+
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def stage(destination):
-    paths = subprocess.check_output([
-        "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
-        "app", "assets", "licenses", "LICENSE", "NOTICE.md",
-    ], cwd=ROOT)
-    for raw in filter(None, paths.split(b"\0")):
-        name = os.fsdecode(raw)
-        if name in {"assets/ui/launcher/app-icon-large.png", "assets/ui/launcher/logo.svg"}:
-            continue
-        source = ROOT / name
-        if not source.is_file():  # tracked file removed in this worktree
-            continue
+    sys.path.insert(0, str(ROOT / "tools/device"))
+    import json
+    import shutil
+
+    import payload
+
+    manifest, files = payload.runtime()
+    for name, source in payload.packaged_sources():
         target = destination / ("appinfo.json" if name == "app/appinfo.json" else name)
         target.parent.mkdir(parents=True, exist_ok=True)
-        data = source.read_bytes()
-        if source.suffix in {".js", ".qml", ".json", ".sh", ".py"} or source.name == "qmldir":
-            data = data.replace(b"\r\n", b"\n")
+        data = payload.source_bytes(source)
         target.write_bytes(data)
-        if source.suffix == ".sh":
+        if source.suffix == ".sh" or source.name == "alpha64":
             target.chmod(0o755)
+
+    # Local bootstrap runs only on explicit installation. No second asset tree.
+    bootstrap = destination / "bootstrap"
+    bootstrap.mkdir(exist_ok=True)
+    shutil.copyfile(ROOT / "tools/device/lifecycle.py", bootstrap / "lifecycle.py")
+    (bootstrap / "runtime.json").write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
+    for name, content in files.items():
+        if name.startswith("hooks/"):
+            (bootstrap / "hooks").mkdir(exist_ok=True)
+            (bootstrap / name).write_bytes(content)
 
 
 if __name__ == "__main__":

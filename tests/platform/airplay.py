@@ -7,7 +7,7 @@ from unittest.mock import patch, AsyncMock
 from types import SimpleNamespace
 import json
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/audio"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "components/airplay"))
 from airplay_video import VideoSync, is_vo, KODI, KODI_VO
 from airplay import Receiver, LivePCM, TimedContext, bridge, update_devices
 from airplay_timing import ArcDelay, PRESETS, checked, local_steps, OutputSync, output_delay, MixerDelay, pcm_only

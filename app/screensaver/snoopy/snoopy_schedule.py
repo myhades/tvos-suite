@@ -318,6 +318,7 @@ class SnoopySchedule:
             count, tail = divmod(remaining-frames(base/(change+".mov")), pose_length)
             clips = [pose]*count + [change] + [BASE]*ceil(tail/frames(base/(BASE+".mov")))
         scene = idle_scene(base, clips, yard, visitors)
+        scene.last_in_yard = True
         if returning:
             scene.duration = remaining
         self.characters.record("base", scene.duration)
@@ -367,6 +368,7 @@ class SnoopySchedule:
             characters.record(kind, scene.duration)
             pose = end
             remaining -= scene.duration
+            scene.last_in_yard = remaining == 0
             yield scene
         return BASE if returning else pose
 

@@ -159,7 +159,7 @@ class YardPlayback:
         self.select()
 
 
-def pictures(scene, view, expired=None):
+def pictures(scene, view, expired=None, *, separate_foreground=False):
     view.visitors.use(scene.visitors.layers if scene.visitors else None)
     yards = (scene.yard, scene.incoming) if scene.incoming else (scene.yard,)
     view.select(*yards)
@@ -182,8 +182,13 @@ def pictures(scene, view, expired=None):
             else:
                 parts.append(("centerpiece", house))
             parts.extend((cue.kind, patch) for cue, patch in layers)
-            parts.extend(part for part in visitors if part[0] != "backgroundVisitor")
-            yield Picture(parts, background, view.raster)
+            front = [part for part in visitors if part[0] != "backgroundVisitor"]
+            if not separate_foreground:
+                parts.extend(front)
+            picture = Picture(parts, background, view.raster)
+            if separate_foreground:
+                picture.foreground = [patch for _, patch in front if patch is not None]
+            yield picture
 
 
 def crossfade(tail, head, progress):

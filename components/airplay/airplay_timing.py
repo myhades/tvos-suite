@@ -3,7 +3,6 @@ import argparse
 import json
 import re
 from pathlib import Path
-import sys
 
 PRESETS = {"live": (110, 40), "fast": (250, 24), "normal": (350, 40), "stable": (500, 80), "original": (1500, 120)}
 DEFAULT = dict(latency_ms=350, buffer_ms=40, arc_steps=0)
@@ -266,8 +265,7 @@ def main():
         parser.add_argument("--" + key.replace("_", "-"), type=int)
     args = parser.parse_args()
     root = Path(args.data)
-    sys.path.insert(0, str(root))
-    from audio_routes import bridge, call
+    from audio_bus import bridge, call
     values = DEFAULT.copy() if args.reset else load_timing(root)
     if args.preset:
         values["latency_ms"], values["buffer_ms"] = PRESETS[args.preset]
@@ -282,7 +280,7 @@ def main():
         tmp.write_text(json.dumps(values))
         tmp.replace(path)
     print("Next stream", values)
-    running = bridge("read")
+    running = bridge("read", root)
     print("Running", running.get("metrics", {}), "Video compensation (ms)", running.get("videoDelayMs", 0))
     print("Audio", ArcDelay(call).read())
     print("ARC", call("com.webos.service.audio/tv/getArcAvSyncTime"))

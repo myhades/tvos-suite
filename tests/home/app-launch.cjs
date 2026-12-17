@@ -148,6 +148,14 @@ console.log('PASS: unambiguous QML service binding and launch dispatch');
 
 const catalog=vm.createContext({});
 vm.runInContext(fs.readFileSync(require('path').join(__dirname,'../../app/data/Catalog.js'),'utf8').replace('.pragma library',''),catalog);
+// Imported layout on another TV. Ignore missing IDs and preserve the relative order of new apps.
+{
+    const installed=Object.fromEntries(['extra','a','hidden','b','inside'].map(id=>[id,{visible:true,title:id}]));
+    const state={order:['b','gone','folder','hidden','a'],hidden:['hidden'],seen:{a:'shown'}};
+    const layout=catalog.arrange(installed,state,[],{folders:[{id:'folder',members:['gone','inside'],name:'TV'}]});
+    assert.deepEqual(Array.from(layout.apps,x=>x.id).filter(id=>id!==catalog.SETTINGS_ID),['b','folder','a','extra']);
+    assert.equal(layout.apps[1].members.length,1);
+}
 const airplayInfo={title:'AirPlay',visible:false,systemApp:true,tileIcon:'appicons/airplay.png'};
 function airplayLayout(state, folders=[]) {
     return catalog.arrange({airplay:airplayInfo},state,[],{folders});

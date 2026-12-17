@@ -1,0 +1,10 @@
+tools/release/*.sh text eol=lf
+tools/device/hooks/*.sh text eol=lf
+app/platform/webos/home-service.sh text eol=lf
+app/platform/webos/apps-watch.sh text eol=lf
+components/airplay/start.sh text eol=lf
+
+components/airplay/requirements.lock text eol=lf
+app/platform/webos/maintenance/release.pub text eol=lf
+native/snoopy/build-yard.sh text eol=lf
+app/screensaver/snoopy/alpha64 binary

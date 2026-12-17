@@ -150,7 +150,7 @@ Item {
         readonly property real punctuationOffset: lineCount === 1 && /[。！？]$/.test(text) ? font.pixelSize / 4 : 0
         x: panel.host.illustration.x + (panel.host.illustration.width - width) / 2 + punctuationOffset
         y: panel.host.illustration.y + panel.host.illustration.height + (chinese ? 58 : 57)
-        width: 840
+        width: 736
         opacity: panel.listOpacity
         horizontalAlignment: Text.AlignHCenter; wrapMode: panel.selection.pathNote ? Text.Wrap : Text.WordWrap
         text: panel.page.hideNotes ? '' : panel.selection.note || ''
@@ -347,7 +347,7 @@ Item {
                                     id: valueText
                                     anchors.verticalCenter: parent.verticalCenter
                                     x: contents.gap
-                                    text: Ui.spaced(typeof row.info.value === 'function' ? row.info.value() : row.info.value)
+                                    text: row.info.verbatim ? row.info.value : Ui.spaced(typeof row.info.value === 'function' ? row.info.value() : row.info.value)
                                     width: text ? Math.min(implicitWidth, contents.valueLimit) : 0
                                     highlighted: contents.scrollingFocus; motion: scrolling
                                     font.weight: Font.Normal; font.pixelSize: 38; font.letterSpacing: 0.5

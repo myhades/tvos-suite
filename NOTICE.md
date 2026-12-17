@@ -9,6 +9,8 @@ time with the user's own API key and are not bundled.
 
 The four static Top Shelf backgrounds in `assets/icon-packs/` identify Hulu, Max, Peacock and Xbox. Their names and logos are trademarks of their owners. The TV downloads additional App Store icons at run time.
 
+The optional yard playback path uses FFmpeg 6.1.1 (libavcodec and libavutil) in the standalone `alpha64` decoder under the [GNU LGPL 2.1 or later](licenses/LGPL-2.1.txt). The decoder can be rebuilt and relinked with the [FFmpeg source](https://ffmpeg.org/releases/ffmpeg-6.1.1.tar.xz) using [build-yard.sh](native/snoopy/build-yard.sh) and [alpha.c](native/snoopy/alpha.c).
+
 Qt and QtQuick are provided by the TV's firmware and are not distributed with tvos-suite.
 
 ## Project assets

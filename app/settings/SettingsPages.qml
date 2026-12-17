@@ -8,11 +8,17 @@ import "../data/Messages.js" as Messages
 import "../data/HomeAppearance.js" as HomeAppearance
 
 QtObject {
+    id: pageSource
     property var host
     property var view
     property var refreshTask
     property var clockDisplay
     property var hint
+    property var dialog
+    property MaintenancePages maintenance: MaintenancePages {
+        host: pageSource.host
+        dialog: pageSource.dialog
+    }
 
     function folderPage(id) {
         var folder = host.appById[id], rows = [];
@@ -32,9 +38,9 @@ QtObject {
             var name = Ui.appName(app);
             var hidden = !!Cat.isHidden(app.id, state);
             return { label: name, appArtwork: app, page: 'app:' + app.id, value: host.visibilityLabel(!hidden),
-                     hidden: hidden, sortKey: AppNameOrder.key(name) };
+                     appHidden: hidden, sortKey: AppNameOrder.key(name) };
         }).sort(function (a, b) {
-            return Number(a.hidden) - Number(b.hidden) || a.sortKey.localeCompare(b.sortKey) ||
+            return Number(a.appHidden) - Number(b.appHidden) || a.sortKey.localeCompare(b.sortKey) ||
                    a.label.localeCompare(b.label) || a.page.localeCompare(b.page);
         });
     }
@@ -154,6 +160,10 @@ QtObject {
         ]};
     }
     function pageFor(id) {
+        if (/^(about|maintenance|backups|speaker-component|updates)$/.test(id)) {
+            var page = maintenance.pageFor(id);
+            if (page) return page;
+        }
         if (id==='saver' || id.indexOf('saver:')===0) return saverPage(id);
         if (id==='remote') {
             var hints=['Siri Remote','LG Magic Remote'];
@@ -204,7 +214,8 @@ QtObject {
             sections.push({ label: Ui.text('Remote'), page:'remote' });
             sections.push({ label: Ui.text('Apps'), page: 'apps', glyph: 'apps' });
             if (host.onTv) sections.push({ label: Ui.text('Network'), page:'network' });
-            if (host.onTv || host.companionAddress) sections.push({ label: Ui.text('System'), page: 'system', glyph: 'system' });
+            if (host.onTv || host.companionAddress || host.previewReturn) sections.push({ label: Ui.text('System'), page: 'system', glyph: 'system' });
+            sections.push({ label: Ui.text('Power Off'), act: host.requestStandby });
             return { title: Ui.text('Settings'), rows: sections };
         }
         if (id === 'accounts') return { title: Ui.text('Profiles and Accounts'), rows: [
@@ -219,6 +230,7 @@ QtObject {
                     note:picker ? '' : Ui.text('Play audio through %1.',route.label),
                     busy:device.outputPending(route.id), act:function(){
                         if (picker) { device.chooseOutputId(route.id); return; }
+                        ++host.audioCheck;
                         host.selectingAirPlay=false;
                         if (route.id!==device.activeOutput || !device.localEnabled) device.chooseOutputId(route.id);
                         host.refreshSettings();
@@ -232,7 +244,7 @@ QtObject {
             routes[0].group=Ui.text('Default Audio Output');
             var temporary=Ui.text('Choose speakers for temporary AirPlay playback.');
             routes.push({label:'AirPlay',audioGlyph:'audio',checked:host.selectingAirPlay,note:temporary,
-                act:function(){host.selectingAirPlay=true;host.refreshSettings();}});
+                act:host.selectAirPlayOutput});
             var selected=device.speakers.filter(function(r){return device.outputChecked(r.id);});
             routes.push({label:Ui.text('Speakers'),page:'airplaySpeakers',hidden:!host.selectingAirPlay,
                 value:selected.map(function(r){return r.label;}).join(', ') || Ui.text('Select'),note:temporary});
@@ -253,6 +265,7 @@ QtObject {
               choices: ['Automatic', 'Light', 'Dark'], current: host.prefs.appearance || 'Automatic',
               choiceNote: function () { return Ui.text('Select Light or Dark to change the appearance of backgrounds and menus. Select Automatic to change the appearance to Dark at night, and Light during the day.'); },
               choose: function (v) { host.setPref('appearance', v); } },
+            { label: Ui.text('Legal'), disclosure: true, act: host.openLegal },
             { group: Ui.text('Language & Region'), label: Ui.text('Language'), value: Ui.localizedLanguageName(Ui.language),
               illustration: 'globe', choices: Messages.languageChoices(Ui.language),
               current: !host.prefs.uiLanguage || host.prefs.uiLanguage === 'auto' ? 'auto' : Ui.language,
@@ -268,19 +281,18 @@ QtObject {
               choose: function (code) { host.setPref('tmdbRegion', code); host.applyLocale(); } },
             { label: Ui.text('Time Format'), value: Locale.use12Hour(host.prefs, host.tvTimeFormat) ? Ui.text('12-Hour') : Ui.text('24-Hour'),
               act: function () { host.setPref('clockMode', Locale.use12Hour(host.prefs, host.tvTimeFormat) ? '24' : '12'); clockDisplay.update(); host.refreshSettings(); } },
-            { group: Ui.text('Home Screen'), label: Ui.text('Settings App'), value: Ui.text(host.prefs.settingsDestination || 'System Settings'),
-              note: Ui.text('Choose what the Settings app opens.'),
-              choices: ['System Settings', 'Quick Settings', 'Launcher Settings'], current: host.prefs.settingsDestination || 'System Settings',
-              choiceNote: function (v) {
-                  return v === 'System Settings' || v === 'Quick Settings' ? Ui.text('Press and hold the Settings app to open Launcher Settings.') : '';
-              },
-              choose: function (v) { host.setPref('settingsDestination', v); } }
-        ] };
-        if (id === 'about') return { title: Ui.text('About'), rows: [
-            { label: 'tvos-suite', value: host.version || '', note: (host.onTv ?
-                Ui.text('A Home Screen for this TV, inspired by Apple TV. Not affiliated with LG, Apple or the apps shown.') :
-                Ui.text('Desktop preview of the TV Home Screen.')) + ' ' + host.tmdbNotice },
-            { label: 'GitHub', value: 'myhades/tvos-suite', note: 'github.com/myhades/tvos-suite' }
+            { group: Ui.text('Home'), label: Ui.text('Home Assistant Integration'), value: host.onOff(host.companionSettings.enabled),
+              note: Ui.text('Use the companion Home Assistant integration to access cameras and scenes and send notifications to this device.'),
+              readOnly: !host.companionSettingsReady || host.companionSaving, act: host.toggleCompanion },
+            { label: Ui.text('Integration Settings'), page: 'companion-settings',
+              value: Ui.text(host.companionSettings.paired ? 'Paired' : 'Not Paired'), hidden: !host.companionSettings.enabled },
+            { group: Ui.text('Device'), label: Ui.text('Reduce Tracking'), value: host.privacySaving ? '' : host.onOff(host.privacyEnabled),
+              note: Ui.text('Limit ads, viewing activity tracking, and diagnostic uploads. Turning this off preserves the privacy settings already applied.'),
+              busy: host.privacySaving, readOnly: host.privacySaving, act: host.togglePrivacy },
+            { label: Ui.text('Open System Settings'), act: host.openTvSettings },
+            { label: Ui.text('Open System Home'), act: host.openSystemHome },
+            { label: Ui.text('Restart Device'), act: host.restartDevice,
+              busy: host.restartingDevice, readOnly: host.restartingDevice }
         ] };
         if (id === 'sources') return { title: Ui.text('Input Sources'), rows: host.sources.map(function (d) {
             var pref = host.sourcePref(d.id), name = pref.name || d.label;
@@ -306,12 +318,24 @@ QtObject {
                   choose: function (key) { host.changeSource(sourceId, 'icon', key === 'default' ? '' : key); } }
             ] };
         }
-        if (id === 'lg-apps') return { title: Ui.text('More System Apps'), rows: settingsAppRows(true) };
+        if (id === 'lg-apps') {
+            var systemApps = settingsAppRows(true);
+            if (!systemApps.length) systemApps.push({ label: Ui.text('No Apps Available'), plain: true, readOnly: true });
+            return { title: Ui.text('More System Apps'), rows: systemApps };
+        }
         if (id === 'apps') {
-            var rows = [];
+            var rows = [
+                { label: Ui.text('Settings App'), value: Ui.text(host.prefs.settingsDestination || 'System Settings'),
+                  note: Ui.text('Choose what the Settings app opens.'),
+                  choices: ['System Settings', 'Quick Settings', 'Launcher Settings'], current: host.prefs.settingsDestination || 'System Settings',
+                  choiceNote: function (v) {
+                      return v === 'System Settings' || v === 'Quick Settings' ? Ui.text('Press and hold the Settings app to open Launcher Settings.') : '';
+                  },
+                  choose: function (v) { host.setPref('settingsDestination', v); } }
+            ];
             if (host.onTv) rows.push({ group: Ui.text('Icon Sources'), label: Ui.text('Update Icon Resources'), glyph: 'apps',
-                note: Ui.text('Refresh App Store icons and the project’s built-in icons.'), busy: refreshTask.busy,
-                readOnly: refreshTask.busy, act: host.updateIconResources });
+                note: Ui.text('Refresh App Store icons and the project’s built-in icons.'), busy: refreshTask.busy || !!host.fetchingPack,
+                readOnly: refreshTask.busy || !!host.fetchingPack, act: host.updateIconResources });
             rows.push(
                 { group: host.onTv ? '' : Ui.text('Icon Sources'), label: Ui.text('App Store'), value: host.onOff(host.prefs.storeIcons !== false), glyph: 'apps',
                   note: Ui.text('Use icons from the App Store.'),
@@ -320,25 +344,25 @@ QtObject {
                   note: Ui.text('Use the project’s built-in icons.'),
                   act: function () { host.setPref('layeredArtwork', host.prefs.layeredArtwork === false); host.updateApps(); host.refreshSettings(); } }
             );
+            var durations = [2,24,72,168,720];
+            function durationLabel(hours) {
+                return Ui.text(['2 Hours','1 Day','3 Days','7 Days','30 Days'][durations.indexOf(hours)]);
+            }
             rows.push(
                 { group: Ui.text('Top Shelf'), label: Ui.text('External Media Information'), value: host.onOff(!host.prefs.tmdbOff), glyph: 'shelf',
                   act: function () { host.setPref('tmdbOff', !host.prefs.tmdbOff); host.armReveal(); host.render(true); host.refreshSettings(); } },
+                { label: Ui.text('Cache Expiration'), glyph: 'shelf',
+                  value: durationLabel(host.shelfCacheHours), choices: durations, current: host.shelfCacheHours,
+                  format: durationLabel, choose: function (hours) { host.setPref('shelfCacheHours', hours); } },
                 { label: Ui.text('Swipe Up Hint'), value: Ui.text(hint.full ? 'Full' : 'Arrow'), glyph: 'shelf',
                   choices: ['arrow','full'], current: hint.full ? 'full' : 'arrow',
                   format: function (v) { return Ui.text(v === 'full' ? 'Full' : 'Arrow'); },
                   choose: function (v) { host.setPref('shelfHint', v); } }
             );
-            var durations = [2,24,72,168,720];
-            function durationLabel(hours) {
-                return Ui.text(['2 Hours','1 Day','3 Days','7 Days','30 Days'][durations.indexOf(hours)]);
-            }
-            rows.push({ label: Ui.text('Cache Expiration'), glyph: 'shelf',
-                value: durationLabel(host.shelfCacheHours), choices: durations, current: host.shelfCacheHours,
-                format: durationLabel, choose: function (hours) { host.setPref('shelfCacheHours', hours); } });
             var appRows = settingsAppRows(false);
             if (appRows.length) appRows[0].group = Ui.text('Applications');
             rows = rows.concat(appRows);
-            if (host.onTv && host.candidates.some(function (app) { return app.systemEntry; }))
+            if (host.onTv || host.previewReturn)
                 rows.push({ group: Ui.text('System'), label: Ui.text('More System Apps'), page: 'lg-apps', glyph: 'tv' });
             return { title: Ui.text('Apps'), rows: rows };
         }
@@ -347,20 +371,14 @@ QtObject {
     }
 
     function systemPage() {
-        var config = host.companionSettings;
         return { title: Ui.text('System'), rows: [
-            { group: Ui.text('Home'), label: Ui.text('Home Assistant Integration'), value: host.onOff(config.enabled),
-              note: Ui.text('Use the companion Home Assistant integration to access cameras and scenes and send notifications to this device.'),
-              readOnly: !host.companionSettingsReady || host.companionSaving, act: host.toggleCompanion },
-            { label: Ui.text('Integration Settings'), page: 'companion-settings',
-              value: Ui.text(config.paired ? 'Paired' : 'Not Paired'), hidden: !config.enabled },
-            { group: Ui.text('Device'), label: Ui.text('Reduce Tracking'), value: host.onOff(host.privacyEnabled),
-              note: Ui.text('Limit ads, viewing activity tracking, and diagnostic uploads. Turning this off keeps your privacy settings.'),
-              busy: host.privacySaving, readOnly: host.privacySaving, act: host.togglePrivacy },
-            { label: Ui.text('Open System Settings'), act: host.openTvSettings },
-            { label: Ui.text('Open System Home'), act: host.openSystemHome },
-            { group: Ui.text('Launcher'), label: Ui.text('Reload Launcher'), act: host.reloadLauncher,
-              busy: host.reloadingLauncher, readOnly: host.reloadingLauncher }
+            { group: Ui.text('Info'), label: Ui.text('Help'), disclosure: true, act: maintenance.showHelp },
+            { group: Ui.text('Maintenance'), label: Ui.text('Software Updates'), page: 'updates' },
+            { label: Ui.text('Reset'), disclosure: true,
+              readOnly: !!maintenance.job, act: maintenance.resetOptions },
+            { label: Ui.text('Restart'),
+              act: host.reloadLauncher, busy: host.reloadingLauncher, readOnly: host.reloadingLauncher || !!maintenance.job },
+            { group: Ui.text('Administration'), label: Ui.text('Manage Launcher'), page: 'maintenance' }
         ] };
     }
 
@@ -471,11 +489,20 @@ QtObject {
         ];
         if (host.runningIds.indexOf(app.id) >= 0 && !app.builtin) rows.push({ label: Ui.text('Quit App'), note: Ui.text('%1 is running. Press OK to quit it.', Ui.appName(app)),
             act: function () { host.askQuit(app, false); } });
-        if (host.deletable(app)) rows.push({ label: Ui.text('Delete App'),
+        if (host.deletable(app)) rows.push({ label: Ui.text('Delete App'), destructive: true,
             note: Ui.text('Delete “%1” and its data from this TV.', Ui.appName(app)),
             act: function () { host.askDelete(app, false); } });
-        rows.push({ group: Ui.text('Resources'), label: Ui.text('Icon Source'), readOnly: true, plain: true, value: function () { return Ui.text(view.iconSourceFor(id)); } });
+        rows.push({ group: Ui.text('Info'), label: Ui.text('Icon Source'), readOnly: true, plain: true, value: function () { return Ui.text(view.iconSourceFor(id)); } });
         rows.push({ label: Ui.text('Top Shelf'), readOnly: true, plain: true, value: function () { return Ui.text(host.shelfSourceFor(app)); } });
+        var metadata = (host.installed && host.installed[id]) || {};
+        function addInfo(key, value) {
+            if (value !== undefined && value !== null && value !== '')
+                rows.push({label: Ui.text(key), readOnly: true, plain: true, verbatim: true, value: String(value)});
+        }
+        addInfo('Version', metadata.version);
+        addInfo('Vendor', metadata.vendor);
+        addInfo('App ID', id);
+        if (Number(metadata.appsize) > 0) addInfo('App Size', maintenance.size(Number(metadata.appsize)));
         return { title: Ui.appName(app), appArtwork: app, hideNotes: !!app.systemEntry, rows: rows };
     }
 

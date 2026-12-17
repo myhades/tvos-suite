@@ -24,6 +24,16 @@ def may_present(power, windows):
             and "screen saver" not in str(power.get("processing", "")).lower())
 
 
+def media_playing(media, launcher):
+    sessions = media.get("foregroundAppInfo") if isinstance(media, dict) else None
+    if not isinstance(sessions, list):
+        return False
+    return any(isinstance(row, dict) and row.get("appId") not in (None, launcher)
+               and row.get("type") != "camera"
+               and str(row.get("playState") or row.get("mediaState")).lower()
+               in ("playing", "play", "media_playing", "media_play") for row in sessions)
+
+
 def playback(owner, launcher, media, video, pipelines):
     sessions = media.get("foregroundAppInfo")
     video_windows = video.get("foregroundVideoWindow")
