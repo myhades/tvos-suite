@@ -10,7 +10,9 @@ Loader {
         id: scene
         SceneVideo {
             readonly property string environment: view.saver ? view.saver.environment : "{}"
-            Component.onCompleted: start(view.saver.snoopy, view.saver.sceneVolume, JSON.parse(environment))
+            readonly property bool audible: !!view.saver && view.saver.soundEnabled
+            onAudibleChanged: setSound(audible)
+            Component.onCompleted: start(view.saver.snoopy, view.saver.silentSession ? 0 : view.saver.sceneVolume, JSON.parse(environment))
             onEnvironmentChanged: updateEnvironment(JSON.parse(environment))
             Component.onDestruction: close()
             onFailed: { console.warn('Scene playback:', arguments[0]); if (view.saver) view.saver.stop(); }

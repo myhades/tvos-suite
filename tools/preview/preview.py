@@ -150,6 +150,12 @@ def main():
     qmlRegisterType(SceneVideo, 'TvosSuite.Preview', 1, 0, 'SceneVideo')
     qmlRegisterType(AerialVideo, 'TvosSuite.Preview', 1, 0, 'AerialVideo')
     snapshot = load_snapshot()
+    snapshot["version"] = json.loads((ROOT / "app/appinfo.json").read_text(encoding="utf-8"))["version"]
+    import subprocess
+    try:
+        snapshot["build"] = subprocess.check_output(["git","rev-parse","--short","HEAD"],cwd=ROOT,text=True).strip()
+    except (OSError,subprocess.CalledProcessError):
+        snapshot["build"] = "—"
     os.environ["QML_XHR_ALLOW_FILE_READ"] = "1"
     door_image = Path(os.environ.get("TVOS_SUITE_PREVIEW_DOORBELL") or (CACHE / "doorbell.jpg"))
     snapshot["cameraStream"] = os.environ.get("TVOS_SUITE_PREVIEW_CAMERA_STREAM", "")
