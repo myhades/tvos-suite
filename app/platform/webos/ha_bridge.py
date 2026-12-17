@@ -547,6 +547,9 @@ class Bridge:
             return 200, self.snapshot_info(entity, file)
 
     def route(self, local, method, path, data, auth, server=None):
+        if local and self.notice_dir and method == "POST" and path in ("/ui/maintenance/prepare", "/ui/maintenance"):
+            from maintenance import gateway
+            return gateway.dispatch(self, path, data)
         if local and method == "POST" and path == "/ui/privacy":
             if type(data.get("enabled")) is not bool:
                 return 400, {"error": "invalid_setting"}
@@ -728,6 +731,11 @@ class Bridge:
         return items
 
     def ui(self, method, path, data):
+        if method == "POST" and path == "/ui/presented":
+            # Only the loopback UI can acknowledge a pending first frame.
+            if self.notice_dir and (self.directory.parent / "lifecycle/transaction.json").exists():
+                (self.directory.parent / "lifecycle/presented").touch()
+            return 200, {}
         if method == "POST" and path == "/ui/notice":
             self.notice_visibility(data["id"], data.get("mode", "text"))
             return 200, {}
