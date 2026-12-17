@@ -165,18 +165,35 @@ Item {
         antialiasing: true; opacity: view.reveal * (1 - appArt.presence) * (1 - view.saverPresence)
         color: view.illustrationColor
         Image {
+            id: deviceMark
+            visible: false
+            source: "../../assets/ui/settings-device-mark.png"
+            smooth: true
+        }
+        ShaderEffect {
             anchors.centerIn: parent
             anchors.horizontalCenterOffset: -1; anchors.verticalCenterOffset: -8
-            width: 129; height: 140; source: "../../assets/ui/settings-device-mark.png"
-            smooth: true; mipmap: true; fillMode: Image.PreserveAspectFit
-            layer.enabled: true
-            layer.effect: ShaderEffect {
-                property variant source
-                property color tint: view.baseColor
-                fragmentShader: "varying highp vec2 qt_TexCoord0; uniform sampler2D source;
-                    uniform lowp vec4 tint; uniform lowp float qt_Opacity;
-                    void main(){gl_FragColor=tint*texture2D(source,qt_TexCoord0).a*qt_Opacity;}"
-            }
+            width: 129; height: 140
+            property size sampleStep: Qt.size(0.225 / width, 0.225 / height)
+            property variant source: deviceMark
+            property color tint: view.baseColor
+            // Integrate the original mask directly, without a small intermediate layer.
+            fragmentShader: "
+                varying highp vec2 qt_TexCoord0;
+                uniform sampler2D source;
+                uniform highp vec2 sampleStep;
+                uniform lowp vec4 tint;
+                uniform lowp float qt_Opacity;
+                void main() {
+                    highp float coverage = 0.0;
+                    for (int y = 0; y < 4; ++y) {
+                        for (int x = 0; x < 4; ++x) {
+                            highp vec2 delta = (vec2(float(x), float(y)) - 1.5) * sampleStep;
+                            coverage += texture2D(source, qt_TexCoord0 + delta).a;
+                        }
+                    }
+                    gl_FragColor = tint * (coverage / 16.0) * qt_Opacity;
+                }"
         }
     }
     Repeater {
