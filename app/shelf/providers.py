@@ -326,12 +326,22 @@ def update_cache(data, request):
     prune(data / "shelf-tmdb", set(images.values()))
 
 
+def media_writer(data, fn, *args):
+    # A clear takes the exclusive lock. Providers can run alongside each other.
+    if sys.platform != "linux":
+        return fn(data, *args)
+    import fcntl
+    with (data / ".media.lock").open("ab") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        return fn(data, *args)
+
+
 def watch_cache(data):
     for line in sys.stdin:
         try:
             value = json.loads(line).get("settings", {}).get("shelfCache")
             if value:
-                update_cache(data, json.loads(value))
+                media_writer(data, update_cache, json.loads(value))
         except (ValueError, OSError, TypeError, KeyError, AttributeError):
             continue
 
@@ -395,6 +405,9 @@ if __name__ == "__main__":
     parser.add_argument("--watch-cache", action="store_true")
     args = parser.parse_args()
     try:
-        (watch_cache if args.watch_cache else publish)(args.data)
+        if args.watch_cache:
+            watch_cache(args.data)
+        else:
+            media_writer(args.data, publish)
     except (OSError, ValueError, TypeError):
         sys.exit("Could not refresh Top Shelf content")

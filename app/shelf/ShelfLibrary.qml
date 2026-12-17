@@ -120,10 +120,19 @@ QtObject {
         }
     }
     property string lastImages: ''
+    property int generation: 0
+    function clearCachedMedia() {
+        generation++;
+        busy = reading = false;
+        lastDocument = lastFeeds = lastRequest = lastImages = '';
+        feeds = {}; art = {}; checkedAt = {}; retriedAt = {};
+        localImages = {}; failedCards = {}; lastMatches = {};
+        saveMatches.stop(); requestTimer.stop();
+    }
     function readImages() {
-        var req = new XMLHttpRequest();
+        var epoch = generation, req = new XMLHttpRequest();
         req.onreadystatechange = function() {
-            if (req.readyState !== XMLHttpRequest.DONE || !req.responseText || req.responseText === lastImages) return;
+            if (epoch !== generation || req.readyState !== XMLHttpRequest.DONE || !req.responseText || req.responseText === lastImages) return;
             try { localImages = JSON.parse(req.responseText); lastImages = req.responseText; } catch (e) {}
         };
         req.open('GET', String(feedFile).replace(/shelf-content\.json$/, 'shelf-images.json'));
@@ -132,9 +141,9 @@ QtObject {
     function readFeed() {
         if (reading || !String(feedFile)) return;
         reading = true;
-        var req = new XMLHttpRequest();
+        var epoch = generation, req = new XMLHttpRequest();
         req.onreadystatechange = function () {
-            if (req.readyState !== XMLHttpRequest.DONE) return;
+            if (epoch !== generation || req.readyState !== XMLHttpRequest.DONE) return;
             reading = false;
             var text = req.responseText;
             if (!text || text === lastDocument) return;
@@ -185,7 +194,9 @@ QtObject {
             var lang = language, storeKey = artStoreKey;
             busy = true;
             retriedAt[key] = now;
+            var epoch = generation;
             var finish = function (result) {
+                if (epoch !== generation) return;
                 busy = false;
                 var usable = result && result.tmdbId && result.backdrop;
                 var keep = !usable && art[key] && art[key].tmdbId && Date.now()-checkedAt[key] <= retention;
