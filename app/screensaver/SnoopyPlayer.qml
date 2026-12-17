@@ -10,13 +10,24 @@ Item {
         if (token && library) library.request("/environment", {id:token, environment:JSON.parse(environment)});
     }
     onEnvironmentChanged: syncEnvironment()
+    readonly property bool audible: !!saver && saver.soundEnabled
+    property int soundRevision: 0
+    function syncSound() {
+        if (token && library) library.request("/sound", {
+            id:token, enabled:audible, revision:++soundRevision
+        });
+    }
+    onAudibleChanged: syncSound()
     property bool ready: false
     property bool starting: false
     property bool checking: false
     property bool loading: false
     property int shown: -1
     property int serial: 0
-    readonly property bool frameReady: shown >= 0
+    property string yard: ""
+    property bool holdRequested: false
+    property bool yardLive: false
+    readonly property bool frameReady: shown >= 0 || yardLive
 
     onLibraryChanged: begin()
     onSaverChanged: Qt.callLater(begin)
@@ -25,7 +36,7 @@ Item {
         starting = true;
         var source = library;
         var initial = environment;
-        source.request("/start", {volume:saver.sceneVolume, environment:JSON.parse(initial)}, function(result) {
+        source.request("/start", {hybrid:true, volume:saver.silentSession ? 0 : saver.sceneVolume, environment:JSON.parse(initial)}, function(result) {
             starting = false;
             if (!result || !result.id) { if (player.saver) player.saver.stop(); return; }
             if (!player.saver || !player.saver.playing) {
@@ -48,11 +59,24 @@ Item {
             if (!state || state.ended) {
                 if (state && state.error) console.warn(state.error);
                 saver.stop();
-            } else ready = state.ready;
+            } else {
+                if (yard !== (state.yard || "")) {
+                    holdRequested = false;
+                    plane.active = false;
+                    yard = state.yard || "";
+                    plane.active = !!yard;
+                }
+                yardLive = !!yard && state.live && plane.status === Loader.Ready;
+                ready = state.ready && !yardLive;
+                if (yardLive && state.hold && !holdRequested && !loading) {
+                    holdRequested = true;
+                    nextFrame(true);
+                }
+            }
         });
     }
-    function nextFrame() {
-        if (!ready || loading) return;
+    function nextFrame(force) {
+        if ((!ready && !force) || loading) return;
         loading = true;
         var image = shown === 0 ? second : first;
         image.source = library.endpoint + "/frame?id=" + token + "&v=" + (++serial);
@@ -65,7 +89,7 @@ Item {
     Timer {
         running: player.token !== ""
         repeat: true
-        interval: player.ready ? 750 : 100
+        interval: player.yard ? 100 : player.ready ? 250 : 70
         onTriggered: player.probe()
     }
     Timer {
@@ -75,16 +99,23 @@ Item {
         triggeredOnStart: true
         onTriggered: player.nextFrame()
     }
+    Loader {
+        id: plane
+        active: false
+        anchors.fill: parent
+        source: "YardVideo.qml"
+        onLoaded: item.start(player.yard)
+    }
     Image {
         id: first
         anchors.fill: parent; cache: false; asynchronous: true
-        visible: player.shown === 0
+        visible: !player.yardLive && player.shown === 0
         onStatusChanged: player.loaded(0,status)
     }
     Image {
         id: second
         anchors.fill: parent; cache: false; asynchronous: true
-        visible: player.shown === 1
+        visible: !player.yardLive && player.shown === 1
         onStatusChanged: player.loaded(1,status)
     }
 }

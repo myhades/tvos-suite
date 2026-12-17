@@ -132,7 +132,7 @@ class SaverService:
                 self.changed()
                 self.event("removed", key, error)
 
-    def start(self, volume, environment=None):
+    def start(self, volume, environment=None, hybrid=False):
         if volume not in (0, .25, 1):
             raise ValueError("Invalid sound level")
         with self.lock:
@@ -143,7 +143,7 @@ class SaverService:
                 self.playback.close()
             scenes = SnoopySchedule(library.assets(self.cache, "base"),
                                     lambda: library.playable_movies(self.cache), self.history, environment=environment)
-            self.playback = Playback(token_urlsafe(18), scenes.scenes(), volume)
+            self.playback = Playback(token_urlsafe(18), scenes.scenes(), volume, hybrid=hybrid)
             self.playback.schedule = scenes
             return self.playback.token
 
@@ -186,7 +186,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if request.path == "/play":
                 session.last_read = time.monotonic()
-                self.respond(dict(ready=bool(session.latest), ended=session.quit.is_set(), error=session.error))
+                self.respond(dict(ready=bool(session.latest), ended=session.quit.is_set(), error=session.error,
+                                  yard=session.yard_path, hold=session.hold_ready,
+                                  live=session.yard_position is not None and not session.holding))
             elif session.latest:
                 session.last_read = time.monotonic()
                 self.respond(session.latest, mime="image/jpeg")
@@ -209,12 +211,16 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("Invalid request")
             if self.path == "/start":
-                self.respond(dict(id=state.start(data.get("volume"), data.get("environment"))))
+                self.respond(dict(id=state.start(data.get("volume"), data.get("environment"), data.get("hybrid") is True)))
                 return
             if self.path == "/environment":
                 session = state.session(data.get("id"))
                 if session:
                     session.schedule.environment = data.get("environment")
+            elif self.path == "/sound":
+                session = state.session(data.get("id"))
+                if session:
+                    session.set_sound(data.get("enabled"), data.get("revision"))
             elif self.path == "/stop":
                 session = state.session(data.get("id"))
                 if session:

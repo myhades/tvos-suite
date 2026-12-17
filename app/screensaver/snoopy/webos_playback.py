@@ -10,7 +10,8 @@ import time
 
 import numpy as np
 
-from . import webos_raster
+from . import webos_raster, webos_yard
+from .audio_fade import AudioFade
 from .snoopy_renderer import Ambience, RATE, YardPlayback, pictures, soundtrack
 from .snoopy_timeline import FPS
 
@@ -59,9 +60,12 @@ class PulseOutput:
 
 
 class Playback:
-    def __init__(self, token, scenes, volume, output=PulseOutput, dimensions=FORMAT):
+    def __init__(self, token, scenes, volume, output=PulseOutput, dimensions=FORMAT, hybrid=False):
         self.token = token
         self.volume = volume
+        self.fade = AudioFade(volume)
+        self.sound_lock = threading.Lock()
+        self.sound_revision = 0
         self.last_read = time.monotonic()
         self.latest = None
         self.error = ""
@@ -74,6 +78,11 @@ class Playback:
         self.audio_delay = 0
         self.output = output
         self.dimensions = dimensions
+        self.hybrid = hybrid and webos_yard.available()
+        self.yard_path = ""
+        self.holding = self.hold_ready = False
+        self.yard_start = self.yard_position = None
+        self.playhead = -1
         lock = threading.Lock()
         video, audio = tee(scenes) if volume else (scenes, None)
         self._launch(self._video, video, lock)
@@ -107,10 +116,35 @@ class Playback:
         view = None
         cache = webos_raster.SpriteCache()
         scene_start = 0
+        pending = []
         try:
             while not self.quit.is_set():
-                with lock:
-                    scene = next(scenes)
+                if pending:
+                    scene = pending.pop(0)
+                else:
+                    with lock:
+                        scene = next(scenes)
+                if self.hybrid and scene.name == "idle":
+                    # One video pipeline per residency, never restart it at a pose cut.
+                    self.holding = self.hold_ready = False
+                    self.yard_start = scene_start
+                    group = [scene]
+                    with lock:
+                        while not group[-1].last_in_yard:
+                            group.append(next(scenes))
+                    try:
+                        webos_yard.run(self, group, scene_start)
+                        scene_start += sum(item.duration for item in group)
+                    except Exception:
+                        logging.exception("Falling back to software yard playback")
+                        self.hybrid = False
+                        pending = group
+                    finally:
+                        if self.clock_ready.is_set():
+                            self.start_time = time.monotonic() - (self.playhead+1)/FPS
+                        self.yard_start = self.yard_position = None
+                        self.yard_path = ""
+                    continue
                 if view is None:
                     view = YardPlayback(scene.base, *self.dimensions, webos_raster, cache.read)
                     # Warm a short recurring opening pose before starting the
@@ -153,8 +187,6 @@ class Playback:
                     scene = next(scenes)
                 with closing(soundtrack(scene, bed)) as stream:
                     for samples in stream:
-                        if self.volume != 1:
-                            samples = (np.frombuffer(samples, dtype="<i2") * self.volume).astype("<i2").tobytes()
                         if not self._queue(self.audio, samples):
                             return
         finally:
@@ -169,6 +201,28 @@ class Playback:
                 if self.expired():
                     self.quit.set()
         return None
+
+    def set_sound(self, enabled, revision):
+        if type(enabled) is not bool or type(revision) is not int:
+            raise ValueError("Invalid sound command")
+        with self.sound_lock:
+            if revision > self.sound_revision:
+                self.sound_revision = revision
+                self.fade.set_enabled(enabled, time.monotonic())
+
+    def scale_output(self, samples):
+        # Apply the ramp after dequeue, so prebuffered frames also fade on Back.
+        now = time.monotonic()
+        with self.sound_lock:
+            start = self.fade.gain(now)
+            end = self.fade.gain(now + len(samples) / (4 * RATE))
+        if start == end == 1:
+            return samples
+        if start == end == 0:
+            return bytes(len(samples))
+        pcm = np.frombuffer(samples, dtype="<i2").reshape(-1, 2)
+        gain = start if start == end else np.linspace(start, end, len(pcm), endpoint=False, dtype=np.float32)[:, None]
+        return (pcm * gain).astype("<i2").tobytes()
 
     def _play(self):
         sink = None
@@ -188,11 +242,19 @@ class Playback:
                         except OSError:
                             logging.exception("Snoopy audio unavailable, continuing without sound")
                     self.start_time = time.monotonic()
+                while (boundary := self.yard_start) is not None and index >= boundary:
+                    position = self.yard_position
+                    if position is not None and position >= index:
+                        self.start_time = time.monotonic() - index/FPS
+                        break
+                    if self.quit.wait(.003) or self.expired():
+                        return
+                self.playhead = index
                 deadline = self.start_time + index/FPS
                 if self.quit.wait(max(0, deadline-time.monotonic())):
                     break
                 try:
-                    latency = sink.write(samples) if sink and samples else None
+                    latency = sink.write(self.scale_output(samples)) if sink and samples else None
                 except OSError:
                     logging.exception("Snoopy audio stopped, continuing without sound")
                     sink.close()

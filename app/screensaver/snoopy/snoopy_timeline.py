@@ -54,6 +54,7 @@ class Scene:
     incoming: Yard | None = None
     yard_change: int = 0
     yard_dissolve: bool = False
+    last_in_yard: bool = False
     # Fade out from the first pair of frames and back in over the second pair.
     ambience_wipes: tuple[int, int, int, int] | None = None
 
