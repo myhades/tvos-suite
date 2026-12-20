@@ -47,7 +47,8 @@ def verify(package):
         "Missing or inconsistent IPK metadata",
     )
     tv.require(
-        hashes.get("bootstrap/lifecycle.py") == tv.digest(Path(tv.__file__).read_bytes()),
+        hashes.get("bootstrap/lifecycle.py") == manifest["managerSha256"]
+        == tv.digest(Path(tv.__file__).read_bytes().replace(b"\r\n", b"\n")),
         "Unexpected bootstrap implementation",
     )
     for key, entry in manifest["files"].items():

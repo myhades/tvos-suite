@@ -488,7 +488,7 @@ var entries = {
     "You won’t be able to play audio on AirPlay speakers until you download this component again.": ["Für die Wiedergabe über AirPlay-Lautsprecher musst du diese Komponente erneut laden.", "重新下载此组件之前，你将无法在 AirPlay 扬声器上播放音频。", "重新下載此組件之前，你將無法在 AirPlay 揚聲器上播放音訊。"],
     "Export Settings": ["Einstellungen exportieren", "导出设置", "匯出設定"],
     "Import Settings": ["Einstellungen importieren", "导入设置", "匯入設定"],
-    "Save your Home Screen layout, preferences and Home Assistant pairing in an encrypted backup.": ["Sichere das Home-Bildschirm-Layout, die Einstellungen und die Home Assistant-Kopplung in einem verschlüsselten Backup.", "将主屏幕布局、偏好设置和 Home Assistant 配对信息存储到加密备份中。", "將主畫面佈局、偏好設定和 Home Assistant 配對資訊儲存到加密備份中。"],
+    "Back up your Home Screen layout, preferences and Home Assistant pairing.": ["Sichere das Home-Bildschirm-Layout, die Einstellungen und die Home Assistant-Kopplung.", "备份主屏幕布局、偏好设置和 Home Assistant 配对信息。", "備份主畫面佈局、偏好設定和 Home Assistant 配對資訊。"],
     "Storage": ["Speicher", "储存空间", "儲存空間"],
     "Clear Cache": ["Cache leeren", "清除缓存", "清除快取"],
     "Clear Cache?": ["Cache leeren?", "要清除缓存吗？", "要清除快取嗎？"],

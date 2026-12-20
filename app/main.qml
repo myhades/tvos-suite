@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import "screensaver/snoopy"
 import "home"
 import "ui"
 import "platform/webos"
@@ -12,11 +13,10 @@ WebOSWindow {
     id: win
     width: 1920
     height: 1080
-    readonly property string overlayRequest: parsed(launchParams).activateType || ''
-    readonly property bool overlayOnly: overlayRequest === 'shellCenter' || overlayRequest === 'shellSaver' ||
-                                        overlayRequest === 'shellWarm'
+    readonly property bool overlayOnly: coordinator.overlayOnly
     visible: !overlayOnly
-    color: 'black'
+    color: 'transparent'
+    Rectangle { anchors.fill: parent; color: 'black'; z: -1 }
     appId: runner.id || 'com.myhades.tvossuite'
     windowType: '_WEBOS_WINDOW_TYPE_CARD'
 
@@ -34,51 +34,18 @@ WebOSWindow {
             backPolicy = 'set';
         } catch (e) { backPolicy = 'failed: ' + e; }
     }
-    // Another app came over tvos-suite: the next Home press returns to the app that was focused (Home.relaunch).
-    property int activationGeneration: 0
-    function confirmHomeActive(callback) {
-        // Dismissing a floating sibling can give this Qt window focus while
-        // another application's CARD is still on screen.
-        var ticket = ++activationGeneration;
-        lunaClient.call('luna://com.webos.surfacemanager/getForegroundAppInfo', {}, function(reply) {
-            if (ticket !== activationGeneration || !win.active || handoffWindow.engaged || !reply || !reply.returnValue) return;
-            if ((reply.foregroundAppInfo || []).some(function(w) {
-                return !w.displayId && w.primary && w.appId === win.appId && w.windowType === '_WEBOS_WINDOW_TYPE_CARD';
-            })) callback();
-        });
-    }
-    onActiveChanged: if (ready && !handoffWindow.engaged) {
-        if (active) {
-            if (home.waitingForReturnFrame) win.update();
-            confirmHomeActive(function() { home.becameActive(); });
-        }
-        else { activationGeneration++; home.away = true; }
-    }
-    property var launchParams: runner.launchParams || ({})
-    onLaunchParamsChanged: if (ready) {
-        if (parsed(launchParams).activateType === 'shellWarm') return;
-        if (overlayOnly) {
-            Qt.callLater(win.openRequestedOverlay);
-            return;
-        }
-        if (handoffWindow.engaged) {
-            // SAM can also reactivate our card with empty last-input parameters.
-            // Only an explicit navigation request interrupts a handoff in progress.
-            if (!parsed(launchParams).activateType) return;
-            home.interruptLaunchCover();
-        }
-        var request = parsed(launchParams);
-        if (!request.activateType && (home.away || home.returningFromHandoff))
-            confirmHomeActive(function() { home.relaunch(request); });
-        else { activationGeneration++; home.relaunch(request); }
-        maybeBench(request);
-    }
     property bool ready: false
-
-    function openRequestedOverlay() {
-        if (overlayRequest === 'shellSaver') shellControls.openSaverRequested();
-        else if (overlayRequest === 'shellCenter') shellControls.openRequested();
+    property var launchParams: runner.launchParams || ({})
+    OverlayCoordinator {
+        id: coordinator
+        card: win
+        view: home
+        overlay: shellControls
+        cover: handoffWindow
+        client: lunaClient
     }
+    onActiveChanged: if (ready) coordinator.activeChanged()
+    onLaunchParamsChanged: if (ready) coordinator.launchChanged()
     function parsed(p) {
         try { if (typeof p === 'string') p = JSON.parse(p || '{}'); } catch (e) { p = {}; }
         return p || {};
@@ -136,17 +103,9 @@ WebOSWindow {
         id: handoffWindow
         appId: win.appId
         client: lunaClient
-        onReleased: {
-            home.recentCoverReleased();
-            if (mapped) home.away = true;
-            if (win.active) { home.forceActiveFocus(); if (!mapped) home.checkUnmappedLaunch(); }
-        }
+        onReleased: coordinator.released(mapped)
     }
 
-    // Test mode ({"bench": 1}): walk the Dock (150 ms a move) for 12 s, then show the frame rate.
-    property var gaps: []
-    property double last: 0
-    property bool counting: false
     property bool deploymentAcknowledged: false
     onFrameSwapped: {
         if (ready && active && !deploymentAcknowledged) {
@@ -171,40 +130,6 @@ WebOSWindow {
             if (handoffWindow.holdingReturn) handoffWindow.dropReturn();
             home.returnFramePresented();
         }
-        if (!counting) return;
-        var now = Date.now();
-        if (last > 0) gaps.push(now - last);
-        last = now;
-    }
-    Timer {
-        id: bench
-        interval: 150
-        repeat: true
-        property int n: 0
-        property int dir: 1
-        onTriggered: {
-            if (n === 0) { win.gaps = []; win.last = 0; win.counting = true; }
-            n++;
-            if (home.selected + dir < 0 || home.selected + dir > 5) dir = -dir;
-            home.keyDown(dir > 0 ? Qt.Key_Right : Qt.Key_Left, false);
-            if (n < 80) return;
-            stop();
-            win.counting = false;
-            var g = win.gaps.slice().sort(function (a, b) { return a - b; });
-            var total = g.reduce(function (a, b) { return a + b; }, 0);
-            benchText.text = (stage.render4k ? 'app 4K' : 'app 1080p') + ', ' + (home.art4k ? 'art 4K' : 'art 1080p') + ':  fps ' + (1000 * g.length / total).toFixed(1) + '  p50 ' + g[Math.floor(g.length / 2)] + ' ms  p95 ' +
-                g[Math.floor(g.length * 0.95)] + ' ms  max ' + g[g.length - 1] + ' ms  (' + g.length + ' frames)';
-        }
-    }
-    function maybeBench(p) {
-        if (!p || !p.bench) return;
-        // Test only: {"render": "4k"} draws everything at 3840x2160 off-screen and scales it down to the 1920x1080
-        // graphics plane (the TV's compositor size); {"art": "4k"} decodes backdrops at 3840x2160.
-        stage.render4k = p.render === '4k';
-        home.art4k = p.art === '4k';
-        bench.n = 0;
-        benchText.text = 'measuring\u2026';
-        bench.start();
     }
 
     // Keep an app frame on the ordinary card while the floating window draws
@@ -225,11 +150,6 @@ WebOSWindow {
         parent: handoffWindow.engaged ? handoffWindow.contentItem : win.contentItem
         width: 1920
         height: 1080
-        property bool render4k: false
-        layer.enabled: render4k
-        layer.textureSize: Qt.size(3840, 2160)
-        layer.smooth: true
-
     Home {
         id: home
         volumeRoute: volumeMonitor.route
@@ -249,18 +169,9 @@ WebOSWindow {
         Component.onCompleted: {
             if (win.overlayOnly) home.away = true;
             else forceActiveFocus();
-            win.ready = true; win.maybeBench(win.parsed(win.launchParams));
-            if (win.overlayOnly) Qt.callLater(win.openRequestedOverlay);
+            win.ready = true;
+            if (win.overlayOnly) Qt.callLater(coordinator.openRequestedOverlay);
         }
     }
-    }
-    UiText {
-        id: benchText
-        x: 60; y: 40
-        visible: text !== ''
-        color: 'white'
-        style: Text.Outline
-        styleColor: 'black'
-        font.pixelSize: 36
     }
 }

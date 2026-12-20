@@ -139,6 +139,7 @@ tv.private(tv.DATA)
 with (tv.DATA/".lifecycle.lock").open("a") as lock:
     fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
     tv.require(not tv.JOURNAL.exists(),"Complete the pending update first")
+    tv.require(not (tv.STATE/"uninstall.json").exists(),"Resume uninstall first")
     request=json.loads(stream.readline())
     request["stream"]=stream
     print(json.dumps(helper.perform(tv,request)))
@@ -174,9 +175,10 @@ def remote(args, action, payload=(), **kw):
 
 
 def manage(args):
+    folder = ROOT / "app/platform/webos/maintenance"
+    sys.path.insert(0, str(folder))
     if args.action == "airplay" and args.operation == "pack":
-        sys.path.insert(0, str(ROOT / "components/airplay"))
-        from manage import pack
+        from airplay_manager import pack
 
         if not args.runtime or not args.file:
             raise ValueError("Specify --runtime and --file")
@@ -186,18 +188,16 @@ def manage(args):
             ["git", "config", "--get", "tvos-suite.tv"], cwd=ROOT, text=True
         ).strip()
     if args.action in ("export", "import"):
-        from archive import transfer
+        from backup_archive import transfer
 
         return transfer(
             args,
             lambda request: maintenance(
-                args, Path(__file__).with_name("user_data.py"), request
+                args, folder / "user_data.py", request
             ),
         )
     if args.action == "airplay":
-        folder = ROOT / "components/airplay"
-        sys.path.insert(0, str(folder))
-        from manage import bundle
+        from airplay_manager import bundle
 
         request = {"operation": args.operation}
         if args.operation == "install-package":
@@ -208,10 +208,10 @@ def manage(args):
             ):
                 raise ValueError("Specify --file and its trusted --sha256")
             request.update(size=args.file.stat().st_size, sha256=args.sha256)
-            return maintenance(args, folder / "manage.py", request, args.file)
+            return maintenance(args, folder / "airplay_manager.py", request, args.file)
         if args.operation in ("deploy", "verify"):
             request["files"] = bundle(ROOT)
-        return maintenance(args, folder / "manage.py", request)
+        return maintenance(args, folder / "airplay_manager.py", request)
     if args.action in ("plan", "deploy", "repair", "install"):
         state = remote(args, "status")
         manifest, files = runtime()
@@ -264,7 +264,7 @@ def manage(args):
     if args.action == "uninstall":
         if not args.confirm:
             raise SystemExit(
-                "Use --confirm to uninstall and permanently erase all tvOS Suite data."
+                "Use --confirm to remove tvOS Suite and its data. Exported backups and personal photos will be kept."
             )
         return remote(args, "uninstall", erase_data=True)
     return remote(args, args.action)

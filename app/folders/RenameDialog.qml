@@ -69,7 +69,7 @@ Item {
         active: dialog.visible
         enabled: !dialog.departing
         layer.enabled: fade.running
-        sourceComponent: NameInput {
+        sourceComponent: TextInputOverlay {
             lightAppearance: dialog.lightAppearance
             backgroundItem: dialog.backgroundItem
             heading: dialog.heading

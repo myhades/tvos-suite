@@ -1,3 +1,3 @@
 singleton Style 1.0 Style.qml
 singleton Ui 1.0 Ui.qml
-singleton RemoteButtons 1.0 RemoteButtons.qml
+singleton RemoteArtwork 1.0 RemoteArtwork.qml

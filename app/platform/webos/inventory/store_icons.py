@@ -2,7 +2,7 @@
 """App Store icons for tvos-suite (Settings > Apps > Icon Sources > App Store). For each app on the TV, find its App Store
 app and download its Apple TV tile (the flat render of its tvOS icon, 500x300) into /var/lib/tvos-suite/storeicons.
 Apps without an Apple TV version keep their own LG icon (no iPhone icon is used). Nothing is bundled: this runs on the TV (started by
-apps-watch.sh) and only talks to itunes.apple.com, apps.apple.com and Apple's image server.
+inventory/start.sh) and only talks to itunes.apple.com, apps.apple.com and Apple's image server.
 
 Run with --refetch <webOS app id> to download one app's icon again, or --refetch '*' for every app that has one.
 
@@ -12,6 +12,8 @@ close match. Hits are refreshed monthly; misses are retried after a week.
 
 The App Store of the TV's country is asked first (some apps are only listed there, like Airtel Xstream Play in India),
 then the US one."""
+import glob
+import zlib
 import hashlib, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 DATA = '/var/lib/tvos-suite'
@@ -106,11 +108,49 @@ def fetch(store_id, app_id):
     return {'tile': save(tv + '/500x300bb.png', app_id, 'tile')} if tv else {}
 
 
+def valid_png(data):
+    # A truncated CDN response can still have a valid signature and IHDR.
+    if not data.startswith(b"\x89PNG\r\n\x1a\n") or data[12:16] != b"IHDR":
+        return False
+    offset, pixels = 8, False
+    while offset + 12 <= len(data):
+        size = int.from_bytes(data[offset:offset+4], "big")
+        end = offset + size + 8
+        if end + 4 > len(data) or zlib.crc32(data[offset+4:end]) != int.from_bytes(data[end:end+4], "big"):
+            return False
+        kind = data[offset+4:offset+8]
+        if kind == b"IEND":
+            return pixels and size == 0
+        pixels |= kind == b"IDAT" and size > 0
+        offset = end + 4
+    return False
+
+
+def cached_tile(app_id, entry):
+    # Recover an intact previous generation even if the index was lost.
+    pattern = os.path.join(OUT, glob.escape(app_id) + "-tile-*.png")
+    paths = []
+    for path in glob.iglob(pattern):
+        try:
+            preferred = os.path.relpath(path, DATA) == entry.get("tile")
+            paths.append((preferred, os.path.getmtime(path), path))
+        except OSError:
+            continue
+    for _, _, path in sorted(paths, reverse=True):
+        try:
+            with open(path, "rb") as stream:
+                if valid_png(stream.read()):
+                    return os.path.relpath(path, DATA)
+        except OSError:
+            continue
+    return None
+
+
 def save(url, app_id, kind):
     """Save as <app id>-<kind>-<content hash>.png, removing that app's older picture of this kind: a changed picture
     gets a new name (tvos-suite caches images by name, so reusing it would keep showing the old one)."""
     data = get(url, binary=True)
-    if not data.startswith(b'\x89PNG'):
+    if not valid_png(data):
         raise ValueError('not a PNG')
     name = f'{app_id}-{kind}-{hashlib.sha1(data).hexdigest()[:10]}.png'
     path = os.path.join(OUT, name)
@@ -135,6 +175,8 @@ def main():
     try:
         index = json.load(open(INDEX))
     except Exception:
+        index = {}
+    if not isinstance(index, dict):
         index = {}
     if index.get('_version') != INDEX_VERSION or index.get('_country', 'us') != COUNTRY:
         # Look up fresh matches, retaining usable art if a replacement cannot be fetched.
@@ -161,7 +203,12 @@ def main():
                 changed = True
             continue
         wanted = overrides.get(app_id) or BUILTIN.get(app_id)
-        old = index.get(app_id) or {}
+        old = index.get(app_id)
+        if not isinstance(old, dict):
+            old = {}
+        cached = cached_tile(app_id, old)
+        if cached != old.get('tile'):
+            old = {'tile': cached, 'ts': 0} if cached else {}
         age_days = (now - old.get('ts', 0)) / 86400
         if old and (wanted is None or old.get('storeId') == wanted) and \
                 age_days < (HIT_DAYS if old.get('tile') else MISS_DAYS):
@@ -191,7 +238,7 @@ def main():
     used = {os.path.basename(e['tile']) for e in index.values() if isinstance(e, dict) and e.get('tile')}
     used.update(os.path.basename(a['storeTile']) for a in apps if a.get('storeTile'))
     for f in os.listdir(OUT):
-        if f.endswith('.png') and f not in used:
+        if not failed and f.endswith('.png') and f not in used:
             os.remove(os.path.join(OUT, f))
     if manual and failed:
         return 4  # Publish any successful updates and report the partial failure to Settings.

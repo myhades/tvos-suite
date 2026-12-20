@@ -1,4 +1,7 @@
 import QtQuick 2.9
+import "../camera"
+import "../setup"
+import "../screensaver/aerials"
 import "../design/materials/MaterialStyles.js" as Styles
 import "../design/materials/BackdropRegion.js" as Region
 import "../design/materials"
@@ -16,7 +19,6 @@ import "../data/Catalog.js" as Cat
 import "../data/Store.js" as Store
 import "../data/Tmdb.js" as Tmdb
 import "../data/TopShelf.js" as TopShelf
-import "../data/MediaSessions.js" as MediaSessions
 import "../data/Locale.js" as Locale
 import "../data/Regions.js" as Regions
 import "../data/Messages.js" as Messages
@@ -41,8 +43,6 @@ Item {
     property var launchParams: ({})
     property string version: ''
     property string previewBuild: ''
-    // Test only ({"art": "4k"}): decode backdrops at 3840x2160 instead of 1920x1080.
-    property bool art4k: false
     property var shellWindow: null
     readonly property bool externalCenter: !!shellWindow && shellWindow.centerVisible
     // 'tv' (LG webOS) or 'mac' (a desktop build: no LG settings, no installed-app list).
@@ -354,79 +354,22 @@ Item {
     property url saverDirectory: Cat.dataUrl('screensaver')
     property var downloadAerial: null
     property var snoopySource: null
-    property url snoopyPlayer: Qt.resolvedUrl('../screensaver/SnoopyPlayer.qml')
-    property url aerialPlayer: Qt.resolvedUrl('../screensaver/AerialPlayer.qml')
-    property var media: ({})
-    property bool previewMedia: false
-    property int mediaEpoch: 0
-    property string rejectedTransport: ""
-    property string pendingTransport: ""
-    property int transportSerial: 0
-    function transportKey(session) {
-        return session.id ? JSON.stringify([session.app,session.id,session.playing]) : "";
+    property url snoopyPlayer: Qt.resolvedUrl('../screensaver/snoopy/SnoopyPlayer.qml')
+    property url aerialPlayer: Qt.resolvedUrl('../screensaver/aerials/AerialPlayer.qml')
+    MediaSession {
+        id: mediaSession
+        host: home
+        centerOpen: controlCenter.opened
+        voicedSaver: saver.playing && saver.voiced
     }
-    function publishSession(session) {
-        var key=transportKey(session);
-        if (key!==rejectedTransport) rejectedTransport="";
-        if (key!==pendingTransport) { pendingTransport=""; transportTimeout.stop(); }
-        if (!key || rejectedTransport===key) session.canToggle=false;
-        media=session;
-    }
-    function refreshMedia() {
-        if (!luna || previewMedia) return;
-        var epoch=++mediaEpoch;
-        function stale() { return epoch!==mediaEpoch || previewMedia; }
-        call('luna://com.webos.media/getForegroundAppInfo',{},function(reply){
-            if (stale()) return;
-            var foreground=MediaSessions.current(reply,media.id,appById,appId);
-            if (foreground.active && !controlCenter.opened) { publishSession(foreground); return; }
-            // Publish a new source immediately. Never show the previous app's art while waiting.
-            if (foreground.active && (foreground.app!==media.app || foreground.id!==media.id))
-                publishSession(Object.assign({},foreground));
-            call('luna://com.webos.media/getActivePipelines',{},function(pipes){
-                if (stale()) return;
-                var session=foreground.active ? MediaSessions.supplement(foreground,pipes)
-                    : MediaSessions.current(pipes,media.id,appById,appId);
-                if (!controlCenter.opened || !session.id) { publishSession(session); return; }
-                call('luna://com.webos.media/getPipelineState',{mediaId:session.id},function(result){
-                    if (!stale()) publishSession(MediaSessions.withTiming(session,result));
-                });
-            });
-        });
-    }
-    function toggleMediaPlayback() {
-        if (!mediaActive || !media.canToggle || !media.id || pendingTransport) return;
-        if (previewMedia) {
-            var changed=Object.assign({},media);
-            if (changed.playing && changed.sampledAt && changed.position>=0 && changed.duration>0)
-                changed.position=Math.min(changed.duration,changed.position+Date.now()-changed.sampledAt);
-            changed.sampledAt=Date.now(); changed.playing=!changed.playing; media=changed; return;
-        }
-        var key=transportKey(media), serial=++transportSerial;
-        pendingTransport=key;
-        transportTimeout.restart();
-        call('luna://com.webos.media/'+(media.playing?'pause':'play'),{mediaId:media.id},function(r){
-            if (serial!==transportSerial || pendingTransport!==key || key!==transportKey(media)) return;
-            if (r && r.returnValue) refreshMedia();
-            else rejectTransport();
-        });
-    }
-    function rejectTransport() {
-        if (!pendingTransport || pendingTransport!==transportKey(media)) return;
-        transportTimeout.stop();
-        rejectedTransport=pendingTransport;
-        pendingTransport="";
-        media=Object.assign({},media,{canToggle:false});
-    }
-    // A successful service reply can still leave the player unchanged.
-    Timer { id: transportTimeout; interval: 4000; onTriggered: home.rejectTransport() }
-    Timer { interval:saver.playing && saver.voiced ? 1000 : controlCenter.opened ? 2000 : 5000;triggeredOnStart:true;running:home.onTv && (!home.away || controlCenter.opened || (saver.playing && saver.voiced)) && !home.previewMedia && !!home.luna;repeat:true;onTriggered:home.refreshMedia() }
-    readonly property bool mediaActive: !!(media && media.active)
+    property alias media: mediaSession.media
+    property alias previewMedia: mediaSession.previewMedia
+    readonly property alias mediaActive: mediaSession.mediaActive
+    function refreshMedia() { mediaSession.refreshMedia(); }
     readonly property alias screenSaver: saver
     property bool nativeSaverActive: false
     property int nativeSaverMinutes: 0
-    onNativeSaverActiveChanged: if (nativeSaverActive && saver.playing) saver.finish()
-    property int saverWakeKey: 0
+    onNativeSaverActiveChanged: if (nativeSaverActive && saver.playing) saver.finish('system-saver')
     readonly property int firstHomeApp: apps.findIndex(function(app, index) { return index < cols && !app.gap; })
     readonly property bool canArmBackSaver: !away && !settings.open && !controlCenter.blocking &&
         !recentTasks.visible && !folderGrid.blocking && !appMotion.drawsCard && !appMenu.shown &&
@@ -438,9 +381,9 @@ Item {
         interval: 1000
         onTriggered: if (home.canArmBackSaver) saver.start('', 'home', false)
     }
-    function wakeScreenSaver() {
+    function wakeScreenSaver(reason) {
         if (!saver.playing) return false;
-        saver.stop();
+        saver.stop(reason || 'input');
         return true;
     }
     function askDeleteSnoopyPackage(key) {
@@ -542,8 +485,8 @@ Item {
         z: 110
         visible: saver.playing && (!saver.external || !!home.previewReturn)
         acceptedButtons: Qt.AllButtons
-        onPressed: home.wakeScreenSaver()
-        onWheel: home.wakeScreenSaver()
+        onPressed: home.wakeScreenSaver('pointer')
+        onWheel: home.wakeScreenSaver('wheel')
     }
     function chooseAerials() { aerialChooser.show(); }
     AerialChooser {
@@ -747,14 +690,20 @@ Item {
 
     // ---- webOS ----
     signal previewReloadRequested()
-    readonly property bool reloadingLauncher: reloadTimeout.running
-    Timer {
-        id: reloadTimeout; interval: 8000
-        onTriggered: {
-            if (settings.open) Qt.callLater(function() { if (settings.open) home.refreshSettings(); });
-            home.reportFailure(Ui.text('Unable to Restart Launcher'), {errorText:'timeout'});
-        }
+    readonly property alias setup: setupController
+    SetupController { id: setupController; host: home }
+    MaintenanceController {
+        id: maintenanceController
+        host: home
+        client: companion
+        settingsOpen: settings.open
     }
+    readonly property alias reloadingLauncher: maintenanceController.reloadingLauncher
+    readonly property alias restartingDevice: maintenanceController.restartingDevice
+    function reloadLauncher() { maintenanceController.reloadLauncher(); }
+    function restartDevice() { maintenanceController.restartDevice(); }
+    function requestStandby() { maintenanceController.requestStandby(); }
+    function maintenanceRequest(action, data, done) { maintenanceController.maintenanceRequest(action, data, done); }
     function backupPassword(callback, confirm, importing) {
         // Explicitly accepting an empty field is different from backing out.
         var submitted = null;
@@ -778,72 +727,6 @@ Item {
         saver.aerials.rotation.endRound();
         saver.aerials.refreshAutomatic();
     }
-    function maintenanceRequest(action, data, done) {
-        if (!onTv || previewReturn || !companionAddress) { done(null); return; }
-        var path = '/ui/maintenance';
-        data.action = action;
-        if (action === 'info') { companion.request(path, data, done); return; }
-        companion.request(path + '/prepare', {action:action}, function(reply) {
-            if (!reply || !reply.token) { done(null); return; }
-            data.token = reply.token;
-            call('luna://com.webos.settingsservice/setSystemSettings', {
-                app_id: appId, category: 'tvos-suite', settings: {powerRequest: 'maintenance:' + data.token}
-            }, function(result) {
-                if (result && result.returnValue) companion.request(path, data, done);
-                else done(null);
-            });
-        });
-    }
-    function reloadLauncher() {
-        if (reloadingLauncher) return;
-        if (previewReturn || !onTv) { previewReloadRequested(); return; }
-        reloadTimeout.start();
-        refreshSettings();
-        call('luna://com.webos.settingsservice/setSystemSettings', {
-            app_id: appId, category: 'tvos-suite', settings: {powerRequest: 'reload:' + Date.now()}
-        }, function(result) {
-            if (result && result.returnValue) return;
-            reloadTimeout.stop();
-            if (settings.open) home.refreshSettings();
-            home.reportFailure(Ui.text('Unable to Restart Launcher'), result);
-        });
-    }
-    property bool restartingDevice: false
-    Timer {
-        id: deviceRestartTimeout
-        interval: home.previewReturn || !home.onTv ? 900 : 15000
-        onTriggered: {
-            home.restartingDevice = false;
-            if (settings.open) home.refreshSettings();
-            if (home.onTv && !home.previewReturn)
-                home.reportFailure(Ui.text('Unable to Restart Device'), {errorText:'timeout'});
-        }
-    }
-    function restartDevice() {
-        if (restartingDevice) return;
-        restartingDevice = true;
-        deviceRestartTimeout.start();
-        refreshSettings();
-        if (previewReturn || !onTv) return;
-        call('luna://com.webos.settingsservice/setSystemSettings', {
-            app_id: appId, category: 'tvos-suite', settings: {powerRequest: 'reboot:' + Date.now()}
-        }, function(result) {
-            if (result && result.returnValue) return;
-            deviceRestartTimeout.stop();
-            home.restartingDevice = false;
-            if (settings.open) home.refreshSettings();
-            home.reportFailure(Ui.text('Unable to Restart Device'), result);
-        });
-    }
-    function requestStandby() {
-        if (!onTv || previewReturn) return;
-        call('luna://com.webos.settingsservice/setSystemSettings', {
-            app_id: appId, category: 'tvos-suite', settings: {powerRequest: String(Date.now())}
-        }, function(result) {
-            if (!result || !result.returnValue) console.warn('Standby request failed');
-        });
-    }
-
     function call(uri, payload, done) {
         if (luna) luna.call(uri, payload || {}, done || function () {});
         else if (done) done({ returnValue: false, errorText: 'webOS connection unavailable' });
@@ -1381,7 +1264,7 @@ Item {
         render(true);
     }
 
-    // The installed-app list: tools/apps-watch.sh (root, started at boot) follows SAM's list and writes it as
+    // The installed-app list: tools/inventory/start.sh (root, started at boot) follows SAM's list and writes it as
     // apps.json into Cat.DATA_DIR; read it here every 10 s (parsed only when it changed).
     property bool watchInventory: onTv
     property int inventoryRead: 0
@@ -1556,7 +1439,7 @@ Item {
             if (settings.open) refreshSettings();
         });
     }
-    property var loadPreviewIcons: null
+    property var previewAdapter: null
     property bool fetchingPack: false
     property bool packFailed: false
     function updateIconResources() {
@@ -1569,19 +1452,6 @@ Item {
             fetchingPack = false;
             iconRefresh.begin();
         });
-    }
-    Timer {
-        id: previewIconLoad
-        // Give the local preview one worker poll, as on TV, before reading its snapshot.
-        interval: iconRefresh.interval
-        onTriggered: {
-            var token = iconRefresh.requestId;
-            var local = home.loadPreviewIcons && home.loadPreviewIcons();
-            if (local && local.installed) {
-                home.receiveInventory(local.installed);
-                iconRefresh.finish(token, 'preview');
-            } else iconRefresh.finish(token, 'failed');
-        }
     }
     KodiPlayback {
         id: kodiPlayback
@@ -1599,7 +1469,7 @@ Item {
         })
         onFailed: confirmDialog.alert(Ui.text('Unable to Play “%1”', title), Ui.text('Playback couldn’t start in “Kodi”.'))
     }
-    IconRefresh {
+    IconRefreshController {
         id: iconRefresh
         statusFile: Cat.dataUrl('refetch.status')
         monitorWorker: home.watchInventory
@@ -1610,7 +1480,8 @@ Item {
                 if (requestId !== token) return;
                 if (!ok) { finish(token, 'failed'); return; }
                 if (!monitorWorker) {
-                    previewIconLoad.start();
+                    if (home.previewAdapter) home.previewAdapter.refreshIcons(iconRefresh);
+                    else finish(token, 'failed');
                     return;
                 }
                 home.call('luna://com.webos.settingsservice/setSystemSettings',
@@ -1875,7 +1746,7 @@ Item {
     property bool away: false
     function relaunch(p) {
         p = p || {};
-        if (wakeScreenSaver()) return;
+        if (wakeScreenSaver('relaunch')) return;
         backSaverDelay.stop();
         aerialChooser.opened=false;
         if (p.activateType === 'cameraRecents') { presentCameraRecents(p.origin || ''); return; }
@@ -2001,25 +1872,16 @@ Item {
         weather: typeof companion.environment.weather === 'string' ? companion.environment.weather : ''
     })
     readonly property bool companionSettingsReady: !!companion.settings
-    onCompanionSettingsChanged: if (!companionSettings.paired) { cameraSnapshots = ({}); offlineCameras = ({}); }
+    onCompanionSettingsChanged: if (!companionSettings.paired && cameraSession) cameraSession.clear()
     property bool companionSaving: false
     property bool privacySaving: false
-    property bool previewPrivacy: false
-    readonly property bool privacyEnabled: onTv && !previewReturn ? !!companionSettings.privacyEnabled : previewPrivacy
-    Timer {
-        id: previewPrivacySave
-        interval: 800
-        onTriggered: {
-            home.previewPrivacy = !home.previewPrivacy;
-            home.privacySaving = false;
-            home.refreshCompanionSettings();
-        }
-    }
+    readonly property bool privacyEnabled: previewAdapter ? previewAdapter.privacy : !!companionSettings.privacyEnabled
     function togglePrivacy() {
         if (privacySaving) return;
         if (!onTv || previewReturn) {
+            if (!previewAdapter) return;
             privacySaving = true;
-            previewPrivacySave.start();
+            previewAdapter.togglePrivacy();
             refreshCompanionSettings();
             return;
         }
@@ -2037,8 +1899,7 @@ Item {
         });
     }
     readonly property var companionCameras: companionEntities(true)
-    property var previewCameras: []
-    readonly property var viewerCameras: companionCameras.concat(previewCameras).slice(0,9)
+    readonly property var viewerCameras: companionCameras.concat(previewAdapter ? previewAdapter.cameras : []).slice(0,9)
     readonly property Item cameraBackground: underlying
     function cameraFocusSound(x) {
         if (!navigationFeedback.silent && navigationFeedback.player)
@@ -2051,51 +1912,9 @@ Item {
         return camera.id === home.companionCameraId;
     })[0] || viewerCameras[0] || null
     readonly property bool hasHomeCamera: !!companionCamera
-    readonly property string cameraSnapshotId: companionCamera && !companionCamera.preview ? companionCamera.id : ""
-    property var cameraSnapshots: ({})
-    property var offlineCameras: ({})
-    function setCameraOffline(id, offline) {
-        if (!id || !!offlineCameras[id] === offline) return;
-        var flags = Object.assign({},offlineCameras);
-        if (offline) flags[id]=true;
-        else delete flags[id];
-        offlineCameras=flags;
-        if (!offline) return;
-        var snapshots=Object.assign({},cameraSnapshots);
-        delete snapshots[id];
-        cameraSnapshots=snapshots;
-        if (pinnedId===id) pinnedStill=null;
-        companion.cameraSnapshot(id,{clear:true});
-    }
-    readonly property var cameraSnapshot: companionCamera && companionCamera.preview ?
-        companionCamera.snapshot : cameraSnapshots[cameraSnapshotId] || ({})
-    onCameraSnapshotIdChanged: if (controlCenter.item && controlCenter.item.cameraInUse) refreshCameraSnapshot()
-    function storeCameraSnapshot(id, result) {
-        if (offlineCameras[id] || !result || !result.timestamp ||
-            !companionCameras.some(function(camera) { return camera.id === id; })) return;
-        var old = cameraSnapshots[id];
-        if (old && old.timestamp >= result.timestamp) return;
-        var updated = Object.assign({}, cameraSnapshots);
-        updated[id] = result;
-        cameraSnapshots = updated;
-    }
-    function fetchCameraSnapshot(id, refresh) {
-        if (!id || offlineCameras[id]) return;
-        companion.cameraSnapshot(id, refresh ? {} : null, function(result) { home.storeCameraSnapshot(id, result); });
-    }
-    function refreshCameraSnapshot() {
-        var id = cameraSnapshotId;
-        if (!id || offlineCameras[id]) return;
-        companion.cameraSnapshot(id, null, function(result) {
-            home.storeCameraSnapshot(id, result);
-            if (result && !result.timestamp && id === home.cameraSnapshotId &&
-                controlCenter.item && controlCenter.item.cameraInUse &&
-                !(cameraFeedLoader && cameraFeedLoader.item && cameraFeedLoader.item.hasFrame)) home.fetchCameraSnapshot(id, true);
-        });
-    }
-    property var fallbackCameraStream: prefs.homeCameraStream || ""
-    property url fallbackCameraImage: prefs.homeCameraImage || ""
-    readonly property var cameraStream: companionCamera ? companionCamera.stream : companion.catalog ? "" : fallbackCameraStream
+    readonly property alias cameraSnapshots: cameraSession.cameraSnapshots
+    readonly property alias cameraSnapshot: cameraSession.cameraSnapshot
+    readonly property var cameraStream: companionCamera ? companionCamera.stream : companion.catalog || !previewAdapter ? "" : previewAdapter.cameraStream
 
     function companionEntities(camera) {
         if (!companionSettings.enabled || !companionSettings.paired || !companion.catalog) return [];
@@ -2192,9 +2011,9 @@ Item {
         isBack: function(key) { return home.isBack(key); }
         onCancelled: companion.cancel()
     }
-    property url cameraPlayer: Qt.resolvedUrl("../controlcenter/CameraVideo.qml")
-    property string cameraName: companionCamera ? companionCamera.title : prefs.homeCameraName || Ui.text("Front Door")
-    readonly property url cameraImage: companionCamera ? cameraSnapshot.url || "" : companion.catalog ? "" : fallbackCameraImage
+    property url cameraPlayer: Qt.resolvedUrl("../camera/CameraPlayer.qml")
+    property string cameraName: companionCamera ? companionCamera.title : Ui.text("Front Door")
+    readonly property url cameraImage: companionCamera ? cameraSnapshot.url || "" : companion.catalog || !previewAdapter ? "" : previewAdapter.cameraImage
     readonly property bool controlCenterOpen: controlCenter.opened
     function pinDoorbell(id, still) {
         companionCameraId = id;
@@ -2219,7 +2038,7 @@ Item {
         pinnedStill=null;
         if (pinControlsActive) dismissPinControls();
     }
-    readonly property bool cameraPiPEnabled: remoteButton("home").enabled
+    readonly property bool cameraPiPEnabled: buttonMap.remoteButton("home").enabled
     readonly property bool nativeCameraControls: onTv && !previewReturn && !!shellWindow
     onCameraPiPEnabledChanged: if (!cameraPiPEnabled && cameraPinned) closeCameraPin()
     property Item floatingHudHost: null
@@ -2270,24 +2089,15 @@ Item {
     }
     property alias previewTasks: handoff.previewTasks
     AppHandoff { id: handoff; home: homeRootRef; transition: appMotion; switcher: recentTasks }
-    property var remoteButtons: Store.get('remoteButtons',{}) || ({})
-    readonly property var remoteActions: ['none','home','recents','center','quick','settings']
-    function remoteButton(button) {
-        var defaults=button==='home' ? {enabled:true,single:'home',long:'center',double:'recents'} :
-                                       {enabled:true,single:'quick',long:'settings',double:'none'};
-        return Object.assign(defaults, remoteButtons[button] || {});
-    }
-    function configureButton(button,field,value) {
-        var next=Object.assign({},remoteButtons), item=remoteButton(button);
-        item[field]=value; next[button]=item;
-        Store.set('remoteButtons',next); remoteButtons=next; refreshSettings();
-    }
-    function remoteActionLabel(action) {
-        return Ui.text(({none:'No Action',home:'Go to Home Screen',recents:'Open App Switcher',center:'Open Control Center',quick:'Open Quick Settings',settings:'Open System Settings'})[action]);
+    readonly property alias remote: buttonMap
+    RemoteInput {
+        id: buttonMap
+        onChanged: home.refreshSettings()
+        onGesture: home.previewGesture(button, kind)
     }
     function previewGesture(button,gesture) {
         if (button==='home' && gesture==='single' && (passive.toggleCamera() || activatePinControls())) return;
-        var config=remoteButton(button);
+        var config=buttonMap.remoteButton(button);
         var action=config.enabled ? config[gesture] : button==='home' && gesture==='single' ? 'home' : 'none';
         if (action==='home') singleHome();
         else if (action==='recents') openRecentTasks(away && appMotion.app ? appMotion.app.id : '');
@@ -2295,36 +2105,16 @@ Item {
         else if (action==='settings') openTvSettings();
         else if (action==='quick') launchTarget(Ui.text('Quick Settings'),{id:'com.webos.app.quicksettings'});
     }
-    property bool homePressed: false
-    property bool homeLong: false
-    property bool homeSecond: false
-    Timer { id: centerHold; interval: 550; onTriggered: { home.homeLong=true; home.previewGesture(home.gestureButton,'long'); } }
-    Timer { id: homeTap; interval: 260; onTriggered: home.previewGesture(home.gestureButton,'single') }
-    property string gestureButton: "home"
     function homeDown(button) {
-        button=button || "home";
-        if (button==="home" && passive.canExpand) {
-            cancelHomeGesture();
+        if ((!button || button==="home") && passive.canExpand) {
+            buttonMap.cancelHomeGesture();
             passive.toggleCamera();
             return;
         }
-        if (button!==gestureButton) { cancelHomeGesture(); gestureButton=button; }
-        if (homePressed) return;
-        homePressed=true; homeLong=false; homeSecond=homeTap.running;
-        homeTap.stop(); centerHold.restart();
+        buttonMap.homeDown(button);
     }
-    function homeUp() {
-        if (!homePressed) return;
-        homePressed=false; centerHold.stop();
-        if (!homeLong) {
-            if (homeSecond) previewGesture(gestureButton,'double');
-            else homeTap.restart();
-        }
-        homeSecond=false; homeLong=false;
-    }
-    function cancelHomeGesture() {
-        homeTap.stop(); centerHold.stop(); homePressed=false; homeSecond=false; homeLong=false;
-    }
+    function homeUp() { buttonMap.homeUp(); }
+    function cancelHomeGesture() { buttonMap.cancelHomeGesture(); }
     function singleHome() {
         if (collapseCenterCamera()) return;
         if (controlCenter.opened) { controlCenter.dismiss(); return; }
@@ -2375,90 +2165,26 @@ Item {
         lightAppearance: settingsView.light
     }
     readonly property var homeRootRef: home
-    function noticeKey(id, key, repeat) {
-        if (id && id !== passive.noticeId) return false;
-        if (isBack(key) && passive.showing) {
-            if (!repeat) passive.dismissNotice();
-            return true;
-        }
-        if (key === Qt.Key_Home && passive.canExpand) {
-            if (!repeat) homeDown();
-            return true;
-        }
-        if (!passive.expanded) return false;
-        passive.cameraKey(key, isOk(key), repeat);
-        return true;
-    }
     readonly property bool doorbellExpanded: passive.expanded
-    function centerPress(key, repeat) {
-        if (noticeKey("", key, repeat)) return true;
-        if (saverWakeKey === key && repeat) return true;
-        if (saver.playing) {
-            if (!repeat) { saverWakeKey = key; wakeScreenSaver(); }
-            return true;
-        }
-        if (!isBack(key)) backSaverDelay.stop();
-        if (key===Qt.Key_Home || (previewReturn && key===Qt.Key_F1)) {
-            if (!repeat) homeDown(key===Qt.Key_F1 ? 'settings' : 'home');
-            return true;
-        }
-        if (pinControlsActive) { externalCenterKey(key,repeat,false); return true; }
-        if (previewReturn && shellWindow && (away || externalCenter)) {
-            if (key===Qt.Key_F2) { if (!repeat) toggleControlCenter(); return true; }
-            if (externalCenter) {
-                if (shellWindow.waitingForFrame) {
-                    if (isBack(key) && !repeat) shellWindow.hide();
-                } else {
-                    shellWindow.prioritizeInput();
-                    externalCenterKey(key,repeat);
-                }
-                return true;
-            }
-        }
-        if (controlCenter.blocking && (appMotion.drawsCard || recentTasks.visible)) {
-            controlCenter.navigate(key,isBack(key),isOk(key),repeat); return true;
-        }
-        if (recentTasks.visible && !controlCenter.blocking) {
-            recentTasks.key(key, isBack(key), isOk(key), repeat); return true;
-        }
-        if (handoff.handleTransitionKey(isBack(key), isOk(key), key === Qt.Key_Home, repeat)) return true;
-        saver.activity();
-        if (aerialChooser.blocking && !controlCenter.blocking && !confirmDialog.active && key!==Qt.Key_F2 && key!==Qt.Key_Home) {
-            aerialChooser.key(key,isBack(key),isOk(key),repeat);
-            saverWakeKey=key;
-            return true;
-        }
-        if (key === Qt.Key_F2) { if (!repeat) toggleControlCenter(); return true; }
-        if (!controlCenter.blocking) return false;
-        controlCenter.navigate(key, isBack(key), isOk(key), repeat);
-        return true;
+    InputRouter {
+        id: inputRouter
+        host: home
+        notices: passive
+        screenSaver: saver
+        center: controlCenter
+        tasks: recentTasks
+        transition: handoff
+        motion: appMotion
+        chooser: aerialChooser
+        dialog: confirmDialog
+        backDelay: backSaverDelay
     }
-    function centerRelease(key, repeat) {
-        if (passive.expanded) return true;
-        if (saverWakeKey===key) {
-            if (!repeat) {
-                saverWakeKey=0;
-                if (isOk(key) && aerialChooser.opened && !controlCenter.blocking && !confirmDialog.active) aerialChooser.release();
-            }
-            return true;
-        }
-        if (saver.playing) return true;
-        if (key===Qt.Key_Home || (previewReturn && key===Qt.Key_F1)) { if (!repeat) homeUp(); return true; }
-        if (pinControlsActive) { externalCenterKey(key,repeat,true); return true; }
-        if (controlCenter.blocking) {
-            if (isOk(key) && !repeat) {
-                if (externalCenter) shellWindow.prioritizeInput();
-                controlCenter.navigate(key, false, true, false, true);
-            }
-            return true;
-        }
-        if (recentTasks.visible) return true;
-        if (appMotion.drawsCard) {
-            if (isOk(key) && !repeat) { holdTimer.stop(); okGap.stop(); okDown = false; okSuppress = false; }
-            return true;
-        }
-        return key === Qt.Key_F2 || controlCenter.blocking;
+    function cancelTransitionPress() {
+        holdTimer.stop(); okGap.stop(); okDown = false; okSuppress = false;
     }
+    function noticeKey(id, key, repeat) { return inputRouter.noticeKey(id, key, repeat); }
+    function centerPress(key, repeat) { return inputRouter.centerPress(key, repeat); }
+    function centerRelease(key, repeat) { return inputRouter.centerRelease(key, repeat); }
     Keys.onPressed: event.accepted = centerPress(event.key,event.isAutoRepeat) || nameDialog.visible || keyDown(event.key,event.isAutoRepeat)
     Keys.onReleased: event.accepted = centerRelease(event.key,event.isAutoRepeat) || nameDialog.visible || keyUp(event.key,event.isAutoRepeat)
 
@@ -2857,7 +2583,6 @@ Item {
         lightAppearance: settingsView.light
         showShelfScrim: !home.carouselFull
         detailShade: home.filmDetailOpacity
-        artSize: home.art4k ? Qt.size(3840, 2160) : Qt.size(1920, 1080)
         gridFrost: home.gridFrost
         gridShade: home.gridShade
         frostLevel: settings.open ? 1 : 0
@@ -3381,7 +3106,7 @@ Item {
     }
 
     // ---- Settings ----
-    SettingsPages {
+    SettingsCatalog {
         id: settingsPages
         dialog: confirmDialog
         host: home
@@ -3464,18 +3189,6 @@ Item {
             avatarOrigin: home.away ? Qt.rect(0,0,0,0) : home.centerAvatarOrigin
             cameraImage:home.cameraImage; cameraFeed:cameraFeedLoader; cameraName:home.cameraName
             snapshotTime: Number(home.cameraSnapshot.timestamp || 0)
-            onCameraInUseChanged: if (cameraInUse) {
-                home.refreshCameraSnapshot();
-                home.companionCameras.forEach(function(camera) {
-                    if (camera.id !== home.cameraSnapshotId) home.fetchCameraSnapshot(camera.id, false);
-                });
-            }
-            Timer {
-                interval: 30000; repeat: true
-                running: centerView.opened && centerView.page === "home" && centerView.hasHomeCamera &&
-                         !(home.cameraFeedLoader && home.cameraFeedLoader.item && home.cameraFeedLoader.item.hasFrame)
-                onTriggered: home.fetchCameraSnapshot(home.cameraSnapshotId, true)
-            }
             hasHomeCamera: home.hasHomeCamera
             cameraChoices: home.viewerCameras.length
             cameraHost: home
@@ -3497,7 +3210,7 @@ Item {
                 if (home.cameraPiPEnabled) { home.pinnedStill=still; home.cameraPinned=true; }
                 controlCenter.dismiss();
             }
-            onMediaToggleRequested: home.toggleMediaPlayback()
+            onMediaToggleRequested: mediaSession.toggleMediaPlayback()
             onMediaAppRequested: {
                 controlCenter.dismiss();
                 home.launch(home.appById[id] || { id:id, name:home.media.name || id });
@@ -3517,48 +3230,15 @@ Item {
         }
     }
 
-    // Both camera views consume the same decoder, including the handoff to PiP.
-    readonly property Item cameraFeedLoader: cameraFeedAt(Math.max(0, viewerCameras.indexOf(companionCamera)))
-    function cameraFeedAt(index) {
-        return index >= 0 && index < cameraFeeds.count ? cameraFeeds.itemAt(index) : null;
-    }
-    // Keep the selected decoder alive when its grid tile becomes the full-screen view.
-    Item {
+    CameraSession {
+        id: cameraSession
+        host: home
+        client: companion
+        center: controlCenter.item
         parent: home.cameraPinned || home.externalCenter ? passive.hudSurface : home
-        Repeater {
-            id: cameraFeeds
-            model: Math.max(1, home.viewerCameras.length)
-            delegate: CameraStream {
-                id: viewedFeed
-                readonly property var device: home.viewerCameras[index] || null
-                readonly property bool current: device ? !!home.companionCamera && device.id === home.companionCamera.id :
-                                                        !home.companionCamera
-                readonly property bool focused: current && !!controlCenter.item && controlCenter.item.page==="home" && controlCenter.item.row===0
-                width: current && (home.centerCameraExpanded || home.doorbellExpanded || focused) ? 1920 : 568
-                height: width*9/16
-                readonly property bool reportedOffline: !!device && device.available===false
-                readonly property bool offline: reportedOffline || (!!device && !!home.offlineCameras[device.id])
-                readonly property bool live: !!item && item.hasFrame && !reportedOffline
-                onLiveChanged: if (live && snapshotId) home.setCameraOffline(snapshotId,false)
-                onDeviceChanged: if (device && device.available===false) home.setCameraOffline(device.id,true)
-                // Allow the local JPEG bridge its full 15 s first-frame wait.
-                Timer {
-                    interval: 16000
-                    running: viewedFeed.requested && !!viewedFeed.snapshotId && !viewedFeed.live && !viewedFeed.offline
-                    onTriggered: home.setCameraOffline(viewedFeed.snapshotId,true)
-                }
-                endpoint: reportedOffline ? "" : device ? device.stream : home.cameraStream
-                requested: home.cameraPinned && !!device && device.id===home.pinnedId || !!controlCenter.item && controlCenter.item.cameraInUse &&
-                           (current || controlCenter.item.gridActive)
-                nativePlayer: home.cameraPlayer
-                snapshotId: device && !device.preview ? device.id : ""
-                onSnapshotReady: function(cameraId, snapshot) {
-                    if (home.offlineCameras[cameraId]) return;
-                    companion.cameraSnapshot(cameraId, snapshot, function(result) { home.storeCameraSnapshot(cameraId, result); });
-                }
-            }
-        }
     }
+    readonly property alias cameraFeedLoader: cameraSession.cameraFeedLoader
+    function cameraFeedAt(index) { return cameraSession.cameraFeedAt(index); }
     Rectangle {
         parent: passive.hudSurface
         anchors.fill: parent; z: 100; color: "#50000000"
@@ -3646,13 +3326,7 @@ Item {
         readIconPack();
         loadProfile();
         loadTmdbKey();
-        var storedPrefs = Store.get('prefs', {}) || {};
-        if (storedPrefs.saverSelection === 'Disabled') {
-            storedPrefs.saverSelection = 'Aerials';
-            storedPrefs.saverMinutes = 0;
-            Store.set('prefs', storedPrefs);
-        }
-        prefs = storedPrefs;
+        prefs = Store.get('prefs', {}) || {};
         tmdbContext = Locale.context(localeOptions());
         cacheFresh = loadCache();
         readTvLocale();
