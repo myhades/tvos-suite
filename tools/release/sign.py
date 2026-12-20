@@ -20,7 +20,7 @@ import check_ipk
 KEY = ROOT / "app/platform/webos/maintenance/release.pub"
 
 
-def build(directory, key):
+def check_key(key):
     if (
         not isinstance(key, Ed25519PrivateKey)
         or key.public_key()
@@ -31,6 +31,10 @@ def build(directory, key):
         != KEY.read_bytes().strip()
     ):
         raise ValueError("Signing key does not match the pinned public key")
+
+
+def build(directory, key):
+    check_key(key)
     manifest, files = payload.runtime()
     version = manifest["version"]
     ipk = directory / f"{tv.ID}_{version}_all.ipk"

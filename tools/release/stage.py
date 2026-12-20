@@ -9,7 +9,6 @@ ROOT = Path(__file__).resolve().parents[2]
 def stage(destination):
     sys.path.insert(0, str(ROOT / "tools/device"))
     import json
-    import shutil
 
     import payload
 
@@ -25,7 +24,7 @@ def stage(destination):
     # Local bootstrap runs only on explicit installation. No second asset tree.
     bootstrap = destination / "bootstrap"
     bootstrap.mkdir(exist_ok=True)
-    shutil.copyfile(ROOT / "tools/device/lifecycle.py", bootstrap / "lifecycle.py")
+    (bootstrap / "lifecycle.py").write_bytes(payload.source_bytes(ROOT / "tools/device/lifecycle.py"))
     (bootstrap / "runtime.json").write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
     for name, content in files.items():
         if name.startswith("hooks/"):
