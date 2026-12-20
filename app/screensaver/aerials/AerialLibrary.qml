@@ -1,6 +1,6 @@
 import QtQuick 2.9
 import Qt.labs.folderlistmodel 2.11
-import "../ui"
+import "../../ui"
 
 Item {
     id: library
@@ -88,12 +88,29 @@ Item {
         xhr.open('GET', url);
         xhr.send();
     }
+    property double catalogRevision: 0
+    property double catalogReadAt: 0
     function loadCatalog() {
-        if (catalog.length || catalogLoading) return;
+        if (catalogLoading) return;
         catalogLoading = true;
-        read(Qt.resolvedUrl('aerials.json'), function(data) {
+        catalogReadAt = Date.now();
+        function bundled() {
+            if (catalog.length) { catalogLoading = false; return; }
+            read(Qt.resolvedUrl('catalog.json'), function(data) {
+                catalogLoading = false;
+                if (data) catalog = data;
+            });
+        }
+        if (!directory || !host || !host.onTv || host.previewReturn) { bundled(); return; }
+        read(String(directory) + '/resources.json?rev=' + Date.now(), function(doc) {
+            if (!doc || doc.format !== 1 || doc.id !== "com.myhades.tvossuite.screensavers" ||
+                    !Array.isArray(doc.aerials) || !doc.aerials.length) { bundled(); return; }
             catalogLoading = false;
-            if (data) catalog = data;
+            if (doc.revision > catalogRevision) {
+                catalogRevision = doc.revision;
+                requestedGroups = {};
+                catalog = doc.aerials;
+            }
         });
     }
     function refreshAutomatic() {

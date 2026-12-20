@@ -33,7 +33,12 @@ Item {
         } else {
             if (!candidate && !choices.length) {
                 if (now < Plan.dueAt(library.frequency, prefs.saverAerialLastRotation)) return;
-                if (!library.catalog.length) { library.loadCatalog(); return; }
+                // Refresh the local index at the start of a new rotation, never mid-download.
+                if (library.catalogLoading) return;
+                if (!library.catalog.length || now - library.catalogReadAt > 60000) {
+                    library.loadCatalog();
+                    return;
+                }
                 choices = Plan.candidates(library.catalog, library.installed, library.hidden, prefs.saverAerialHistory || {}, now);
                 if (!choices.length) { endRound(); return; }
             }

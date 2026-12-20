@@ -1,8 +1,8 @@
 import QtQuick 2.9
-import "../design/materials"
-import "../design/focus"
-import "../ui"
-import "../design/motion/Curves.js" as Motion
+import "../../design/materials"
+import "../../design/focus"
+import "../../ui"
+import "../../design/motion/Curves.js" as Motion
 
 Item {
     id: chooser

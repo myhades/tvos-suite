@@ -12,8 +12,8 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from . import library, webos_media
-from .snoopy_schedule import SelectionHistory, SnoopySchedule
+from . import library, webos_media, webos_plane
+from .schedule import SelectionHistory, SnoopySchedule
 from .webos_playback import Playback
 
 
@@ -49,14 +49,24 @@ class SaverService:
         self.revision = 0
         self.snapshot = None
         self.playback = None
+        self.last_exit = None
+        self.catalog_stamp = None
 
     def status(self, since):
         with self.lock:
+            try:
+                stamp = library.CATALOG.stat().st_mtime_ns
+            except OSError:
+                stamp = 0
+            if stamp != self.catalog_stamp:
+                self.catalog_stamp = stamp
+                self.changed()
             if self.snapshot is None:
+                index = library.current()
                 self.snapshot = {key: library.package_state(self.cache, key, key in self.jobs,
-                                 key in self.removing or "base" in self.removing) for key in library.PACKAGE_KEYS}
+                                 key in self.removing or "base" in self.removing, index) for key in library.PACKAGE_KEYS}
             return dict(packages=self.snapshot, percentages=dict(self.percentages),
-                        revision=self.revision, event=self.event_seq,
+                        revision=self.revision, event=self.event_seq, lastExit=self.last_exit,
                         events=[event for event in self.events if event["seq"] > since])
 
     def changed(self):
@@ -179,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
         if request.path == "/status":
             cursor = query.get("after", ["0"])[0]
             self.respond(state.status(int(cursor) if cursor.isdecimal() and len(cursor) < 12 else 0))
-        elif request.path in ("/play", "/frame"):
+        elif request.path in ("/play", "/frame", "/exit-frame"):
             session = state.session(query.get("id", [""])[0])
             if not session:
                 self.respond({}, 404)
@@ -189,6 +199,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond(dict(ready=bool(session.latest), ended=session.quit.is_set(), error=session.error,
                                   yard=session.yard_path, hold=session.hold_ready,
                                   live=session.yard_position is not None and not session.holding))
+            elif request.path == "/exit-frame":
+                frame = webos_plane.exit_frame(session)
+                if frame:
+                    self.respond(frame, mime="image/jpeg")
+                else:
+                    self.respond({}, 404)
             elif session.latest:
                 session.last_read = time.monotonic()
                 self.respond(session.latest, mime="image/jpeg")
@@ -222,9 +238,13 @@ class Handler(BaseHTTPRequestHandler):
                 if session:
                     session.set_sound(data.get("enabled"), data.get("revision"))
             elif self.path == "/stop":
-                session = state.session(data.get("id"))
-                if session:
-                    session.close()
+                with state.lock:
+                    session = state.playback
+                    if session and session.token == data.get("id"):
+                        state.last_exit = dict(reason=str(data.get("reason", "closed"))[:40],
+                                               frame=session.playhead, expired=session.expired(),
+                                               error=session.error, time=int(time.time()))
+                        session.close()
             elif self.path == "/package":
                 state.command(data.get("action"), data.get("key"))
             else:

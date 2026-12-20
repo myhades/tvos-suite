@@ -5,7 +5,7 @@ from functools import lru_cache
 import json
 from pathlib import Path
 
-LUNAR_NEW_YEAR = json.loads(Path(__file__).with_name("snoopy-lunar-new-year.json").read_text("ascii"))
+LUNAR_NEW_YEAR = json.loads(Path(__file__).with_name("lunar-new-year.json").read_text("ascii"))
 
 # Fixed northern-hemisphere dates used by the upstream offline calendar.
 SEASONS = ((320, "spring"), (621, "summer"), (922, "fall"), (1221, "winter"))

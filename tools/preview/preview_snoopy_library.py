@@ -7,7 +7,7 @@ import threading
 from PyQt5.QtCore import QObject, QLockFile, QStandardPaths, pyqtProperty, pyqtSignal, pyqtSlot
 from snoopy.library import (GROUPS, PACKAGE_KEYS, assets, discard_render_cache, install, install_error,
                             package_state, playable_movies, ready, remove)
-from snoopy.snoopy_schedule import SelectionHistory, SnoopySchedule
+from snoopy.schedule import SelectionHistory, SnoopySchedule
 
 
 @contextmanager

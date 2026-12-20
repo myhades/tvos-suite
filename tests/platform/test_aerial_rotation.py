@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-SCREENSAVERS = Path(__file__).resolve().parents[2] / "app/screensaver"
+SCREENSAVERS = Path(__file__).resolve().parents[2] / "app/screensaver/aerials"
 sys.path.insert(0, str(SCREENSAVERS))
 import download
 
@@ -22,7 +22,7 @@ class AerialRotation(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
-        self.catalog = SCREENSAVERS / "aerials.json"
+        self.catalog = SCREENSAVERS / "catalog.json"
         self.first, self.second, self.third, self.manual = [
             item["id"] for item in json.loads(self.catalog.read_text("utf-8"))[:4]
         ]

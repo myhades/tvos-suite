@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .media import backend
 
-from .snoopy_palette import Palette, choose_palette
+from .palette import Palette, choose_palette
 
 FPS = 24
 BASE = "101_BP001"

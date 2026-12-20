@@ -4,7 +4,6 @@ import ctypes as c
 import logging
 import mmap
 import os
-import re
 import struct
 import subprocess
 import tempfile
@@ -12,60 +11,119 @@ import threading
 import time
 from contextlib import closing
 from dataclasses import replace
+from itertools import groupby
 from pathlib import Path
 
+import numpy as np
+
+from . import webos_plane as plane
 from . import webos_media as media
 from . import webos_raster as raster
 from .media import configuration, hevc_layers, packet_units
-from .snoopy_renderer import YardPlayback, pictures
+from .renderer import YardPlayback, pictures
 from .yard_movie import assemble
 
 WORKER = Path(__file__).resolve().with_name("alpha64")
-DISPLAY = Path("/proc/lxvo/vdisp/vdisp")
 PLANE = 1920 * 1080
-PTS = re.compile(r"^\s*prev\.pts\s*:\s*(\d+)", re.MULTILINE)
 
 
 def available():
     return (
         os.access(WORKER, os.X_OK)
         and Path("/usr/lib64/ld-linux-aarch64.so.1").exists()
-        and os.access(DISPLAY, os.R_OK)
+        and os.access(plane.DISPLAY, os.R_OK)
         and WORKER.with_name("Yard").joinpath("libmatte.so").is_file()
     )
 
 
+def alpha_groups(paths):
+    pending = []
+    for path, group in groupby(paths):
+        repeats = sum(1 for _ in group)
+        if repeats > 1 and "_BP" in path.stem and 0 < media.clip_info(path)[0] <= 64:
+            if pending:
+                yield 1, pending
+                pending = []
+            yield repeats, [path]
+        else:
+            pending.extend([path] * repeats)
+    if pending:
+        yield 1, pending
+
+
 def feed_alpha(pipe, paths, stop):
     with pipe:
-        for path in paths:
-            with media.opened(path) as (lib, source):
-                data = c.c_void_p()
-                length = lib.snoopy_config(source, c.byref(data))
-                if length <= 0:
-                    raise ValueError("Missing video configuration")
-                size, headers = configuration(c.string_at(data, length))
-                prefix = headers[1]
-                for ptr, n in media.packets(lib, source):
-                    if stop.is_set():
-                        return
-                    payload = (
-                        prefix + hevc_layers(packet_units(c.string_at(ptr, n), size))[1]
-                    )
-                    prefix = b""
-                    if not payload:
-                        raise ValueError("Missing alpha sample")
-                    pipe.write(struct.pack("<I", len(payload)))
-                    pipe.write(payload)
+        for repeats, group in alpha_groups(paths):
+            pipe.write(struct.pack("<I", repeats))
+            for path in group:
+                with media.opened(path) as (lib, source):
+                    data = c.c_void_p()
+                    length = lib.snoopy_config(source, c.byref(data))
+                    if length <= 0:
+                        raise ValueError("Missing video configuration")
+                    size, headers = configuration(c.string_at(data, length))
+                    prefix = headers[1]
+                    for ptr, n in media.packets(lib, source):
+                        if stop.is_set():
+                            return
+                        payload = (
+                            prefix
+                            + hevc_layers(packet_units(c.string_at(ptr, n), size))[1]
+                        )
+                        prefix = b""
+                        if not payload:
+                            raise ValueError("Missing alpha sample")
+                        pipe.write(struct.pack("<I", len(payload)))
+                        pipe.write(payload)
+            pipe.write(bytes(4))
         pipe.write(bytes(4))
+
+
+def update_patch(image, slot, previous, ring):
+    """Update only the dirty rectangle of the mapped yard, including its old extent."""
+    offset = 4096 + (25 + 4 * slot) * PLANE
+    target = np.ndarray((1080, 1920, 4), dtype=np.uint8, buffer=ring.obj, offset=offset)
+    current = [rect for rect, _, _ in image.patches]
+    current.extend(rect for rect, _ in image.foreground)
+    if previous is None:
+        previous = [(0, 0, 1920, 1080)]
+    regions = previous + current
+    if not regions:
+        return current
+    left = max(0, min(r[0] for r in regions))
+    top = max(0, min(r[1] for r in regions))
+    right = min(1920, max(x + w for x, y, w, h in regions))
+    bottom = min(1080, max(y + h for x, y, w, h in regions))
+    if left >= right or top >= bottom:
+        return current
+    pixels = image.background.crop((left, top, right, bottom))
+    for (x, y, w, h), patch, opaque in image.patches:
+        raster.draw(pixels, (x - left, y - top, w, h), patch, opaque)
+    pixels.putalpha(0)
+    for (x, y, w, h), raw in image.foreground:
+        x, y = x - left, y - top
+        patch = raster.Image.fromarray(raw)
+        if patch.size != (w, h):
+            patch = patch.resize((w, h), raster.Image.Resampling.BILINEAR)
+        alpha = patch.getchannel("A")
+        channel = pixels.getchannel("A")
+        pixels.paste(patch, (x, y), alpha)
+        channel.paste(255, (x, y, x + w, y + h), alpha)
+        pixels.putalpha(channel)
+    target[top:bottom, left:right] = np.asarray(pixels)
+    return current
 
 
 def scenery(scenes, ring, stop):
     # RGB is the composited yard, A records only foreground visitor coverage.
-    view = YardPlayback(scenes[0].base, 1920, 1080, raster, raster.SpriteCache().read)
+    # A 36-frame, 12 Hz centerpiece is about 50 MiB after cropping. Decode it
+    # once instead of competing with the 24 Hz auxiliary stream on every loop.
+    cache = raster.SpriteCache(limit=64 << 20, clip_limit=52 << 20)
+    view = YardPlayback(scenes[0].base, 1920, 1080, raster, cache.read)
     index = 0
-    cached = [None] * 4
+    regions = [None] * 4
     previous = None
-    revision = 0
+    slot = -1
     try:
         for scene in scenes:
             with closing(
@@ -77,43 +135,22 @@ def scenery(scenes, ring, stop):
                             return
                     if stop.is_set():
                         return
-                    # A still centerpiece reuses its exact decoded patch. Avoid
-                    # copying an 8 MiB background on every frame of a hold.
-                    slot = index % 4
-                    if (
-                        not picture.foreground
-                        and len(picture.patches) == 1
-                        and cached[slot] is picture.patches[0][1]
-                    ):
-                        index += 1
-                        ring[3] = index
-                        continue
-                    cached[slot] = (
+                    still = (
                         picture.patches[0][1]
                         if not picture.foreground and len(picture.patches) == 1
                         else None
                     )
-                    if cached[slot] is None or cached[slot] is not previous:
-                        revision = index + 1
-                    previous = cached[slot]
-                    ring[5 + slot] = revision
-                    image = picture.background.copy()
-                    for rect, pixels, opaque in picture.patches:
-                        raster.draw(image, rect, pixels, opaque)
-                    image.putalpha(0)
-                    for rect, pixels in picture.foreground:
-                        x, y, w, h = rect
-                        patch = raster.Image.fromarray(pixels)
-                        if patch.size != (w, h):
-                            patch = patch.resize(
-                                (w, h), raster.Image.Resampling.BILINEAR
-                            )
-                        channel = image.getchannel("A")
-                        image.paste(patch, (x, y), patch.getchannel("A"))
-                        channel.paste(255, (x, y, x + w, y + h), patch.getchannel("A"))
-                        image.putalpha(channel)
-                    offset = 4096 + (25 + 4 * slot) * PLANE
-                    ring.obj[offset : offset + 4 * PLANE] = image.tobytes()
+                    # Hold the last complete background when its decoder is late.
+                    # Reserve CPU for the foreground matte as its buffer drains.
+                    late = index < ring[1] - 1 or (ring[0] - ring[1] < 12 and index % 4)
+                    if slot < 0 or (
+                        not late and (still is None or still is not previous)
+                    ):
+                        slot = (slot + 1) % 4
+                        regions[slot] = update_patch(picture, slot, regions[slot], ring)
+                        ring[5 + slot] = index + 1
+                        previous = still
+                    ring[9 + index % 4] = slot
                     index += 1
                     ring[3] = index
     finally:
@@ -153,7 +190,7 @@ def run(player, scenes, start):
             # Shared header: decoded, consumed, requested, yard-ready, uploaded.
             with (
                 mmap.mmap(file.fileno(), 0) as buf,
-                memoryview(buf)[:36].cast("i") as ring,
+                memoryview(buf)[:52].cast("i") as ring,
             ):
                 ring[2] = ring[4] = -1
                 with subprocess.Popen(
@@ -194,7 +231,7 @@ def run(player, scenes, start):
 
 def present(player, folder, ring, count, start, stop, worker, still):
     last = time.monotonic()
-    first = None
+    clock = plane.PlaneSession(player, start)
     index = -1
     while not player.quit.is_set() and not player.expired():
         now = time.monotonic()
@@ -213,30 +250,27 @@ def present(player, folder, ring, count, start, stop, worker, still):
             ring[2] = 0
             player.yard_path = str(folder)
             last = now
-        raw = DISPLAY.read_text()
-        match = PTS.search(raw)
-        if match and "PORT0" in raw and "HEVC" in raw:
-            pts = int(match[1])
-            if first is None:
-                first = pts
-            n = round((pts - first) / 3750)
+        n = clock.frame()
+        if n is not None:
             if index < n < count:
                 index = n
                 last = now
                 if n > 24 and n - ring[4] > 6:
-                    raise RuntimeError("Qt overlay is no longer following the video")
+                    raise RuntimeError(
+                        f"Overlay lag at {n}, alpha={ring[0]}, yard={ring[3]}, uploaded={ring[4]}"
+                    )
                 ring[1] = n
                 if still and n >= 12 and not player.hold_ready:
                     player.latest = still
                     player.hold_ready = True
-                if n >= count - 3 and player.hold_ready:
-                    player.holding = True
-                player.yard_position = start + n
-                player.video_ready.set()
+                clock.publish(n, count)
             target = min(
                 count - 1, index + int(index >= 2 and now - last >= 1 / 24 - 0.016)
             )
-            if target > ring[2] and target < min(ring[0], ring[3]):
+            # A late alpha frame must still be published. Waiting for the
+            # *next* frame when the queue is empty can starve the overlay.
+            target = min(target, ring[0] - 1)
+            if ring[2] < target:
                 ring[2] = target
             if index == count - 1:
                 player.quit.wait(1 / 24)

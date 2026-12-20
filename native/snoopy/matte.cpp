@@ -68,6 +68,10 @@ class YardShader:public QSGMaterialShader {
   static const char *names[]={"vertex","uv",nullptr};
   return names;
  }
+ // The matte replaces the card pixels, including their alpha. Source-over
+ // would leave the opaque launcher behind the video cutout.
+ void activate()override{glBlendFunc(GL_ONE,GL_ZERO);}
+ void deactivate()override{glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA);}
  void initialize()override{
   program()->setUniformValue("maskTex",0);
   program()->setUniformValue("yardTex",1);
@@ -130,8 +134,15 @@ public:
  QSGNode *updatePaintNode(QSGNode*old,UpdatePaintNodeData*)override{
   if(seq<0)return old;
   auto node=old?static_cast<Face*>(old):new Face();
-  node->load(map+4096+plane*(seq%25),map+4096+plane*(25+4*(seq%4)),
-             reinterpret_cast<const int*>(map)[5+seq%4],boundingRect());
+  // A slow visitor or animated backdrop must not stall the video matte.
+  // Theater writes its own synchronous overlay (ready == 0).
+  const int *state=reinterpret_cast<const int*>(map);
+  const int ready=__atomic_load_n(state+3,__ATOMIC_ACQUIRE);
+  const int frame=(ready>0 && ready<=seq ? ready-1 : seq)%4;
+  // Consecutive display ticks can reuse one 12 Hz backdrop.
+  const int slot=ready>0 ? (state[9+frame]&3) : frame;
+  node->load(map+4096+plane*(seq%25),map+4096+plane*(25+4*slot),
+             state[5+slot],boundingRect());
   __atomic_store_n(reinterpret_cast<int*>(map)+4,seq,__ATOMIC_RELEASE);
   return node;
  }

@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import "../screensaver/aerials"
 import Qt.labs.folderlistmodel 2.1
 import "../ui"
 import "../home"
@@ -61,7 +62,7 @@ Item {
     readonly property string snoopySound: host.prefs.snoopySound || 'On'
     readonly property real sceneVolume: snoopySound === 'Off' ? 0 : snoopySound === 'Reduced' ? 0.25 : 1
     property bool silentSession: false
-    readonly property bool soundEnabled: voiced && sceneVolume > 0 && !silentSession &&
+    readonly property bool soundEnabled: voiced && sceneVolume > 0 && !silentSession && !preparingExit &&
         !(host.media && host.media.playing) && (entering || phase === 'playing')
     property var snoopy: host.snoopySource
     readonly property var snoopyPackages: ({base:'Base Scenes',theater:'Voiced Theater',extra:'Additional Scenes'})
@@ -143,9 +144,22 @@ Item {
         clock.play(origin === 'home' ? Motion.saverSettle.duration : appEffect.openingDuration);
         phase = 'entering';
     }
-    function stop() {
-        if (!playing || leaving) return;
+    property bool preparingExit: false
+    property string exitReason: ''
+    function stop(reason) {
+        if (!playing || leaving || preparingExit) return;
+        exitReason = reason || 'dismissed';
         if (phase === 'loading') { finish(); return; }
+        if (voiced && player.item && player.item.yardLive && !entering) {
+            preparingExit = true;
+            player.item.freezeForExit();
+            return;
+        }
+        beginExit();
+    }
+    function beginExit() {
+        preparingExit = false;
+        if (!playing || leaving) return;
         if (!entering) showBackdropSnapshot = sourceFrame.status === Image.Ready;
         interruptedEntry = appEffect.opening ? appEffect.currentPose() : null;
         wakeWallInk = wallInk;
@@ -158,9 +172,13 @@ Item {
         clock.play(origin === 'home' ? Motion.drawerRise.duration : appEffect.closingDuration);
         phase = 'leaving';
     }
-    function finish() {
+    function finish(reason) {
         if (!playing) return;
+        preparingExit = false;
         var wasExternal = external;
+        if (voiced && player.item && player.item.endSession)
+            player.item.endSession(reason || exitReason || 'finished');
+        exitReason = '';
         clock.stop();
         phase = 'idle';
         queue = [];
@@ -185,12 +203,12 @@ Item {
         onTriggered: if (saver.canIdle) saver.start('', 'home', saver.host.grid)
     }
     // A broken decoder must not leave a transparent, input-blocking overlay.
-    Timer { interval: 8000; running: saver.phase === 'loading'; onTriggered: saver.finish() }
+    Timer { interval: 8000; running: saver.phase === 'loading'; onTriggered: saver.finish('startup-timeout') }
     MotionClock {
         id: clock
         onFinished: if (saver.entering) saver.phase = 'playing'; else if (saver.leaving) saver.finish()
     }
-    onForegroundChanged: if (!foreground && playing && !external) finish()
+    onForegroundChanged: if (!foreground && playing && !external) finish('lost-focus')
     visible:playing
     clip: true
 

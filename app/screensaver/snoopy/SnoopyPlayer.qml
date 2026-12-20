@@ -48,7 +48,28 @@ Item {
             probe();
         });
     }
-    Component.onDestruction: if (library && token) library.request("/stop", {id:token})
+    function freezeForExit() {
+        exitDeadline.start();
+        frozen.source = library.endpoint + "/exit-frame?id=" + token;
+    }
+    function finishFreeze() {
+        if (!saver || !saver.preparingExit) return;
+        exitDeadline.stop();
+        if (frozen.status === Image.Ready) {
+            frozen.visible = true;
+            saver.beginExit();
+        } else {
+            // A missing plane must never turn into a black silhouette.
+            saver.finish(saver.exitReason);
+        }
+    }
+    Timer { id: exitDeadline; interval: 220; onTriggered: player.finishFreeze() }
+    function endSession(reason) {
+        if (library && token) library.request("/stop", {id:token, reason:reason});
+        token = "";
+    }
+    Component.onDestruction: endSession("unloaded")
+    property int missedProbes: 0
 
     function probe() {
         if (!token || checking) return;
@@ -56,9 +77,15 @@ Item {
         library.request("/play?id=" + token, null, function(state) {
             checking = false;
             if (!saver || !saver.playing) return;
-            if (!state || state.ended) {
+            // Allow transient loopback errors without tearing down the native plane.
+            if (!state || typeof state.ended !== "boolean") {
+                if (++missedProbes >= 5) saver.stop("status-unavailable");
+                return;
+            }
+            missedProbes = 0;
+            if (state.ended) {
                 if (state && state.error) console.warn(state.error);
-                saver.stop();
+                saver.stop('player-ended');
             } else {
                 if (yard !== (state.yard || "")) {
                     holdRequested = false;
@@ -117,5 +144,13 @@ Item {
         anchors.fill: parent; cache: false; asynchronous: true
         visible: !player.yardLive && player.shown === 1
         onStatusChanged: player.loaded(1,status)
+    }
+    Image {
+        id: frozen
+        anchors.fill: parent
+        visible: false
+        asynchronous: true
+        cache: false
+        onStatusChanged: if (status === Image.Ready || status === Image.Error) player.finishFreeze()
     }
 }

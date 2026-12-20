@@ -7,7 +7,7 @@ from math import ceil
 import numpy as np
 
 from .media import backend
-from .snoopy_timeline import FPS
+from .timeline import FPS
 
 RATE = 48000
 SAMPLES = RATE // FPS

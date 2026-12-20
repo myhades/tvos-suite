@@ -9,11 +9,11 @@ from math import ceil, floor
 from pathlib import Path
 import random
 
-from .snoopy_context import SceneContext
-from .snoopy_timeline import BASE, FPS, LEAVE, RETURN, Cue, VisitorPlan, film_scene, frames, idle_scene, make_yard, yard_transition
+from .context import SceneContext
+from .timeline import BASE, FPS, LEAVE, RETURN, Cue, VisitorPlan, film_scene, frames, idle_scene, make_yard, yard_transition
 
-CATALOG = json.loads(Path(__file__).with_name("snoopy-scheduling.json").read_text(encoding="utf-8"))
-ACTIONS = json.loads(Path(__file__).with_name("snoopy-actions.json").read_text(encoding="utf-8"))
+CATALOG = json.loads(Path(__file__).with_name("scheduling.json").read_text(encoding="utf-8"))
+ACTIONS = json.loads(Path(__file__).with_name("actions.json").read_text(encoding="utf-8"))
 
 # Source defaults from IdleCharacterUI/Core in the upstream playback model.
 FIRST_IDLE_SECONDS, IDLE_SECONDS = 240, 360

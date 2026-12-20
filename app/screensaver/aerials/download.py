@@ -47,9 +47,19 @@ def open_asset(url, catalog):
     return urlopen(Request(url, headers={'Accept-Encoding': 'identity'}), context=tls, timeout=30)
 
 
+def aerials(catalog):
+    try:
+        doc = json.loads((catalog.parent.parent / "screensaver/resources.json").read_bytes())
+        if doc["format"] == 1 and doc["id"] == "com.myhades.tvossuite.screensavers" and doc["aerials"]:
+            return doc["aerials"]
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return json.loads(catalog.read_bytes())
+
+
 def thumbnails(group, catalog, directory):
     directory.mkdir(parents=True, exist_ok=True)
-    entries = [a for a in json.loads(catalog.read_text(encoding='utf-8')) if a['group'] == group]
+    entries = [a for a in aerials(catalog) if a['group'] == group]
 
     def save(item):
         if any((directory / (item['id'] + ext)).exists() for ext in ('.png', '.jpg')):
@@ -120,7 +130,7 @@ def discard_stage(directory):
 def download_movie(asset_id, target, catalog, reserve, check_cancelled, limit=None):
     if not AERIAL_ID.fullmatch(asset_id):
         raise ValueError("Invalid Aerial ID")
-    item = next(entry for entry in json.loads(catalog.read_text(encoding="utf-8")) if entry["id"] == asset_id)
+    item = next(entry for entry in aerials(catalog) if entry["id"] == asset_id)
     tmp = None
     try:
         check_cancelled()

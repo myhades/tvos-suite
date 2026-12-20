@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from random import Random
 
-PALETTES = json.loads(Path(__file__).with_name("snoopy-palettes.json").read_text(encoding="utf-8"))["palettes"]
+PALETTES = json.loads(Path(__file__).with_name("palettes.json").read_text(encoding="utf-8"))["palettes"]
 
 
 @dataclass(frozen=True)

@@ -1,9 +1,9 @@
 import QtQuick 2.9
-import "../design/materials"
-import "../design/focus"
-import "../ui"
-import "../shelf"
-import "../home" as Home
+import "../../design/materials"
+import "../../design/focus"
+import "../../ui"
+import "../../shelf"
+import "../../home" as Home
 
 Item {
     id: card

@@ -55,8 +55,9 @@ def encoded(picture, width, height):
 
 class SpriteCache:
     """Keep resized patches for repeated character holds during this session."""
-    def __init__(self, limit=24*1024*1024):
+    def __init__(self, limit=24*1024*1024, *, clip_limit=None):
         self.limit = limit
+        self.clip_limit = min(limit, clip_limit or limit//3)
         self.bytes = 0
         self.frames = OrderedDict()
 
@@ -78,7 +79,7 @@ class SpriteCache:
                             resized = Image.fromarray(pixels).resize(rect[2:], Image.Resampling.BILINEAR)
                             frame = rect, np.asarray(resized)
                         size += frame[1].nbytes
-                    if size <= self.limit//3:
+                    if size <= self.clip_limit:
                         saved.append(frame)
                         if len(saved) == count:
                             while self.bytes + size > self.limit:
