@@ -53,6 +53,13 @@ def rescan():
     checked(PROFILES + "debug/rescan")
 
 
+def remove_home_hooks():
+    sys.path.insert(0, str(DATA.parent / "lifecycle"))
+    import recover
+    for name in recover.HOME_SERVICES:
+        (recover.INIT / recover.SERVICE_HOOKS[name]).unlink(missing_ok=True)
+
+
 def absent():
     if (INSTALL/"app/main.qml").is_file() or not INSTALL.parent.is_dir():
         return False
@@ -116,7 +123,7 @@ if __name__ == "__main__":
             time.sleep(15)
             if absent():
                 disable()
-                Path("/var/lib/webosbrew/init.d/62-tvos-suite-shell").unlink(missing_ok=True)
+                remove_home_hooks()
                 raise SystemExit(0)
         enable()
     elif sys.argv[1:] == ["enable"]:

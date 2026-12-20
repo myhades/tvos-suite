@@ -22,7 +22,7 @@ class CenterFrames:
         self.session = None
         self.pending_grant = None
         self.marker = None
-        for path in CACHE.glob('*.center.sock'):
+        for path in CACHE.glob('*.center*.sock'):
             path.unlink(missing_ok=True)
 
     @staticmethod
@@ -63,19 +63,24 @@ class CenterFrames:
             self.pending_grant = None
         self.stop = Event()
         self.marker = CACHE / "commands" / (token + "." + role)
-        self.marker.touch()
-        self.pool.submit(self.stream, app, token, self.stop, grant)
+        self.pool.submit(self.stream, app, token, self.stop, grant, self.marker)
 
-    def stream(self, app, token, stop, grant):
+    def stream(self, app, token, stop, grant, marker):
         path = CACHE / (token + '.sock')
+        pending = CACHE / (token + '.pending.sock')
         try:
             # Respect the system's app-scoped capture decision before opening
             # the graphics-only stream. Never request a video plane.
             if stop.is_set():
                 return
             with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
-                listener.bind(str(path))
+                listener.bind(str(pending))
                 listener.listen(1)
+                # A bound socket can refuse connections until listen succeeds.
+                pending.replace(path)
+                if stop.is_set():
+                    return
+                marker.touch()
                 listener.settimeout(.15)
                 while not stop.is_set():
                     try:
@@ -91,6 +96,8 @@ class CenterFrames:
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
             print('Control Center sampling stopped:', type(error).__name__, flush=True)
         finally:
+            marker.unlink(missing_ok=True)
+            pending.unlink(missing_ok=True)
             path.unlink(missing_ok=True)
 
     def serve_client(self, client, app, token, stop, grant):

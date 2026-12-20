@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import subprocess
 
-from PIL import Image
 
 CACHE = Path("/tmp/tvos-suite-app-frames")
 HOME = {"com.myhades.tvossuite", "com.webos.app.home"}
@@ -100,6 +99,7 @@ def sample(app):
         if playing(app):
             discard()
             return
+        from PIL import Image
         with Image.open(tmp) as frame:
             frame.draft("RGB", (480, 270))
             if frame.convert("L").resize((64, 36)).getextrema()[1] < 12:

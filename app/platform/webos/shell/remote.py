@@ -4,7 +4,6 @@ from contextlib import closing
 import hashlib
 import json
 import sqlite3
-import os
 from pathlib import Path
 import selectors
 import socket
@@ -82,17 +81,17 @@ def replace_volume():
 
 def mapping(button):
     # Read only on a new gesture, so an in-progress hold keeps its original mapping.
-    fallback = _last_mapping.get(button, (True, DEFAULTS[button]))
+    fallback = _last_mapping.get(button, (False, DEFAULTS[button]))
     row = None
     if DB.is_file():
         try:
-            with sqlite3.connect(DB.as_uri()+"?mode=ro", uri=True, timeout=.025) as connection:
+            with closing(sqlite3.connect(DB.as_uri()+"?mode=ro", uri=True, timeout=.025)) as connection:
                 row = connection.execute("SELECT v FROM kv WHERE k='remoteButtons'").fetchone()
         except sqlite3.Error:
             return fallback
     try:
         item = json.loads(row[0]).get(button,{}) if row else {}
-        result = (item.get("enabled") is not False, tuple(
+        result = (item.get("enabled") is True, tuple(
             item.get(k) if item.get(k) in ACTIONS else default
             for k,default in zip(("single","long","double"),DEFAULTS[button])))
         _last_mapping[button] = result
