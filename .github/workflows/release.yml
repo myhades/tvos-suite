@@ -7,10 +7,15 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  checks:
+    uses: ./.github/workflows/checks.yml
   release:
+    needs: checks
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -27,16 +32,8 @@ jobs:
             exit 1
           fi
 
-      - name: Check deployment and recovery
-        run: |
-          python3 tests/platform/lifecycle.py
-          python3 tests/platform/qml-permissions.py
-          python3 -m pip install cryptography uv==0.12.16
-          python3 tests/platform/portable.py
-          python3 tests/platform/maintenance.py
-          python3 tests/platform/updates.py
-          node tests/settings/settings-edit.cjs
-          node tests/home/app-launch.cjs
+      - name: Install packaging dependencies
+        run: python3 -m pip install cryptography uv==0.12.16
 
       - name: Build
         run: REPO="$GITHUB_REPOSITORY" sh tools/release/build.sh

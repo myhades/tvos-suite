@@ -118,9 +118,9 @@ class Host(QObject):
 
     @pyqtSlot(str, str)
     def downloadAerial(self, asset_id, request):
-        folder = ROOT / 'app' / 'screensaver'
+        folder = ROOT / 'app' / 'screensaver' / 'aerials'
         QProcess.startDetached(sys.executable, [str(folder / 'download.py'), asset_id, request,
-                               str(folder / 'aerials.json'), str(CACHE / 'screensaver' / 'aerials')])
+                               str(folder / 'catalog.json'), str(CACHE / 'screensaver' / 'aerials')])
 
     @pyqtSlot(result="QVariantMap")
     def readIcons(self):
@@ -142,11 +142,11 @@ class Host(QObject):
 
 
 def main():
-    from preview_snoopy import SnoopyPreview
+    from preview_snoopy_library import SnoopyPreview
     from preview_probe import PreviewFeed
     qmlRegisterType(PreviewFeed, 'TvosSuite.Preview', 1, 0, 'PreviewFeed')
-    from preview_scene_video import SceneVideo
-    from preview_video import AerialVideo
+    from preview_snoopy_player import SceneVideo
+    from preview_aerial import AerialVideo
     qmlRegisterType(SceneVideo, 'TvosSuite.Preview', 1, 0, 'SceneVideo')
     qmlRegisterType(AerialVideo, 'TvosSuite.Preview', 1, 0, 'AerialVideo')
     snapshot = load_snapshot()
@@ -161,17 +161,26 @@ def main():
     snapshot["cameraStream"] = os.environ.get("TVOS_SUITE_PREVIEW_CAMERA_STREAM", "")
     snapshot["doorbellImage"] = door_image.resolve().as_uri() if door_image.is_file() else ""
     snapshot["focus"] = os.environ.pop("TVOS_SUITE_PREVIEW_FOCUS", "")
+    setup = "--oobe" in sys.argv
+    if setup:
+        # Keep PyQt video paint callbacks on the GUI thread while pages load.
+        os.environ["QSG_RENDER_LOOP"] = "basic"
     QGuiApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QGuiApplication(sys.argv)
     app.setWindowIcon(QIcon(str(ROOT / 'assets/ui/launcher/app-icon-large.png')))
     app.setOrganizationName("tvos-suite")
     app.setApplicationName("Desktop Preview")
+    if setup:
+        from preview_setup_video import SetupVideo
+
+        qmlRegisterType(SetupVideo, "TvosSuite.Preview", 1, 0, "SetupVideo")
+        movie = next((CACHE / "setup").glob("SDR_ann0120_*.mov"), None)
     companion_address = ""
-    if "--home-assistant" in sys.argv:
+    if not setup and "--home-assistant" in sys.argv:
         sys.path.insert(0, str(ROOT / "app/platform/webos"))
-        from ha_bridge import Bridge
-        bridge = Bridge(CACHE / "ha-companion", "tvOS Suite Preview")
+        from launcher_service import LauncherService
+        bridge = LauncherService(CACHE / "ha-companion", "tvOS Suite Preview")
         app.aboutToQuit.connect(bridge.close)
         companion_address = f"http://127.0.0.1:{bridge.local_port}"
     engine = QQmlApplicationEngine()
@@ -181,7 +190,11 @@ def main():
     sounds = NavigationSounds(ROOT / "assets/sounds")
     app.aboutToQuit.connect(sounds.close)
     engine.rootContext().setContextProperty("previewNavigationSounds", sounds)
-    engine.setOfflineStoragePath(str(CACHE / "local-state" / snapshot["id"]))
+    if setup:
+        engine.rootContext().setContextProperty("setupMovie", movie.as_uri() if movie else "")
+        engine.setOfflineStoragePath(str(CACHE / "setup" / "state"))
+    else:
+        engine.setOfflineStoragePath(str(CACHE / "local-state" / snapshot["id"]))
     snoopy = SnoopyPreview(CACHE / "screensaver")
     app.aboutToQuit.connect(snoopy.shutdown)
     engine.rootContext().setContextProperty("previewSnoopy", snoopy)

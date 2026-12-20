@@ -9,7 +9,7 @@ Item {
     Image {
         id: keyArtwork
         visible: false
-        source: RemoteButtons.hintSource('expandDoorbell', keyHint.preference)
+        source: RemoteArtwork.hintSource('expandDoorbell', keyHint.preference)
         smooth: true
     }
     ShaderEffect {

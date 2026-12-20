@@ -11,21 +11,47 @@ from urllib.request import Request, urlopen
 import zlib
 
 
-URL = "https://drive.usercontent.google.com/download?id=1B_t-nTzcEh4eA7Je0r_kR3xD5sc1Os0m&export=download&confirm=t"
-PACK_SIZE = 8886805238
-PATTERN_URL = ("https://raw.githubusercontent.com/dingdangnao/Snoopy-Screensaver/"
-               "5e04fa9224f523f4df002d0cb29cf1e0401b9ccf/Resources/halftone_pattern.png")
-PACK = json.loads(Path(__file__).with_name("snoopy-pack.json").read_text(encoding="utf8"))
+SOURCE = json.loads(Path(__file__).with_name("source.json").read_bytes())
+CATALOG = Path("/var/lib/tvos-suite/screensaver/resources.json")
+PACK = json.loads(Path(__file__).with_name("pack.json").read_text(encoding="utf8"))
 
 
 GROUPS = {"theater": PACK["films"], "extra": json.loads(
-    Path(__file__).with_name("snoopy-extra.json").read_text(encoding="utf8"))}
+    Path(__file__).with_name("extra.json").read_text(encoding="utf8"))}
 PACKAGE_KEYS = ("base", *GROUPS)
 
-def package_files(key):
+BUNDLED = {"source": SOURCE, "base": PACK["base"], **GROUPS}
+
+
+def current():
+    # Keep one immutable snapshot for the entire transfer, even across a refresh.
+    try:
+        doc = json.loads(CATALOG.read_bytes())
+        if doc["format"] == 1 and doc["id"] == "com.myhades.tvossuite.screensavers":
+            index = doc["snoopy"]
+            if all(isinstance(index[k], dict) and index[k] for k in BUNDLED):
+                return index
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return BUNDLED
+
+
+def installed_index(cache, key):
+    # A new upstream layout must not invalidate previously installed originals.
+    try:
+        rows = json.loads((assets(cache, key) / ".index.json").read_bytes())
+        if isinstance(rows, dict) and rows:
+            return rows
+    except (OSError, ValueError):
+        pass
+    return BUNDLED[key]
+
+
+def package_files(key, rows=None):
+    rows = BUNDLED[key] if rows is None else rows
     if key == "base":
-        return PACK["base"]
-    return {name: member for film in GROUPS[key].values() for name, member in film["files"].items()}
+        return rows
+    return {name: member for film in rows.values() for name, member in film["files"].items()}
 
 
 def assets(cache, key):
@@ -42,14 +68,14 @@ def has_files(folder, files):
 
 def ready(cache, key):
     folder = assets(cache, key)
-    return (key != "base" or (folder/"halftone.png").is_file()) and has_files(folder, package_files(key))
+    return (key != "base" or (folder/"halftone.png").is_file()) and has_files(folder, package_files(key, installed_index(cache, key)))
 
 
 def playable_movies(cache):
     return [(folder, title, film)
-            for key, films in GROUPS.items()
+            for key in GROUPS
             for folder in (assets(cache, key),)
-            for title, film in films.items() if has_files(folder, film["files"])]
+            for title, film in installed_index(cache, key).items() if has_files(folder, film["files"])]
 
 
 def size_of(folder):
@@ -64,20 +90,21 @@ def size_of(folder):
 
 
 @contextmanager
-def archive_range(start, end, archive):
-    if archive is not None and archive.is_file() and archive.stat().st_size == PACK_SIZE:
+def archive_range(start, end, archive, source=SOURCE):
+    size = source["size"]
+    if archive is not None and archive.is_file() and archive.stat().st_size == size:
         with archive.open("rb") as stream:
             stream.seek(start)
             yield stream
         return
-    request = Request(URL,headers={"Range":f"bytes={start}-{end-1}","Accept-Encoding":"identity"})
+    request = Request(source["url"],headers={"Range":f"bytes={start}-{end-1}","Accept-Encoding":"identity"})
     with urlopen(request,timeout=25) as response:
-        if response.status != 206 or response.headers.get("Content-Range") != f"bytes {start}-{end-1}/{PACK_SIZE}":
+        if response.status != 206 or response.headers.get("Content-Range") != f"bytes {start}-{end-1}/{size}":
             raise ValueError("Unexpected upstream archive version or range")
         yield response
 
 
-def download(files, stage, stop, progress, archive=None):
+def download(files, stage, stop, progress, archive=None, source=SOURCE):
     entries = sorted(files.items(), key=lambda item:item[1][0])
     groups = []
     for name, member in entries:
@@ -94,7 +121,7 @@ def download(files, stage, stop, progress, archive=None):
     for start,end,group in groups:
         if stop.is_set():
             raise InterruptedError
-        with archive_range(start, end, archive) as response:
+        with archive_range(start, end, archive, source) as response:
             pos = start
             for name,(header,compressed,size,checksum,method) in group:
                 response.read(header-pos)
@@ -157,7 +184,9 @@ def install(cache, key, stop, progress, writer, archive=None):
             raise ValueError("Install the base pack first")
         if ready(cache, key):
             return
-        files = package_files(key)
+        index = current()
+        source = index["source"]
+        files = package_files(key, index[key])
         if shutil.disk_usage(cache).free < sum(m[2] for m in files.values()) + 4_000_000:
             raise OSError(errno.ENOSPC, "Not enough storage")
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -166,11 +195,12 @@ def install(cache, key, stop, progress, writer, archive=None):
         with tempfile.TemporaryDirectory(dir=cache, prefix=f".stage-{key}-") as tmp:
             stage = Path(tmp)/"package"
             stage.mkdir()
-            download(files, stage, stop, progress, archive)
+            download(files, stage, stop, progress, archive, source)
+            (stage/".index.json").write_text(json.dumps(index[key]), encoding="utf-8")
             if key == "base":
-                with urlopen(PATTERN_URL, timeout=20) as response:
-                    pattern = response.read(37898)
-                if sha256(pattern).hexdigest() != "bc74182af43cf7c3eb8e396960fec5b64bfad8d7d0d2f1bf2c65eb82068e7f08":
+                with urlopen(source["pattern"], timeout=20) as response:
+                    pattern = response.read(1024 * 1024 + 1)
+                if sha256(pattern).hexdigest() != source["patternSha256"]:
                     raise ValueError("Invalid halftone artwork")
                 (stage/"halftone.png").write_bytes(pattern)
             if stop.is_set():
@@ -197,12 +227,13 @@ def remove(cache, key):
             shutil.rmtree(path)
 
 
-def package_state(cache, key, busy, deleting):
+def package_state(cache, key, busy, deleting, index=None):
+    index = index or current()
     used = size_of(assets(cache, key))
     if busy:
         used += sum(size_of(stage) for stage in cache.glob(f".stage-{key}-*"))
     return dict(ready=ready(cache, key), usedMB=used/1e6,
-                sizeMB=sum(m[2] for m in package_files(key).values())/1e6,
+                sizeMB=sum(m[2] for m in package_files(key, index[key]).values())/1e6,
                 busy=busy, deleting=deleting)
 
 

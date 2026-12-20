@@ -1,4 +1,6 @@
 import QtQuick 2.9
+import "../audio"
+import "../notifications"
 import "../ui"
 
 // Visual children attach directly to their destination so their z order with
@@ -58,7 +60,7 @@ Item {
         anchors.fill: parent
         z: 105
     }
-    NativeNotice {
+    NotificationHost {
         id: notice
         cameraHost: host.cameraHost
         buttonHint: host.buttonHint

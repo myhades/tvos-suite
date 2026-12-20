@@ -11,14 +11,49 @@ import "../../app/data/HomeAppearance.js" as HomeAppearance
    steps run in order, then the preview quits. */
 Window {
     id: win
+    readonly property bool setupPreview: typeof setupMovie !== "undefined"
+    property bool settingUp: setupPreview
+    readonly property string setupStep: setupLoader.item ? setupLoader.item.currentStep : ""
+    property var setupChoices: null
+    function enterHome(choices) {
+        setupChoices=choices;
+        var prefs=choices.restored ? Object.assign({},snapshot.state.prefs || {}) : {};
+        prefs.uiLanguage=choices.language;
+        prefs.tmdbRegion=choices.region;
+        Store.set("prefs",prefs);
+        Store.set("remoteButtons",{home:{enabled:choices.overrideHome}});
+        player.active=true;
+        settingUp=false;
+        home.forceActiveFocus();
+    }
+    function restartSetup() {
+        if (!setupPreview) return;
+        player.active=false;
+        setupChoices=null;
+        setupLoader.active=false;
+        settingUp=true;
+        setupLoader.active=true;
+    }
+    Shortcut {sequence:"F1"; enabled:win.setupPreview; onActivated:win.restartSetup()}
+    Loader {
+        id:setupLoader
+        anchors.fill:parent; z:500
+        active:win.setupPreview
+        source:active ? "PreviewSetup.qml" : ""
+        focus:win.settingUp
+        opacity:win.settingUp ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration:380; easing.type:Easing.InOutSine } }
+        onOpacityChanged:if (!opacity && !win.settingUp) active=false
+        onLoaded: { item.finished.connect(win.enterHome); item.forceActiveFocus(); }
+    }
     readonly property bool scripted: Qt.application.arguments.some(function(a) { return a.indexOf('--steps=') === 0; })
     readonly property real targetWidth: 2560 / Screen.devicePixelRatio
     readonly property real windowedWidth: Math.min(targetWidth, Screen.desktopAvailableWidth - 32, (Screen.desktopAvailableHeight - 72) * 16 / 9)
     width: snapshot ? windowedWidth : 960
     height: snapshot ? windowedWidth * 9 / 16 : 540
-    visibility: snapshot && !scripted && Qt.application.arguments.indexOf('--windowed') < 0 ? Window.FullScreen : Window.Windowed
+    visible: true
     color: 'black'
-    title: 'tvos-suite - Local Preview (' + captureWidth + '×' + captureWidth*45/28 + ', ' + captureHz + ' Hz)'
+    title: settingUp ? "tvOS Suite · Setup" + (setupLoader.item && setupLoader.item.sampleBackup ? " · Backup" : "") : 'tvos-suite - Local Preview (' + captureWidth + '×' + captureWidth*45/28 + ', ' + captureHz + ' Hz)'
     readonly property var snapshot: typeof tvSnapshot === 'undefined' ? null : tvSnapshot
     readonly property var home: player.item
     // F4 compares the current Home artwork as if it belonged to an external application.
@@ -43,7 +78,7 @@ Window {
         if (home.externalCenter || home.centerShade>0) home.toggleControlCenter();
         else home.shellWindow.present();
     } }
-    Shortcut { sequence: "F5"; enabled: !!win.snapshot; onActivated: previewHost.reload(home && home.apps[home.selected] ? home.apps[home.selected].id : '') }
+    Shortcut { sequence: "F5"; enabled: !!win.snapshot && !win.settingUp; onActivated: previewHost.reload(home && home.apps[home.selected] ? home.apps[home.selected].id : '') }
     Shortcut { sequence: "F6"; onActivated: if (home && home.away) win.returnFromDemo(); else win.previewLaunch() }
     Shortcut {
         sequence: "Shift+F12"
@@ -219,7 +254,7 @@ Window {
         y: widthLimited ? (win.height - height * scale) / 2 : 0
         clip: true
         scale: widthLimited ? win.width / width : win.height / height
-        focus: true
+        focus: !win.settingUp
         sourceComponent: Component {
             Home {
                 id: launcher
@@ -244,10 +279,15 @@ Window {
                 version: win.snapshot ? win.snapshot.version : 'preview'
                 previewBuild: win.snapshot ? win.snapshot.build : '—'
                 companionAddress: typeof previewCompanionAddress === 'undefined' ? "" : previewCompanionAddress
-                fallbackCameraImage: win.snapshot && win.snapshot.doorbellImage || ""
-                previewCameras: win.sampleCameras(win.manyCameras ? Math.max(0,9-companionCameras.length) : 1)
-                fallbackCameraStream: win.snapshot && win.snapshot.cameraStream || ""
-                cameraPlayer: Qt.platform.os==="windows" ? Qt.resolvedUrl("PreviewCamera.qml") : Qt.resolvedUrl("../../app/controlcenter/CameraVideo.qml")
+                previewAdapter: PreviewAdapter {
+                    host: launcher
+                    privacy:!!(win.setupChoices && win.setupChoices.privacy)
+                    readIcons: win.snapshot ? function() { return previewHost.readIcons(); } : null
+                    cameraImage: win.snapshot && win.snapshot.doorbellImage || ""
+                    cameras: win.sampleCameras(win.manyCameras ? Math.max(0,9-launcher.companionCameras.length) : 1)
+                    cameraStream: win.snapshot && win.snapshot.cameraStream || ""
+                }
+                cameraPlayer: Qt.platform.os==="windows" ? Qt.resolvedUrl("PreviewCamera.qml") : Qt.resolvedUrl("../../app/camera/CameraPlayer.qml")
                 launchParams: ({ focus: win.snapshot && win.snapshot.focus || '',
                                  activateType: Qt.application.arguments.indexOf('--control-center') >= 0 ? 'controlCenter' :
                                                Qt.application.arguments.indexOf('--settings') >= 0 ? 'settings' : '' })
@@ -259,11 +299,10 @@ Window {
                 previewReturn: win.returnFromDemo
                 onPreviewReloadRequested: previewHost.reload(home.apps[home.selected] ? home.apps[home.selected].id : '')
                 watchInventory: false
-                loadPreviewIcons: win.snapshot ? function () { return previewHost.readIcons(); } : null
                 installed: win.snapshot ? win.snapshot.installed : null
                 shelfOverrides: win.snapshot && win.snapshot.shelfOverrides || ({})
                 shelfFeedFile: win.snapshot && win.snapshot.shelfFeedFile || ''
-                aerialPlayer: win.snapshot && Qt.platform.os==='windows' ? Qt.resolvedUrl('PreviewAerial.qml') : Qt.resolvedUrl('../../app/screensaver/AerialPlayer.qml')
+                aerialPlayer: win.snapshot && Qt.platform.os==='windows' ? Qt.resolvedUrl('PreviewAerial.qml') : Qt.resolvedUrl('../../app/screensaver/aerials/AerialPlayer.qml')
                 snoopyPlayer: Qt.resolvedUrl('PreviewAerial.qml')
                 snoopySource: typeof previewSnoopy !== 'undefined' ? previewSnoopy : null
                 saverDirectory: Qt.resolvedUrl('../../.preview/screensaver')
@@ -342,6 +381,7 @@ Window {
         }
     }
     Component.onCompleted: {
+        if (snapshot && !setupPreview && !scripted && Qt.application.arguments.indexOf('--windowed') < 0) showFullScreen();
         if (snapshot) {
             Cat.DATA_DIR = snapshot.dataPath;
             Cat.INPUT_ICON_DIR = snapshot.dataPath + '/lg-inputs/light';
@@ -354,7 +394,7 @@ Window {
             if (Store.get('previewMediaRoot', '') !== snapshot.mediaRoot)
                 Store.set('previewMediaRoot', snapshot.mediaRoot);
         }
-        player.active = true;
+        player.active = !settingUp;
         var env = Qt.application.arguments.filter(function (a) { return a.indexOf('--steps=') === 0; })[0];
         if (env) { steps = env.slice(8).split(' ').filter(function (s) { return s; }); runner.start(); }
     }

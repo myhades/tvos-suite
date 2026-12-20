@@ -36,7 +36,7 @@ open(os.path.join(dist, 'description.html'), 'w').write(f"""<h1>tvos-suite {vers
 <p>{desc} Dock, app grid, Liquid Glass, a Top Shelf with each app's splash or popular shows from TMDB (your own API
 key), Settings, and Home-button takeover. Requires root (Homebrew Channel).</p>
 <p>After installing, run <code>python3 /media/developer/apps/usr/palm/applications/{app_id}/bootstrap/lifecycle.py install-local</code>
-as root to make tvos-suite the Home app. See <a href="https://github.com/{repo}">github.com/{repo}</a>.</p>
+as root to initialize tvOS Suite. See <a href="https://github.com/{repo}">github.com/{repo}</a>.</p>
 <p>This product uses the TMDB API but is not endorsed or certified by TMDB. Not affiliated with LG or Apple.</p>
 """)
 PY

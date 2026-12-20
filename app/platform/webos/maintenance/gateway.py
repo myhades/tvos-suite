@@ -8,8 +8,13 @@ import time
 from pathlib import Path
 
 ACTIONS = {
+    "setup-save",
+    "setup-finish",
     "clear",
+    "restart-device",
+    "power-off",
     "reset",
+    "restart-launcher",
     "restore",
     "uninstall",
     "export",
@@ -41,6 +46,7 @@ def dispatch(bridge, path, data):
     cmd = [sys.executable, "-B", str(Path(__file__).with_name("service.py"))]
     if action in (
         "reset",
+        "restart-launcher",
         "import",
         "uninstall",
         "restore",

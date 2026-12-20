@@ -6,11 +6,21 @@ Use `python tools/device/dev.py COMMAND` from the repository. Device commands us
 
 1. Run `build`. This builds and verifies the IPK locally. Install the matching base IPK through Homebrew Channel on a new TV. An existing installation with the same ID and package version can be adopted in place.
 2. Run `status` and `plan`. Check the foreground app, change list and transfer size. Schedule an interruption before continuing.
-3. Run `install`. This updates the runtime, tests Home and selects it. Run `verify` to compare the live files with the installed manifest.
+3. Run `install`. This verifies the first frame and leaves the existing Home selected during initial setup. Run `verify` to compare the live files with the installed manifest.
 
 A fresh installation can also start on the TV with `python3 /media/developer/apps/usr/palm/applications/com.myhades.tvossuite/bootstrap/lifecycle.py install-local`. Installation and updates of the core are independent of any AirPlay runtime.
 
-The installer and repair command reconcile the public QML service role before launching the UI. The six webOSbrew startup scripts live in `tools/device/hooks/`. The lifecycle manager owns their installation and removal. The shell entry point only starts the selected Home session.
+The installer and repair command reconcile the public QML service role before launching the UI. The build generates webOSbrew service hooks from the registry in `tools/device/lifecycle.py`. Recovery and privacy use separate one-shot scripts in `tools/device/hooks/`. Home Core and Shell run only when tvOS Suite is selected as Home. The maintenance scheduler runs independently of that choice. A missing Magic Remote leaves input to webOS.
+
+## First-run interface
+
+Call home.setup.load(callback) and read status when ready is true. The first frame can precede installation completion. Reload after installation before accepting changes. The controller opens no view and stores preview state only in memory.
+
+- save(step, useHome, callback) stores a page identifier and the pending Home choice. Use lowercase letters, digits and hyphens, beginning with a letter, up to 48 characters.
+- restore(file, password, resumeStep, callback) reuses the backup importer. A successful import restarts the app with imported set and resumes at the supplied step. Offer only files in status.backups.
+- setAutomatic(enabled, callback) changes the existing update preference. Use the existing Home preferences, remote mappings, privacy and companion controls for other choices.
+- finish(useHome, callback) commits the choice after checking the Home session. On failure the new selection is undone. Callbacks receive success and an error string. Re-read state after a lost reply.
+- The checkpoint is local to the device. Reset clears it. Ordinary updates and backup transfers leave it alone.
 
 ## Updates
 
@@ -19,7 +29,7 @@ The installer and repair command reconcile the public QML service role before la
 | `plan` | Compare the local build against the actual device files. |
 | `deploy` | Transfer changes and activate immediately. This opens Home. |
 | `deploy --stage` | Upload and validate only. Use `activate` later or `cancel` to discard. |
-| `deploy --on-standby` | Queue a managed Home update for the next eligible power transition. |
+| `deploy --on-standby` | Queue a launcher update for the next eligible power transition. |
 | `status` | Inspect the installed, staged and trial states and running services. |
 | `verify` | Check the installed files independently of the current checkout. |
 | `repair` | Reconcile the runtime and recheck the QML service registration even if the files match. |
@@ -33,6 +43,8 @@ The app and assets keep stable paths. The build identifier combines the source r
 ## Removal
 
 `disable` restores the previous Home selection and retains the installation. Use `install` to enable it again. `uninstall --confirm` first verifies the replacement Home can open, then stops the suite, removes the IPK and cleans up managed helpers. It permanently deletes suite settings, pairings, credentials, caches, managed media and optional components. Personal photos, exported backups and system privacy preferences are left alone.
+
+If removal was interrupted, repeat the same uninstall command. A pending removal blocks updates. The worker checks audio restoration before discarding the adapter and verifies ownership of any remaining Luna registration files.
 
 ## Optional AirPlay output
 
@@ -89,4 +101,21 @@ Keep the Ed25519 private key outside the checkout and store an encrypted backup 
 
 Software Updates verifies the catalog against the bundled public key. It uses fixed release URLs and verifies the byte length and SHA-256 before staging. The first IPK must come from a trusted source. AirPlay and icon updates use the same signed catalog. Cancellation stops a download before installation begins.
 
-Automatic updates default to off. When enabled the Home service checks after startup and at most once per day following a successful check, retrying failures hourly while awake. It stages a newer runtime and waits for standby. Turning the switch off discards only an automatically queued deployment. Manual software updates restart the launcher.
+Automatic updates default to off. When enabled the maintenance scheduler checks after startup and at most once per local night (20:00–06:00), including failed attempts. It stages a newer runtime and waits for standby. Turning the switch off discards only an automatically queued deployment. Manual software updates restart the launcher.
+
+## Screen saver catalogs
+
+The screen saver catalog is independent of the launcher version. Edit `app/screensaver/aerials/catalog.json`
+or the Snoopy `source.json`, `pack.json` and `extra.json` together when the upstream archive changes.
+Keep the archive size, ZIP member offsets and checksums from the same immutable snapshot.
+Run `python3 tools/release/screen_resources.py validate` before committing.
+
+On main, changes to those files trigger a preflight and publish one signed `resources.json` to
+the `screensaver-catalog` prerelease. Manual dispatch checks only unless Publish is selected.
+The weekly Tuesday check also probes App Store parsing and the public Spotify and TMDB endpoints.
+A successful API probe does not establish access to a user's account. No movie files are published.
+
+The inventory service checks independently of software updates, at most once per 24 hours.
+A verified newer revision replaces the last catalog atomically. The bundled catalog is the offline default.
+New downloads use one index throughout each transfer. Existing Snoopy installations keep their file metadata
+and are not redownloaded. Reopen the Aerials chooser to reload a changed catalog.

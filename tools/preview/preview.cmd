@@ -2,7 +2,7 @@
 setlocal
 cd /d "%~dp0..\.."
 if not exist ".preview\current.txt" (
-    python tools\preview\sync-preview.py
+    python tools\preview\preview_sync.py
     if errorlevel 1 goto failed
 )
 if /i "%~1"=="--home-assistant" (

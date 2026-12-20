@@ -2,6 +2,7 @@
 
 import base64
 import ctypes as c
+import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -12,7 +13,7 @@ import time
 from urllib.request import urlopen
 import zipfile
 
-from openssl_archive import library
+from backup_crypto import library
 
 BASE = "https://github.com/myhades/tvos-suite/releases"
 PUBLIC = Path(__file__).with_name("release.pub")
@@ -183,6 +184,7 @@ def stage_archive(tv, doc, path, icons, automatic):
                 "Invalid runtime",
             )
             bootstrap = z.read("lifecycle.py")
+            tv.require(tv.digest(bootstrap) == manifest["managerSha256"], "Unexpected updater")
             compile(bootstrap, "lifecycle.py", "exec")
         changes = tv.plan(manifest)
         if icons:
@@ -235,7 +237,14 @@ def stage_archive(tv, doc, path, icons, automatic):
 
 def last_check(tv):
     record = tv.read(tv.STATE / "last-check.json")
-    return record.get("checkedAt", record.get("time", 0))
+    return record.get("checkedAt", 0)
+
+
+def night(stamp):
+    local = datetime.datetime.fromtimestamp(stamp)
+    if 6 <= local.hour < 20:
+        return None
+    return (local - datetime.timedelta(hours=6)).date().isoformat()
 
 
 def perform(tv, req):
@@ -254,11 +263,16 @@ def perform(tv, req):
         return {"automatic": pref.exists()}
     tv.require(active and not tv.JOURNAL.exists(), "No stable installation")
     automatic = op == "automatic"
-    if automatic and (not pref.exists() or pending or not tv.SELECTION.exists()):
+    if automatic and (not pref.exists() or pending):
         return {}
     last = tv.STATE / "last-check.json"
-    if automatic and 0 <= time.time() - tv.read(last).get("time", 0) < 86400:
-        return {}
+    if automatic:
+        tonight = night(time.time())
+        previous = tv.read(last)
+        if not tonight or previous.get("night") == tonight:
+            return {}
+        # Consume this night's attempt even if DNS, verification or download fails.
+        tv.save(last, {**previous, "night": tonight})
     if op in ("check", "update") and pending.get("automatic"):
         if op == "check":
             return {
@@ -277,13 +291,12 @@ def perform(tv, req):
     progress(tv, token, 0)
     doc = latest(tv)
     release = version(doc["version"])
+    tv.save(tv.STATE / "airplay-release.json", doc["files"]["airplay.zip"])
     current = version(active["version"])
     if automatic or op == "check":
         # The displayed check time is independent of the automatic retry schedule.
         stamp = time.time()
-        record = {"checkedAt": stamp, "time": tv.read(last).get("time", 0)}
-        if automatic and release <= current:
-            record["time"] = stamp
+        record = {**tv.read(last), "checkedAt": stamp}
         tv.save(last, record)
         if not automatic:
             return {
@@ -311,13 +324,14 @@ def perform(tv, req):
         path = Path(directory) / name
         fetch(tv, doc, name, path, token)
         if op == "download":
-            import component_manager
+            import airplay_manager
 
             with path.open("rb") as stream:
-                return component_manager.perform(
+                return airplay_manager.perform(
                     tv,
                     {
                         "operation": "install-package",
+                        "version": doc["version"],
                         "stream": stream,
                         **doc["files"][name],
                     },

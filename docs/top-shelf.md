@@ -44,7 +44,13 @@ The observed counts are lower bounds on what Home can present. See Apple's [Top 
 
 ## Sources
 
-The installed inventory watcher also runs `app/shelf/providers.py` approximately every five minutes. It reads the six supported webOS launch points with the existing root helper, writes `/var/lib/tvos-suite/shelf-content.json` by atomic replacement and restricts access to the launcher's reader group. A successful empty response clears that source. A transient failure may reuse the same provider's previous result for up to one hour. An authorization failure discards its previous result. The snapshot contains personalized titles and may contain signed launch parameters. Keep it private.
+The inventory watcher runs `app/shelf/providers.py` approximately every five minutes. It coordinates the providers, handles HTTPS JSON requests, and publishes the cache atomically in `/var/lib/tvos-suite/shelf-content.json`. The snapshot contains personalized titles and may contain signed launch parameters. Keep it private.
+
+- `provider_webos.py` reads native content cards and normalizes app launch actions.
+- `provider_spotify.py` handles authorization refresh and library sections.
+- `provider_kodi.py` reads the active media library. The foreground watcher invokes it separately with `--play` for a pending playback request.
+
+When a refresh fails, the same source can reuse its last successful result for the configured retention period (seven days by default). Changing the source identity invalidates the previous result.
 
 Native film and TV recommendations supply the order, identity hints and launch action. The displayed title, overview, artwork and metadata come from TMDB after a verified match. The matcher checks movie versus series, release or season year, localized titles, translations and aliases. Ambiguous titles and titles without a backdrop are skipped. A sectioned shelf presents up to eight distinct matches per group and up to four nonempty groups. Inset shelves show up to four banners. The carousel shows up to ten items. The caps never require padding. Music and YouTube clips retain provider artwork.
 
@@ -79,8 +85,8 @@ Spotify API references: [Track history](https://developer.spotify.com/documentat
 With an existing private desktop snapshot, run either command from the repository root:
 
 ```sh
-python tools/preview/spotify_preview.py --ha-ssh YOUR_HA_SSH_HOST
-python tools/preview/spotify_preview.py --client-id YOUR_SPOTIFY_CLIENT_ID
+python tools/preview/preview_spotify.py --ha-ssh YOUR_HA_SSH_HOST
+python tools/preview/preview_spotify.py --client-id YOUR_SPOTIFY_CLIENT_ID
 ```
 
 The SSH option is a local testing convenience for a Home Assistant host with Python 3 and one enabled Spotify integration. It reads that integration’s current access token on the host and returns only shelf data. Home Assistant retains its refresh token and handles renewal. With multiple accounts configured in Home Assistant, use the browser option to choose an account.
@@ -94,7 +100,7 @@ For a separately provisioned device, `spotify-library` selects all three section
 For desktop development with an existing private preview snapshot:
 
 ```sh
-python tools/preview/shelf_cache.py
+python tools/preview/preview_shelf_cache.py
 uv run --script tools/preview/preview.py
 ```
 

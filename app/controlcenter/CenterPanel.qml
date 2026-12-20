@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import "../audio"
 import "../ui"
 import "CenterMotion.js" as Motion
 

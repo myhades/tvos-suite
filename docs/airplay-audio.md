@@ -22,7 +22,7 @@
 
 ## LG C5 直连验证（2026-12-15）
 
-电视端运行 components/airplay/airplay.py，默认直接通过 mDNS 查找 RAOP 接收端，--list 只列出设备。airplay_tv.py 使用系统 python3 执行本机采集和音频选择请求，--data 指定状态与套接字目录。两个进程间通过本地管道通信，只有 LG 和接收端之间传输网络音频。安装组件后，电视唤醒时在后台发现设备，待机时停止。不增加开机服务。
+电视端运行 components/airplay/sender.py，默认直接通过 mDNS 查找 RAOP 接收端，--list 只列出设备。bridge.py 使用系统 python3 执行本机采集和音频选择请求，--data 指定状态与套接字目录。两个进程间通过本地管道通信，只有 LG 和接收端之间传输网络音频。安装组件后，电视唤醒时在后台发现设备，待机时停止。不增加开机服务。
 
 C5 的系统 Python 3.12 是 32 位，内核支持 AArch64。实测发送端使用临时独立的 CPython 3.12.12 aarch64 GNU 运行时、libgcc_s.so.1、pyatv 0.18.0 和 srptools 1.0.1。由 /usr/lib64/ld-linux-aarch64.so.1 指定运行时库路径，未修改系统库。部署使用 /mnt/lg/appstore/tvos-suite-airplay，系统 Python 仅负责 ALSA 采集与本机控制。
 
@@ -44,12 +44,12 @@ LG 浏览器播放本地 12 秒 H.264/AAC 测试片，含间隔 1 秒的短噪�
 在开发电脑的仓库内运行以下命令。读取状态不会创建会话。切换偏置和缓冲后重新勾选接收端。ARC 步数对正在同播的会话生效，退出后恢复，默认 0。预设不会改变 ARC 步数。
 
 ```sh
-python components/airplay/tune-lg.py
-python components/airplay/tune-lg.py --preset live
-python components/airplay/tune-lg.py --preset fast
-python components/airplay/tune-lg.py --latency-ms 300 --buffer-ms 40
-python components/airplay/tune-lg.py --arc-steps 10
-python components/airplay/tune-lg.py --reset
+python components/airplay/tune.py
+python components/airplay/tune.py --preset live
+python components/airplay/tune.py --preset fast
+python components/airplay/tune.py --latency-ms 300 --buffer-ms 40
+python components/airplay/tune.py --arc-steps 10
+python components/airplay/tune.py --reset
 ```
 
 | 预设 | 时钟偏置 ms | 首包缓冲目标 ms |
@@ -82,9 +82,9 @@ Sony 单独播放时一侧通道两组平均峰都在采集开始后约 912 ms�
 
 ## C5 视频补偿
 
-airplay_video.py 与 airplay_tv.py、airplay_timing.py 一起部署。只支持能确认归属的单路 Starfish 主画面 VDEC 输出，包括 Kodi 应用内的 Starfish 渲染器。通过 LG 的 VO 时间偏移控制调整当前视频实例，读取 /proc/lxvo 的原值，使用短时设备句柄完成写入。无对应接口、多个输出、HDMI 和不能确认归属的播放器跳过。播放器重设为原值时最多重试三次，遇到其他偏移值就停止干预。退出同播时只恢复本次控制的偏移。
+video.py 与 bridge.py、timing.py 一起部署。只支持能确认归属的单路 Starfish 主画面 VDEC 输出，包括 Kodi 应用内的 Starfish 渲染器。通过 LG 的 VO 时间偏移控制调整当前视频实例，读取 /proc/lxvo 的原值，使用短时设备句柄完成写入。无对应接口、多个输出、HDMI 和不能确认归属的播放器跳过。播放器重设为原值时最多重试三次，遇到其他偏移值就停止干预。退出同播时只恢复本次控制的偏移。
 
-本地同播使用实际增加的音频档数乘以 5 ms。只播 AirPlay 时保留原本的输出路径作为估计基准。运行 python components/airplay/tune-lg.py 可查看请求的补偿量和当前 VO 偏移。不要把 VO 原有的 400 ms 算作新增延迟。
+本地同播使用实际增加的音频档数乘以 5 ms。只播 AirPlay 时保留原本的输出路径作为估计基准。运行 python components/airplay/tune.py 可查看请求的补偿量和当前 VO 偏移。不要把 VO 原有的 400 ms 算作新增延迟。
 
 LG 浏览器 30 fps H.264 静音测试片，比较主视频 PTS 与单调时钟的变化。内置扬声器同播目标 230 ms，稳定后测得 230.1 ms。回音壁同播目标 75 ms，测得 70–73.5 ms。仅 HomePod 目标 100 ms，测得 98.5 ms。重新启用回音壁目标 100 ms，测得 96 ms。断开后偏移回到 400 ms，实测相对基线 −1.5 ms。恢复时视频需追赶时间线，两次测试分别跳过 7 帧和 3 帧。这些测量只覆盖呈现时间戳，没有测量面板发光到实际出声的绝对差值。
 

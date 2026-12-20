@@ -10,7 +10,7 @@ F6 opens the focused tile in the local preview. Settings uses its live interface
 
 Initial setup requires Python 3.12+, uv and the Git setting `tvos-suite.tv` (for example, `git config --local tvos-suite.tv root@YOUR_TV`). To refresh the snapshot:
 
-    python tools/preview/sync-preview.py
+    python tools/preview/preview_sync.py
 
 Sync reads the TV and downloads the images in its TMDB recommendation cache for offline use. A native or custom Top Shelf can reference network images. Local layout and settings changes persist within each snapshot. Private data under .preview stays outside Git and the IPK. See the [Top Shelf provider format and preview options](top-shelf.md).
 
@@ -81,7 +81,7 @@ Requires Python, Git, Node.js and npm on the laptop. The first build downloads t
 
 General → Language & Region → Language follows the TV by default. English, German, Simplified Chinese and Traditional Chinese are available. Top Shelf uses the launcher language and the region selected under General. Its display settings are grouped under Apps. Translate launcher strings in `app/data/Messages.js` and keep application IDs, names and user-entered text as data.
 
-Use `UiText` for labels and `UiTextInput` for editable text. They share the same four bundled weights on the TV and in the preview. Qt uses SF Pro Display for Latin letters and digits and the regional Shelf UI face for Han characters, including dynamic titles and application names. Adding a translation does not require regenerating a font. Run `uv run --with PyQt5==5.15.11 python tests/settings/settings-fonts.py` to check coverage and actual glyph selection.
+Use `UiText` for labels and `UiTextInput` for editable text. They share the same four bundled weights on the TV and in the preview. Qt uses SF Pro Display for Latin letters and digits and the regional Shelf UI face for Han characters, including dynamic titles and application names. Adding a translation does not require regenerating a font. Run `uv run --with PyQt5==5.15.11 python tests/settings/test_settings_fonts.py` to check coverage and actual glyph selection.
 
 ## Screen saver handoff
 

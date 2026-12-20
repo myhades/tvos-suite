@@ -1,7 +1,7 @@
 tools/release/*.sh text eol=lf
 tools/device/hooks/*.sh text eol=lf
-app/platform/webos/home-service.sh text eol=lf
-app/platform/webos/apps-watch.sh text eol=lf
+app/platform/webos/inventory/resources.sh text eol=lf
+app/platform/webos/inventory/start.sh text eol=lf
 components/airplay/start.sh text eol=lf
 
 components/airplay/requirements.lock text eol=lf

@@ -1,7 +1,6 @@
 """Run the shared scene timeline against webOS's local audio server."""
 from collections import Counter
 from contextlib import closing
-import ctypes as c
 from itertools import tee
 import logging
 from queue import Empty, Full, Queue
@@ -10,53 +9,15 @@ import time
 
 import numpy as np
 
-from . import webos_raster, webos_yard
+from . import webos_film, webos_plane, webos_raster, webos_yard
 from .audio_fade import AudioFade
-from .snoopy_renderer import Ambience, RATE, YardPlayback, pictures, soundtrack
-from .snoopy_timeline import FPS
+from .webos_audio import PulseOutput
+from .renderer import Ambience, RATE, YardPlayback, pictures, soundtrack
+from .timeline import FPS
 
 
 FORMAT = (1280, 720)
 LEASE_SECONDS = 4
-
-
-class SampleSpec(c.Structure):
-    _fields_ = (("format", c.c_int), ("rate", c.c_uint32), ("channels", c.c_uint8))
-
-
-class BufferAttr(c.Structure):
-    _fields_ = [(field, c.c_uint32) for field in ("maxlength", "tlength", "prebuf", "minreq", "fragsize")]
-
-
-class PulseOutput:
-    def __init__(self):
-        self.lib = c.CDLL("libpulse-simple.so.0")
-        pointer, string, integer = c.c_void_p, c.c_char_p, c.c_int
-        self.lib.pa_simple_new.argtypes = [string, string, integer, string, string, c.POINTER(SampleSpec),
-                                           pointer, c.POINTER(BufferAttr), pointer]
-        self.lib.pa_simple_new.restype = pointer
-        self.lib.pa_simple_write.argtypes = [pointer, string, c.c_size_t, pointer]
-        self.lib.pa_simple_get_latency.argtypes = [pointer, pointer]
-        self.lib.pa_simple_get_latency.restype = c.c_uint64
-        self.lib.pa_simple_flush.argtypes = [pointer, pointer]
-        self.lib.pa_simple_free.argtypes = [pointer]
-        self.lib.pa_simple_free.restype = None
-        spec = SampleSpec(3, RATE, 2)  # PA_SAMPLE_S16LE
-        attr = BufferAttr(-1, RATE*4//10, RATE*4//24, -1, -1)
-        self.stream = self.lib.pa_simple_new(b"unix:/run/pulse/native", b"tvos-suite", 1, None, b"Snoopy",
-                                             c.byref(spec), None, c.byref(attr), None)
-        if not self.stream:
-            raise OSError("Cannot open the webOS audio output")
-
-    def write(self, samples):
-        if self.lib.pa_simple_write(self.stream, samples, len(samples), None) < 0:
-            raise OSError("Snoopy audio output failed")
-        usec = self.lib.pa_simple_get_latency(self.stream, None)
-        return usec / 1e6 if usec < 500_000 else None
-
-    def close(self):
-        self.lib.pa_simple_flush(self.stream, None)
-        self.lib.pa_simple_free(self.stream)
 
 
 class Playback:
@@ -80,9 +41,10 @@ class Playback:
         self.dimensions = dimensions
         self.hybrid = hybrid and webos_yard.available()
         self.yard_path = ""
+        self.video_context = None
         self.holding = self.hold_ready = False
         self.yard_start = self.yard_position = None
-        self.playhead = -1
+        self.playhead = self.decoded = -1
         lock = threading.Lock()
         video, audio = tee(scenes) if volume else (scenes, None)
         self._launch(self._video, video, lock)
@@ -112,6 +74,34 @@ class Playback:
                 pass
         return False
 
+    def _hardware(self, scene, scenes, lock, scene_start):
+        # One video pipeline per residency, never restart it at a pose cut.
+        self.holding = self.hold_ready = False
+        self.yard_start = scene_start
+        group = [scene]
+        with lock:
+            while scene.name == "idle" and not group[-1].last_in_yard:
+                group.append(next(scenes))
+        try:
+            with webos_plane.watch_window(self):
+                if scene.name != "idle":
+                    webos_film.run(self, scene, scene_start)
+                else:
+                    webos_yard.run(self, group, scene_start)
+            return scene_start + sum(item.duration for item in group), []
+        except Exception:
+            logging.exception("Falling back to software playback")
+            self.hybrid = False
+            pending = group
+            while pending and scene_start + pending[0].duration <= self.playhead:
+                scene_start += pending.pop(0).duration
+            return scene_start, pending
+        finally:
+            if self.clock_ready.is_set():
+                self.start_time = time.monotonic() - (self.playhead+1)/FPS
+            self.yard_start = self.yard_position = None
+            self.yard_path = ""
+
     def _video(self, scenes, lock):
         view = None
         cache = webos_raster.SpriteCache()
@@ -124,26 +114,8 @@ class Playback:
                 else:
                     with lock:
                         scene = next(scenes)
-                if self.hybrid and scene.name == "idle":
-                    # One video pipeline per residency, never restart it at a pose cut.
-                    self.holding = self.hold_ready = False
-                    self.yard_start = scene_start
-                    group = [scene]
-                    with lock:
-                        while not group[-1].last_in_yard:
-                            group.append(next(scenes))
-                    try:
-                        webos_yard.run(self, group, scene_start)
-                        scene_start += sum(item.duration for item in group)
-                    except Exception:
-                        logging.exception("Falling back to software yard playback")
-                        self.hybrid = False
-                        pending = group
-                    finally:
-                        if self.clock_ready.is_set():
-                            self.start_time = time.monotonic() - (self.playhead+1)/FPS
-                        self.yard_start = self.yard_position = None
-                        self.yard_path = ""
+                if self.hybrid and (scene.name == "idle" or scene.ambience_wipes):
+                    scene_start, pending = self._hardware(scene, scenes, lock, scene_start)
                     continue
                 if view is None:
                     view = YardPlayback(scene.base, *self.dimensions, webos_raster, cache.read)
@@ -161,15 +133,14 @@ class Playback:
                                 if time.monotonic() >= deadline:
                                     break
                         break
-                def expired(frame):
-                    return self.clock_ready.is_set() and self.frame_time(scene_start+frame) < time.monotonic()-.18
-
-                with closing(pictures(scene, view, expired)) as stream:
+                # A decoder that runs slower than the audio clock cannot catch up
+                # by discarding every subsequent picture. Keep presenting, and
+                # pace the clock to the decoder when the fallback queue empties.
+                with closing(pictures(scene, view)) as stream:
                     for offset, picture in enumerate(stream):
                         if self.quit.is_set():
                             return
-                        if expired(offset):
-                            continue
+                        self.decoded = scene_start + offset
                         frame = scene_start + offset, webos_raster.encoded(picture, *self.dimensions)
                         if not self._queue(self.video, frame):
                             return
@@ -249,6 +220,10 @@ class Playback:
                         break
                     if self.quit.wait(.003) or self.expired():
                         return
+                while self.yard_start is None and index > self.decoded + 2:
+                    if self.quit.wait(.005) or self.expired():
+                        return
+                    self.start_time = time.monotonic() - index/FPS
                 self.playhead = index
                 deadline = self.start_time + index/FPS
                 if self.quit.wait(max(0, deadline-time.monotonic())):

@@ -63,21 +63,30 @@ def source_bytes(path):
 
 def hooks():
     directory = Path(__file__).with_name("hooks")
-    return {
-        "hooks/" + name: source_bytes(directory / (name + ".sh")) for name in tv.HOOKS
-    }
+    files = {}
+    for name in (tv.RECOVERY, "70-tvos-suite-privacy"):
+        files["hooks/" + name] = source_bytes(directory / (name + ".sh"))
+    for name, spec in tv.SERVICES.items():
+        lines = [
+            "#!/bin/sh",
+            "data=/var/lib/tvos-suite",
+            "app=/media/developer/apps/usr/palm/applications/" + tv.ID + "/app",
+            '[ "$1" = transaction ] || [ ! -e "$data/lifecycle/transaction.json" ] || exit 0',
+            '[ -f "$app/main.qml" ] || exit 0',
+        ]
+        if spec.home:
+            lines.append('[ -f "$data/shell/selection.json" ] || exit 0')
+        options = "--property=Restart=on-failure --property=RestartSec=3"
+        if spec.workdir:
+            options += " --property=WorkingDirectory=" + spec.workdir
+        lines.append(f"systemd-run --no-block --unit=tvos-suite-{name} {options} {spec.command}")
+        files["hooks/" + tv.SERVICE_HOOKS[name]] = ("\n".join(lines) + "\n").encode()
+    return files
 
 
 def packaged_sources():
     for name in paths():
         yield name, ROOT / name
-    # The TV and the workstation must use the same archive format and preference allowlist.
-    yield (
-        "app/platform/webos/maintenance/component_manager.py",
-        ROOT / "components/airplay/manage.py",
-    )
-    for name in ("archive.py", "user_data.py"):
-        yield "app/platform/webos/maintenance/" + name, Path(__file__).with_name(name)
 
 
 def runtime():
@@ -96,12 +105,14 @@ def runtime():
     commit = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
     ).strip()
-    fingerprint = tv.digest(json.dumps(entries, sort_keys=True).encode())
+    manager = tv.digest(source_bytes(Path(tv.__file__)))
+    fingerprint = tv.digest(json.dumps([manager, entries], sort_keys=True).encode())
     manifest = {
         "format": 1,
         "id": appinfo["id"],
         "version": appinfo["version"],
         "commit": commit,
+        "managerSha256": manager,
         "build": commit[:10] + "-" + fingerprint[:12],
         "files": entries,
     }
