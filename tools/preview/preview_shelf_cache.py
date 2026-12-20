@@ -20,16 +20,16 @@ IMAGE_FIELDS = ("card", "largeCard", "backdrop", "logo")
 
 def read_tv(host, ssh_options=()):
     # Run the same adapter even on a TV that still has an older launcher installed.
-    providers = (ROOT / "app/shelf/providers.py").read_text("utf-8").partition('if __name__ == "__main__":')[0]
-    exporter = Path(__file__).with_name("export-preview.py").read_text("utf-8").partition('if __name__ == "__main__":')[0]
-    kodi = (ROOT / "app/shelf/kodi.py").read_text("utf-8")
+    providers = (ROOT / "app/shelf/provider_webos.py").read_text("utf-8").partition('if __name__ == "__main__":')[0]
+    exporter = Path(__file__).with_name("preview_export.py").read_text("utf-8").partition('if __name__ == "__main__":')[0]
+    kodi = (ROOT / "app/shelf/provider_kodi.py").read_text("utf-8").partition('if __name__ == "__main__":')[0]
     task = """
 path = DATA / 'shelf-content.json'
 feeds = json.loads(path.read_text())['apps'] if path.is_file() else {}
 for app in NATIVE:
     if feeds.get(app, {}).get('source') == 'custom':
         continue
-    feeds[app] = kodi_shelf() if app == KODI else read_native(app)
+    feeds[app] = kodi_shelf() if app == APP else read_native(app)
 print(json.dumps(strip_actions(feeds)))
 """
     raw = subprocess.check_output(["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", *ssh_options, host, "python3 -"],
