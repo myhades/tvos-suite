@@ -53,7 +53,6 @@ QtObject {
     }
     function loadInfo(page) {
         if (demo || job) return;
-        if (page === 'speaker-component') latestComponent = false;
         var current = ++serial;
         host.maintenanceRequest('info', {page:page || 'maintenance'}, function(reply) {
             if (current !== serial || !reply || reply.error) return;
@@ -61,6 +60,7 @@ QtObject {
             if (reply.hasOwnProperty('lastCheck')) lastCheck = reply.lastCheck;
             if (reply.hasOwnProperty('automatic')) automatic = reply.automatic;
             if (reply.hasOwnProperty('component')) installed = !!device.component;
+            if (reply.hasOwnProperty('latestComponent')) latestComponent = !!device.latestComponent;
             refresh();
         });
     }
@@ -268,9 +268,9 @@ QtObject {
         var loading = job === 'download', removing = job === 'remove';
         return {title:Ui.text('AirPlay Speakers'), rows:[
             {label:Ui.text(loading && progress < 100 ? 'Cancel Download' : installed ? 'Update Component' : 'Download Component'),
-             hidden:installed && (latestComponent || (!demo && !device.managed)) && !loading, readOnly:!!job && (!loading || progress >= 100),
+             hidden:installed && latestComponent && !loading, readOnly:!!job && (!loading || progress >= 100),
              act:function(){run(loading ? '' : 'download');}},
-            {label:Ui.text('Delete Component'), hidden:!installed || loading || (!demo && !device.managed),
+            {label:Ui.text('Delete Component'), hidden:loading || (demo ? !installed : !device.managed),
              destructive:true, busy:removing, readOnly:!!job,
              act:function(){
                  ask(Ui.text('Delete “%1”?', Ui.text('AirPlay Speakers')),
@@ -298,7 +298,7 @@ QtObject {
              act:function(){ask(Ui.text('Clear Cache?'),Ui.text('This clears automatic aerials and cached media, including posters. Manual downloads and optional components will be kept.'),
                                 Ui.text('Clear Cache'),true,function(){execute('clear');});}},
             {label:Ui.text('Export Settings'),busy:job==='export' || job==='export-password',readOnly:!!job,
-             note:Ui.text('Save your Home Screen layout, preferences and Home Assistant pairing in an encrypted backup.'),
+             note:Ui.text('Back up your Home Screen layout, preferences and Home Assistant pairing.'),
              act:function(){password('export');}},
             {label:Ui.text('Import Settings'),page:'backups',readOnly:!!job},
             {group:Ui.text('Uninstall'),label:Ui.text('Uninstall tvOS Suite'), destructive:true, readOnly:!!job,

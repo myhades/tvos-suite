@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import "../audio"
 import "../design/materials"
 import "../design/focus"
 import "../ui"
@@ -388,7 +389,7 @@ Item {
                         Loader {
                             anchors.fill: parent
                             active: !!row.info.aerialStorage
-                            sourceComponent: StorageRow {
+                            sourceComponent: SettingsStorageRow {
                                 theme: panel.host; info: row.info
                                 outset: row.outset; focusFill: row.focusFill
                             }

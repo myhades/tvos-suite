@@ -245,6 +245,6 @@ Item {
             ctx.stroke(); ctx.restore();
         }
     }
-    SettingsPage { id: first; parent: controlsLayer; host: view; slot: 0 }
-    SettingsPage { id: second; parent: controlsLayer; host: view; slot: 1 }
+    SettingsList { id: first; parent: controlsLayer; host: view; slot: 0 }
+    SettingsList { id: second; parent: controlsLayer; host: view; slot: 1 }
 }

@@ -82,12 +82,12 @@ Item {
         }
     }
     // Keep the outgoing image opaque underneath the incoming one for a continuous blend.
-    SettingsArtSlot {
+    SettingsArtworkSlot {
         id: first; anchors.fill: parent
         z: art.firstShown ? 0 : 1; opacity: art.firstShown ? 1 : art.mix
         onReadyChanged: if (ready) Qt.callLater(art.updateArtwork)
     }
-    SettingsArtSlot {
+    SettingsArtworkSlot {
         id: second; anchors.fill: parent
         z: art.firstShown ? 1 : 0; opacity: art.firstShown ? art.mix : 1
         onReadyChanged: if (ready) Qt.callLater(art.updateArtwork)

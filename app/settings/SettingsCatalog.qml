@@ -15,7 +15,7 @@ QtObject {
     property var clockDisplay
     property var hint
     property var dialog
-    property MaintenancePages maintenance: MaintenancePages {
+    property MaintenanceCatalog maintenance: MaintenanceCatalog {
         host: pageSource.host
         dialog: pageSource.dialog
     }
@@ -176,15 +176,15 @@ QtObject {
                 note:Ui.text('Shaking the Magic Remote or scrolling the wheel won’t show the pointer.'),
                 act:function(){host.setPref('disablePointer',host.prefs.disablePointer!==true);host.refreshSettings();}});
             ['home','settings'].forEach(function(button) {
-                var cfg=host.remoteButton(button);
+                var cfg=host.remote.remoteButton(button);
                 mappings.push({group:Ui.text(button==='home' ? 'Home Button' : 'Settings Button'),
                     label:Ui.text('Override Button'),value:host.onOff(cfg.enabled),
-                    act:function(){host.configureButton(button,'enabled',!cfg.enabled);}});
+                    act:function(){host.remote.configureButton(button,'enabled',!cfg.enabled);}});
                 ['single','long','double'].forEach(function(key){
                     mappings.push({label:Ui.text(({single:'Single Press',long:'Long Press',double:'Double Press'})[key]),
                         hidden: !cfg.enabled,
-                        current:cfg[key],value:host.remoteActionLabel(cfg[key]),choices:host.remoteActions,
-                        format:host.remoteActionLabel,choose:function(v){host.configureButton(button,key,v);}});
+                        current:cfg[key],value:host.remote.remoteActionLabel(cfg[key]),choices:host.remote.remoteActions,
+                        format:host.remote.remoteActionLabel,choose:function(v){host.remote.configureButton(button,key,v);}});
                 });
             });
             return {title:Ui.text('Remote'),rows:mappings};
