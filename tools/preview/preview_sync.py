@@ -12,7 +12,7 @@ import tempfile
 import time
 from urllib.request import urlopen
 import uuid
-from shelf_cache import cache_feed, snapshot_feed
+from preview_shelf_cache import cache_feed, snapshot_feed
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / ".preview"
@@ -58,7 +58,7 @@ def sync(host, identity):
         archive = stage / "assets.tar.gz"
         with archive.open("wb") as out:
             subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-i", str(identity),
-                            host, "python3 -"], input=(Path(__file__).with_name("export-preview.py")).read_bytes(),
+                            host, "python3 -"], input=(Path(__file__).with_name("preview_export.py")).read_bytes(),
                            stdout=out, check=True)
         data = stage / "data"
         with tarfile.open(archive, "r:gz") as source:

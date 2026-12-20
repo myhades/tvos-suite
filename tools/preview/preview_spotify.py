@@ -2,6 +2,7 @@
 import argparse
 import base64
 import hashlib
+import inspect
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -16,10 +17,11 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
 import webbrowser
 
-from shelf_cache import CACHE, ROOT, cache_feed
+from preview_shelf_cache import CACHE, ROOT, cache_feed
 
 sys.path.insert(0, str(ROOT / "app/shelf"))
-from providers import SPOTIFY_SCOPES, spotify_shelf
+from providers import http_json
+from provider_spotify import SPOTIFY_SCOPES, spotify_shelf
 
 APP = "spotify-beehive"
 REDIRECT = "http://127.0.0.1:8765/spotify/callback"
@@ -72,14 +74,16 @@ def browser_grant(client_id):
 
 def home_assistant_shelf(host):
     # Run the adapter beside the existing HA authorization. Only normalized shelf items cross SSH.
-    source = (ROOT / "app/shelf/providers.py").read_text("utf-8").partition('if __name__ == "__main__":')[0]
+    folder = ROOT / "app/shelf"
+    source = "import sys\nfrom pathlib import Path\nfrom urllib.error import HTTPError\nfrom urllib.parse import urlparse\n"
+    source += inspect.getsource(http_json) + "\n" + (folder / "provider_spotify.py").read_text("utf-8")
     query = """
 entries = json.loads(Path('/config/.storage/core.config_entries').read_text())['data']['entries']
 accounts = [e for e in entries if e['domain'] == 'spotify' and not e.get('disabled_by')]
 if len(accounts) != 1:
     sys.exit('Expected one enabled Home Assistant Spotify account. Use --client-id to select an account.')
 try:
-    print(json.dumps(spotify_shelf(accounts[0]['data']['token']['access_token'])))
+    print(json.dumps(spotify_shelf(accounts[0]['data']['token']['access_token'], http_json)))
 except HTTPError as exc:
     if exc.code == 401:
         sys.exit('The current Home Assistant access token expired. Retry after HA refreshes or use --client-id.')
@@ -125,11 +129,11 @@ def main():
             parser.error("--tv-ssh requires --client-id")
         grant = browser_grant(args.client_id)
         payload = dict(client_id=args.client_id, refresh_token=grant["refresh_token"])
-        command = """cd /var/lib/tvos-suite && python3 -c 'import json,sys,providers as p; p.spotify_session(p.DATA,json.load(sys.stdin))'"""
+        command = """cd /var/lib/tvos-suite && python3 -c 'import json,sys,provider_spotify as p,providers; p.spotify_session(providers.DATA,providers.http_json,providers.atomic_write,json.load(sys.stdin))'"""
         subprocess.run(["ssh", "-T", "-o", "BatchMode=yes", "--", args.tv_ssh, command],
                        input=json.dumps(payload).encode(), check=True, timeout=90)
         return 0
-    feed = home_assistant_shelf(args.ha_ssh) if args.ha_ssh else spotify_shelf(browser_grant(args.client_id)["access_token"])
+    feed = home_assistant_shelf(args.ha_ssh) if args.ha_ssh else spotify_shelf(browser_grant(args.client_id)["access_token"], http_json)
     print("Spotify:", ", ".join(s["titleKey"] + " " + str(len(s["items"])) for s in feed["sections"])
           or "no items", flush=True)
     path = preview_document(feed)
