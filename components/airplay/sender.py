@@ -27,7 +27,7 @@ from pyatv.protocols.raop.stream_client import StreamClient
 from pyatv.settings import Settings
 from pyatv.support.http import http_connect
 from pyatv.support.rtsp import RtspSession
-from airplay_timing import load_timing
+from timing import load_timing
 
 
 async def discover():
@@ -252,7 +252,7 @@ def update_devices(devices, seen, updated, sinks, now):
 
 async def bridge(args, devices):
     proc = await asyncio.create_subprocess_exec(
-        "python3", "-u", str(Path(__file__).with_name("airplay_tv.py")), args.capture, args.data,
+        "python3", "-u", str(Path(__file__).with_name("bridge.py")), args.capture, args.data,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
     sinks = {}
 

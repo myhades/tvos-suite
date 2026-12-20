@@ -17,9 +17,9 @@ import subprocess
 import sys
 import time
 
-from audio_bus import call, current
-from airplay_video import VideoSync
-from airplay_timing import OutputSync, load_timing, local_steps, output_delay, pcm_only
+from bus import call, current
+from video import VideoSync, owner
+from timing import OutputSync, load_timing, local_steps, output_delay, pcm_only, mixer_node
 
 DATA = Path(sys.argv[2]) if __name__ == "__main__" else Path("/var/lib/tvos-suite")
 ADDRESS = DATA / "airplay.sock"
@@ -71,12 +71,111 @@ def pump_pcm(process, frames, notify):
 log = logging.getLogger("airplay")
 
 
+class Recovery:
+    """Write before changing a sink. Only persistent LG settings survive reboot."""
+
+    def __init__(self, directory):
+        self.path = directory / "airplay-restore.json"
+        self.lock = threading.Lock()
+        self.boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        self.entries = json.loads(self.path.read_bytes()) if self.path.is_file() else {}
+
+    def set(self, key, **values):
+        with self.lock:
+            entries = self.entries.copy()
+            if values:
+                entries[key] = dict(values, boot=self.boot)
+            else:
+                entries.pop(key, None)
+            if entries == self.entries:
+                return
+            if entries:
+                temp = self.path.with_suffix(".tmp")
+                with temp.open("w") as out:
+                    json.dump(entries, out)
+                    out.flush()
+                    os.fsync(out.fileno())
+                temp.replace(self.path)
+            else:
+                self.path.unlink(missing_ok=True)
+            directory = os.open(self.path.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+            self.entries = entries
+
+    def recover(self):
+        if not self.entries:
+            return
+        delay, video = OutputSync(call, self), VideoSync(call, self)
+        for controller in delay.controllers.values():
+            record = self.entries.get(controller.key)
+            if record:
+                controller.source = record["source"]
+                controller.original = record["original"]
+                controller.applied = record["applied"]
+        for key in ("mixer", "video", "mute"):
+            if key in self.entries and self.entries[key]["boot"] != self.boot:
+                self.set(key)
+        mixer = self.entries.get("mixer")
+        if mixer:
+            node = mixer_node(mixer["route"])
+            if node and node.parent.name == mixer["node"]:
+                delay.mixer.node = node
+                delay.mixer.original, delay.mixer.applied = mixer["original"], mixer["applied"]
+            else:
+                self.set("mixer")
+        frame = self.entries.get("video")
+        if frame:
+            node, device, app = frame["identity"]
+            if owner(app) == tuple(device):
+                video.identity = (node, tuple(device), app)
+                video.original, video.applied = frame["original"], frame["applied"]
+            else:
+                self.set("video")
+        restore_sync(delay, video)
+        if "mute" in self.entries:
+            self.release_mute()
+        if self.entries:
+            raise RuntimeError("AirPlay restoration pending")
+
+    def release_mute(self):
+        route = current()
+        if not route:
+            return False
+        if route != self.entries["mute"]["route"]:
+            self.set("mute")
+            return True
+        status = call("com.webos.audio/getVolume").get("muteStatus")
+        if status is False or (status is True and mute(False)):
+            self.set("mute")
+            return True
+        return False
+
+
+def restore_sync(delay, video):
+    # The media service may be between pipelines when the last receiver
+    # disconnects. Retry transient failures without blocking the PCM thread.
+    for pause in (0, .15, .45):
+        if pause:
+            time.sleep(pause)
+        video.apply(0)
+        try:
+            delay.apply("", 0)
+        except OSError:
+            log.warning("output unavailable during restore")
+            continue
+        if not delay.needs_restore() and video.identity is None:
+            log.info("disconnected, sync restored")
+            return
+    log.warning("sync restoration incomplete")
+
+
 def reconcile(delay, video, state, remote_only):
     # Serialized with delay restoration. Do not block the PCM pump on Luna calls.
     if not state["remote"]:
-        delay.apply("", 0)
-        video.apply(0)
-        log.info("disconnected")
+        restore_sync(delay, video)
         return
     route = current()
     if not route:
@@ -84,7 +183,7 @@ def reconcile(delay, video, state, remote_only):
         return
     estimate = local_steps(route, state, load_timing(DATA))
     pcm = pcm_only(call("com.webos.media/getActivePipelines"))
-    if pcm is None and not remote_only and delay.mixer.node:
+    if pcm is None and not remote_only:
         return
     if pcm:
         video.apply(0)
@@ -161,7 +260,7 @@ class VolumeReports:
 def run(name):
     os.umask(0o077)
     lock = open(DATA / "airplay.lock", "a")
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    fcntl.flock(lock, fcntl.LOCK_EX if name == "--recover" else fcntl.LOCK_EX | fcntl.LOCK_NB)
     try:
         log.setLevel(logging.INFO)
         folder = Path("/tmp/tvos-suite-app-frames")
@@ -171,6 +270,10 @@ def run(name):
         log.addHandler(handler)
     except OSError:
         pass
+    recovery = Recovery(DATA)
+    recovery.recover()
+    if name == "--recover":
+        return
     ADDRESS.unlink(missing_ok=True)
     listener = socket.socket(socket.AF_UNIX)
     listener.bind(str(ADDRESS))
@@ -180,30 +283,20 @@ def run(name):
     poll.register(sys.stdin, selectors.EVENT_READ)
     state = {"devices": {}, "remote": []}
     reports = VolumeReports()
-    video = VideoSync(call)
+    video = VideoSync(call, recovery)
     sync_job = None
     syncing = False
-    power_job = None
     muted_here = False
     recorder = pending = None
-    delay = OutputSync(call)
+    delay = OutputSync(call, recovery)
     # Luna calls can outlast an entire PCM buffer. Keep them off the audio loop.
     control = ThreadPoolExecutor(max_workers=1)
     buffer = b""
     stopping = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stopping.set())
     heartbeat = time.monotonic()
-    power_check = 0
     try:
         while not stopping.is_set() and time.monotonic() - heartbeat < 8:
-            if power_job and power_job.done():
-                power = power_job.result().get("state")
-                power_job = None
-                if power and power not in ("Active", "Screen Saver"):
-                    break
-            if not power_job and time.monotonic() >= power_check:
-                power_job = control.submit(call, "com.webos.service.tvpower/power/getPowerState")
-                power_check = time.monotonic() + (3 if recorder else 15)
             if sync_job and sync_job.done():
                 if sync_job.exception():
                     log.error("sync failed: %s", type(sync_job.exception()).__name__)
@@ -222,10 +315,15 @@ def run(name):
                             error = True
                     elif action == "local" and state["remote"]:
                         if muted_here:
-                            muted_here = not mute(False)
+                            muted_here = not recovery.release_mute()
                             error = muted_here
                         elif call("com.webos.audio/getVolume").get("muteStatus") is False:
-                            muted_here = mute(True)
+                            route = current()
+                            if route:
+                                recovery.set("mute", route=route)
+                                muted_here = mute(True)
+                                if not muted_here:
+                                    recovery.release_mute()
                             error = not muted_here
                         else:
                             error = True
@@ -270,13 +368,12 @@ def run(name):
                         if state.get("error"):
                             log.warning("receiver connection failed")
                         if not state["remote"] and muted_here:
-                            muted_here = not mute(False)
+                            muted_here = not recovery.release_mute()
                         if state["capture"] and not recorder:
                             if call("com.webos.service.tvpower/power/getPowerState").get("state") not in ("Active", "Screen Saver"):
                                 return
                             log.info("capture start %s", name)
                             send(sync=call("com.webos.service.audio/tv/getArcAvSyncTime"))
-                            power_check = time.monotonic() + 3
                             recorder = subprocess.Popen(["arecord", "-q", "-D", capture_device(name),
                                 "--buffer-time=120000", "-t", "raw", "-f", "S32_LE", "-c2", "-r48000"], stdout=subprocess.PIPE)
                             frames = queue.Queue(maxsize=8)
@@ -308,10 +405,9 @@ def run(name):
             log.info("sender exiting while capturing")
         reports.observe(poll, False)
         control.shutdown(wait=True)
-        video.apply(0)
-        delay.apply("", 0)
+        restore_sync(delay, video)
         if muted_here:
-            mute(False)
+            recovery.release_mute()
         if recorder:
             recorder.terminate()
         ADDRESS.unlink(missing_ok=True)

@@ -90,7 +90,8 @@ def write_offset(identity, old, target):
 
 
 class VideoSync:
-    def __init__(self, call):
+    def __init__(self, call, journal=None):
+        self.journal = journal
         self.call = call
         self.identity = self.original = self.applied = None
         self.blocked = None
@@ -100,6 +101,8 @@ class VideoSync:
     def apply(self, extra):
         try:
             self._apply(max(0, min(300, extra)))
+            if self.journal and not self.identity:
+                self.journal.set("video")
         except (OSError, KeyError, ValueError, TypeError):
             # A sink may disappear between any two reads. Audio stays usable.
             return
@@ -155,6 +158,8 @@ class VideoSync:
         else:
             identity, original = self.identity, self.original
         target = original + extra
+        if self.journal and extra and target != now:
+            self.journal.set("video", identity=identity, original=original, applied=target)
         if target != now and not write_offset(identity, now, target):
             return
         self.identity = identity if extra else None

@@ -11,11 +11,11 @@ from pathlib import Path
 ROOT = Path("/mnt/lg/appstore/tvos-suite-airplay")
 FILES = (
     "start.sh",
-    "airplay.py",
-    "airplay_timing.py",
-    "airplay_tv.py",
-    "airplay_video.py",
-    "audio_bus.py",
+    "sender.py",
+    "timing.py",
+    "bridge.py",
+    "video.py",
+    "bus.py",
 )
 
 
@@ -23,7 +23,7 @@ def bundle(root):
     result = {}
     for name in FILES:
         folder = (
-            "app/platform/webos" if name == "audio_bus.py" else "components/airplay"
+            "app/platform/webos/audio" if name == "bus.py" else "components/airplay"
         )
         content = (root / folder / name).read_bytes().replace(b"\r\n", b"\n")
         result[name] = base64.b64encode(content).decode()
@@ -40,8 +40,10 @@ def perform(tv, request):
     tv.require(
         not ROOT.is_symlink() and not adapter.is_symlink(), "Unexpected component link"
     )
+    managed = tv.read(ROOT / "component.json") == {"id": "airplay", "format": 1}
     if action == "status":
-        return {"runtime": runtime, "adapter": tv.read(manifest).get("build")}
+        return {"managed": managed, "runtime": runtime, "adapter": tv.read(manifest).get("build")}
+    tv.require(managed, "Install the complete AirPlay component first")
     if action == "remove" and not adapter.exists():
         return {"installed": False}
     if adapter.exists():
@@ -93,10 +95,11 @@ def perform(tv, request):
             tv.run("sh", "-n", stage / "start.sh")
             tv.save(stage / "manifest.json", info)
         # The sender belongs to the audio route worker's systemd control group.
-        running = tv.active("apps")
+        running = tv.active("audio")
         if running:
-            tv.run("systemctl", "stop", "tvos-suite-apps.service", timeout=35)
+            tv.stop_services(["audio"])
         try:
+            tv.restore_airplay(ROOT)
             if adapter.exists():
                 adapter.rename(old)
             if action == "deploy":
@@ -107,7 +110,7 @@ def perform(tv, request):
             raise
         finally:
             if running:
-                tv.start_services(["apps"])
+                tv.start_services(["audio"])
     return {
         "installed": action == "deploy",
         "build": build if action == "deploy" else None,
@@ -262,11 +265,15 @@ def replace_package(tv, request):
             )
             stage.mkdir()
             build = unpack(tv, blob, stage)
+            if request.get("version"):
+                tv.save(stage / "release.json", {"version": request["version"],
+                                                  "sha256": request["sha256"], "build": build})
             os.sync()
-        running = tv.active("apps")
+        running = tv.active("audio")
         if running:
-            tv.run("systemctl", "stop", "tvos-suite-apps.service", timeout=35)
+            tv.stop_services(["audio"])
         try:
+            tv.restore_airplay(ROOT)
             if ROOT.exists():
                 ROOT.rename(old)
             if install:
@@ -277,5 +284,5 @@ def replace_package(tv, request):
             raise
         finally:
             if running:
-                tv.start_services(["apps"])
+                tv.start_services(["audio"])
     return {"installed": install, "build": build}

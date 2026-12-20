@@ -5,8 +5,9 @@ import re
 from pathlib import Path
 
 PRESETS = {"live": (110, 40), "fast": (250, 24), "normal": (350, 40), "stable": (500, 80), "original": (1500, 120)}
-DEFAULT = dict(latency_ms=350, buffer_ms=40, arc_steps=0)
-LIMITS = {"latency_ms": (100, 2000), "buffer_ms": (20, 200), "arc_steps": (0, 60)}
+DEFAULT = dict(latency_ms=350, buffer_ms=40, arc_steps=0, arc_trim_ms=0, speaker_trim_ms=0)
+LIMITS = {"latency_ms": (100, 2000), "buffer_ms": (20, 200), "arc_steps": (0, 60),
+          "arc_trim_ms": (-50, 50), "speaker_trim_ms": (-50, 50)}
 
 
 def checked(values):
@@ -44,9 +45,10 @@ def local_steps(route, state, config):
         render = metric.get("render_ms")
         if type(render) is int and 0 <= render <= 2000:
             # One local hardware delay per output. Follow the slowest sink.
-            depth = metric.get("steady_ms")
-            drift = depth - 75 if type(depth) is int else 0
-            delays.append((105 if arc else 245) + render - 87 + drift)
+            # LivePCM disciplines its own clock to buffer_ms. Feeding queue
+            # jitter back into the LG delay repeatedly reconfigures the sink.
+            trim = config.get("arc_trim_ms" if arc else "speaker_trim_ms", 0)
+            delays.append((105 if arc else 245) + render - 87 + metric["buffer_ms"] - 75 + trim)
     return min(60, max(0, (max(delays, default=0) + 2) // 5))
 
 
@@ -72,7 +74,7 @@ def pcm_only(pipelines):
         return None
     resources = {r.get("resource") for p in pipelines if p.get("is_foreground")
                  for r in p.get("resource", []) if isinstance(r, dict)}
-    return resources == {"PCMMC"}
+    return resources == {"PCMMC"} if resources else None
 
 
 def mixer_node(route, graph=None, root=Path("/proc/aaudio/instances")):
@@ -93,7 +95,8 @@ def mixer_node(route, graph=None, root=Path("/proc/aaudio/instances")):
 class MixerDelay:
     """The C5 PCMMC path ignores the media settings while a stream is active."""
 
-    def __init__(self):
+    def __init__(self, journal=None):
+        self.journal = journal
         self.node = self.original = self.applied = None
         self.blocked = None
 
@@ -116,6 +119,8 @@ class MixerDelay:
                     self.write(self.node, self.original)
             except FileNotFoundError:
                 pass  # The output was physically detached.
+            if self.journal:
+                self.journal.set('mixer')
             self.node = self.original = self.applied = None
 
     def apply(self, route, steps):
@@ -138,13 +143,16 @@ class MixerDelay:
             return
         if self.node and current == self.applied and abs(target - current) < 15:
             return
+        if self.journal:
+            self.journal.set("mixer", route=route, node=node.parent.name, original=original, applied=target)
         self.write(node, target)
         self.node, self.original, self.applied = node, original, target
 
 
 class ArcDelay:
     """Preserve manual changes and restore the original input on disconnect."""
-    def __init__(self, call, key="avSyncSpdif"):
+    def __init__(self, call, key="avSyncSpdif", journal=None):
+        self.journal = journal
         self.key = key
         self.call = call
         self.original = self.applied = self.source = None
@@ -184,6 +192,8 @@ class ArcDelay:
         if self.original is not None and current != self.applied:
             # Settings explicitly edited by the user. Only a hardware-only reset
             # (the stored setting still matches ours) can be repaired safely.
+            if self.journal:
+                self.journal.set(self.key)
             self.original = self.applied = self.source = None
             self.blocked = bool(steps)
             self.confirmed = False
@@ -194,26 +204,29 @@ class ArcDelay:
         original = self.original if self.original is not None else current
         target = min(60, original + steps)
         if not steps and current == target:
+            if self.journal:
+                self.journal.set(self.key)
             self.original = self.applied = self.source = None
             self.confirmed = False
             return
+        was_confirmed = self.confirmed
         self.confirmed = hardware is None or hardware == current * 5
         if current == target:
-            if self.applied is None or hardware != 0 or current <= 0 or self.repairs >= 3:
+            # Only repair a verified hardware reset. Repeated writes (especially
+            # a temporary adjacent value) can interrupt ARC audio.
+            if not (was_confirmed and self.applied is not None and hardware == 0
+                    and current > 0 and not self.repairs):
                 return
-            # A new mixer can lose the delay while settings still report it.
-            # Retry once directly, then use an adjacent step if identical writes
-            # are coalesced. Never accumulate an offset or write a different input.
             self.repairs += 1
-            if self.repairs > 1 and current > original + 1:
-                if not self.write(source, current - 1):
-                    return
-                self.applied = current - 1
+        if steps and self.journal:
+            self.journal.set(self.key, source=source, original=original, applied=target)
         if self.write(source, target):
             if steps:
                 self.original, self.applied, self.source = original, target, source
                 self.confirmed = hardware is None or hardware == target * 5
             else:
+                if self.journal:
+                    self.journal.set(self.key)
                 self.original = self.applied = self.source = None
                 self.confirmed = False
 
@@ -224,12 +237,17 @@ class ArcDelay:
 
 
 class OutputSync:
-    def __init__(self, call):
-        self.mixer = MixerDelay()
+    def __init__(self, call, journal=None):
+        self.mixer = MixerDelay(journal)
         self.controllers = {
-            "tv_speaker": ArcDelay(call, "avSyncSpeaker"),
-            "external_arc": ArcDelay(call),
+            "tv_speaker": ArcDelay(call, "avSyncSpeaker", journal),
+            "external_arc": ArcDelay(call, journal=journal),
         }
+
+    def needs_restore(self):
+        return self.mixer.node is not None or any(
+            c.original is not None for c in self.controllers.values()
+        )
 
     def sync_video(self, video, route, steps, remote_only):
         controller = self.controllers.get("external_arc" if route == "external_earc" else route)
@@ -265,7 +283,7 @@ def main():
         parser.add_argument("--" + key.replace("_", "-"), type=int)
     args = parser.parse_args()
     root = Path(args.data)
-    from audio_bus import bridge, call
+    from bus import bridge, call
     values = DEFAULT.copy() if args.reset else load_timing(root)
     if args.preset:
         values["latency_ms"], values["buffer_ms"] = PRESETS[args.preset]
@@ -286,7 +304,7 @@ def main():
     print("ARC", call("com.webos.service.audio/tv/getArcAvSyncTime"))
     for v in call("com.webos.service.videooutput/getStatus").get("video", []):
         if v.get("connected"):
-            from airplay_video import read_output
+            from video import read_output
             output = read_output() if Path("/proc/lxvo").exists() else None
             print("Video", v.get("sink"), v.get("frameRate"), "VO offset (ms)",
                   output[1].get("display_offset") if output else None)
