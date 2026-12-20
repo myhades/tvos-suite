@@ -12,7 +12,7 @@ def cipher(password, salt):
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
     except ImportError:
-        from openssl_archive import OpenSSLCipher
+        from backup_crypto import OpenSSLCipher
 
         return OpenSSLCipher(password.encode(), salt)
     return AESGCM(

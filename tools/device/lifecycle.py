@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 ID = "com.myhades.tvossuite"
 APP = Path("/media/developer/apps/usr/palm/applications") / ID
@@ -21,36 +22,45 @@ ACTIVE = STATE / "installed.json"
 JOURNAL = STATE / "transaction.json"
 PENDING = WORK / "pending.json"
 RECOVERY = "60-tvos-suite-recovery"
+
+class Service(NamedTuple):
+    order: int
+    command: str
+    home: bool = False
+    required: bool = False
+    workdir: str = ""
+
+
+# This registry is also executed standalone by the SSH and recovery entry points.
 SERVICES = {
-    "apps": "61-tvos-suite-apps",
-    "shell": "62-tvos-suite-shell",
-    "snoopy": "63-tvos-suite-snoopy",
-    "companion": "64-tvos-suite-companion",
+    "home": Service(60, "/usr/bin/python3 -Bu $data/shell/home.py", home=True, required=True),
+    "apps": Service(61, "/bin/sh $data/inventory/start.sh", required=True),
+    "audio": Service(61, "/usr/bin/python3 -Bu $data/audio/routes.py"),
+    "shell": Service(62, "/usr/bin/python3 -Bu $data/shell/service.py", home=True, required=True),
+    "snoopy": Service(63, "/usr/bin/python3 -B -m snoopy.webos_service", workdir="$app/screensaver"),
+    "companion": Service(64, "/usr/bin/python3 -B $app/platform/webos/launcher_service.py $data/companion"),
+    "resources": Service(65, "/bin/sh $data/inventory/resources.sh"),
+    "maintenance": Service(66, "/usr/bin/python3 -Bu $app/platform/webos/maintenance/scheduler.py", required=True),
 }
-HOOKS = (RECOVERY, *SERVICES.values(), "70-tvos-suite-privacy")
-COPIES = {
-    "apps-watch.sh": "platform/webos/apps-watch.sh",
-    "audio_bus.py": "platform/webos/audio_bus.py",
-    "audio_routes.py": "platform/webos/audio_routes.py",
-    "storeicons.py": "platform/webos/storeicons.py",
-    "kodi.py": "shelf/kodi.py",
-    "kodi_play.py": "shelf/kodi_play.py",
-    "providers.py": "shelf/providers.py",
-    "aerial-download.py": "screensaver/download.py",
-    "apple-root.pem": "screensaver/apple-root.pem",
-    "aerials.json": "screensaver/aerials.json",
-    "privacy/device_privacy.py": "platform/webos/device_privacy.py",
-}
-for filename in (
-    "app_frames.py",
-    "center_frames.py",
-    "home_profile.py",
-    "home_remote.py",
-    "home_session.py",
-    "saver_policy.py",
-    "home-service.sh",
-):
-    COPIES["shell/" + filename] = "platform/webos/" + filename
+HOME_SERVICES = [name for name, spec in SERVICES.items() if spec.home]
+SERVICE_HOOKS = {name: f"{spec.order}-tvos-suite-{name}" for name, spec in SERVICES.items()}
+HOOKS = (RECOVERY, *SERVICE_HOOKS.values(), "70-tvos-suite-privacy")
+COPIES = {"privacy/device_privacy.py": "platform/webos/device_privacy.py",
+          "luna.py": "platform/webos/luna.py"}
+for directory, modules in {
+    "shell": ("home.py", "channel.py", "service.py", "selection.py", "cards.py", "remote.py",
+              "volume.py", "saver.py", "saver_policy.py",
+              "app_frames.py", "center_frames.py"),
+    "inventory": ("start.sh", "resources.sh", "store_icons.py"),
+    "audio": ("bus.py", "routes.py"),
+    "maintenance": ("airplay_state.py",),
+    "shelf": ("providers.py", "provider_kodi.py", "provider_webos.py", "provider_spotify.py"),
+    "aerials": ("download.py", "catalog.json", "apple-root.pem"),
+}.items():
+    source = {"shelf": "shelf", "aerials": "screensaver/aerials"}.get(directory, "platform/webos/" + directory)
+    for filename in modules:
+        COPIES[f"{directory}/{filename}"] = f"{source}/{filename}"
+
 
 
 def require(condition, message):
@@ -58,7 +68,20 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def target(name):
+def retired(name, previous):
+    # Only the prior installation can authorize removal. Incoming manifests
+    # never extend the write allowlist, even during a rename.
+    if not previous or previous.get("id") != ID or name not in previous["files"]:
+        return False
+    group, sub = name.split("/", 1)
+    if group == "hooks":
+        return "/" not in sub and sub[0:2].isdigit() and sub[2:].startswith("-tvos-suite-")
+    return (group == "support" and sub in previous.get("supportSources", {})
+            and previous["files"][name] == previous["files"].get(
+                "package/app/" + previous["supportSources"][sub]))
+
+
+def target(name, previous=None):
     group, _, sub = name.partition("/")
     require(
         sub and all(s not in ("", ".", "..") for s in sub.split("/")) and "\\" not in name,
@@ -68,9 +91,9 @@ def target(name):
         sub.startswith(("app/", "assets/", "licenses/")) or sub in ("LICENSE", "NOTICE.md")
     ):
         root = APP
-    elif group == "support" and sub in COPIES:
+    elif group == "support" and (sub in COPIES or retired(name, previous)):
         root = DATA
-    elif group == "hooks" and sub in HOOKS:
+    elif group == "hooks" and (sub in HOOKS or retired(name, previous)):
         root = INIT
     else:
         raise ValueError("Unmanaged path: " + name)
@@ -145,6 +168,7 @@ def cleanup():
         )
         shutil.rmtree(WORK)
     (STATE / "next.py").unlink(missing_ok=True)
+    (STATE / "transaction.py").unlink(missing_ok=True)
     (STATE / "presented").unlink(missing_ok=True)
 
 
@@ -175,10 +199,11 @@ def check_manifest(m):
 
 def plan(m):
     check_manifest(m)
-    old = read(ACTIVE).get("files", {})
+    previous = read(ACTIVE)
+    old = previous.get("files", {})
     changes = {}
     for name in sorted(set(old) | set(m["files"])):
-        actual = checksum(target(name))
+        actual = checksum(target(name, previous))
         desired = m["files"].get(name, {}).get("sha256")
         if actual != desired:
             require(desired or actual == old[name]["sha256"], "Modified obsolete file: " + name)
@@ -197,19 +222,20 @@ def stage(m, expected, stream, standby=False, repair=False):
     cleanup()
     private(WORK)
     atomic(WORK / ".owner", ID.encode())
+    previous = read(ACTIVE)
     total = sum(
-        m["files"].get(n, {}).get("size", 0) + (target(n).stat().st_size if changes[n] else 0)
+        m["files"].get(n, {}).get("size", 0) + (target(n, previous).stat().st_size if changes[n] else 0)
         for n in changes
     )
     require(shutil.disk_usage(WORK).free > total + 32 * 1024**2, "Insufficient staging space")
     reserve = {}
     for name, old in changes.items():
-        parent = target(name).parent
+        parent = target(name, previous).parent
         while not parent.exists():
             parent = parent.parent
         dev = parent.stat().st_dev
         size = m["files"].get(name, {}).get("size", 0)
-        existing = target(name).stat().st_size if old else 0
+        existing = target(name, previous).stat().st_size if old else 0
         reserve[dev] = reserve.get(dev, 0) + max(0, size - existing)
         overhead = total if dev == WORK.stat().st_dev else 0
         require(
@@ -231,7 +257,7 @@ def stage(m, expected, stream, standby=False, repair=False):
         if name.endswith(".so"):
             require(data[:5] == b"\x7fELF\x01" and data[18:20] == b"\x28\x00", "Expected ARM ELF: " + name)
         atomic(blob(name), data)
-    m = {**m, "baseVersion": read(APP / "appinfo.json")["version"]}
+    m = {**m, "baseVersion": read(APP / "appinfo.json")["version"], "supportSources": dict(COPIES)}
     save(PENDING, {"manifest": m, "changes": changes, "standby": standby, "repair": repair})
     return {"staged": m["build"], "changed": len(changes)}
 
@@ -250,16 +276,17 @@ def prepare():
     require(pending, "No staged deployment")
     m, changes = pending["manifest"], pending["changes"]
     require(plan(m) == changes, "Live files changed since staging")
+    previous = read(ACTIVE)
     modes = {}
     for name, old in changes.items():
         if name in m["files"]:
             require(checksum(blob(name)) == m["files"][name]["sha256"], "Corrupt stage: " + name)
         if old:
-            path = target(name)
+            path = target(name, previous)
             modes[name] = stat.S_IMODE(path.stat().st_mode)
             atomic(backup(name), path.read_bytes())
             require(checksum(backup(name)) == old, "Source changed: " + name)
-    return dict(pending, modes=modes, previous=read(ACTIVE))
+    return dict(pending, modes=modes, previous=previous)
 
 
 def apply(tx):
@@ -271,21 +298,57 @@ def apply(tx):
                 mode &= 0o700
             atomic(target(name), blob(name).read_bytes(), mode)
         else:
-            remove(target(name))
+            remove(target(name, tx["previous"]))
     verify(tx["manifest"])
 
 
+def stage_manager(tx, bootstrap):
+    manager = STATE / "recover.py"
+    require(not manager.is_symlink(), "Unexpected recovery link")
+    require(digest(bootstrap) == tx["manifest"]["managerSha256"], "Manager differs from staged build")
+    compile(bootstrap, "lifecycle.py", "exec")
+    if manager.exists():
+        old = manager.read_bytes()
+        atomic(backup("manager"), old)
+        tx["managerBefore"] = digest(old)
+        tx["managerMode"] = stat.S_IMODE(manager.stat().st_mode)
+    else:
+        tx["managerBefore"] = None
+    tx["managerAfter"] = digest(bootstrap)
+    atomic(STATE / "transaction.py", bootstrap)
+
+
+def commit(tx):
+    # The boot hook continues to use the transaction engine until both
+    # writes are durable. A cold boot before journal removal restores both.
+    engine = (STATE / "transaction.py").read_bytes()
+    require(digest(engine) == tx["managerAfter"], "Damaged transaction manager")
+    atomic(STATE / "recover.py", engine)
+    require(checksum(STATE / "recover.py") == tx["managerAfter"], "Manager write failed")
+    save(ACTIVE, tx["manifest"])
+    remove(JOURNAL)
+
+
 def rollback(tx):
+    if tx.get("managerBefore"):
+        require(checksum(backup("manager")) == tx["managerBefore"], "Missing manager undo data")
     for name, old in tx["changes"].items():
         if old:
             require(checksum(backup(name)) == old, "Missing undo data: " + name)
     for name, old in tx["changes"].items():
-        path = target(name)
+        path = target(name, tx["previous"])
         if old:
             atomic(path, backup(name).read_bytes(), tx["modes"][name])
         elif path.exists():
             remove(path)
         require(checksum(path) == old, "Rollback failed: " + name)
+    if "managerBefore" in tx:
+        manager = STATE / "recover.py"
+        if tx["managerBefore"] is None:
+            manager.unlink(missing_ok=True)
+        else:
+            atomic(manager, backup("manager").read_bytes(), tx["managerMode"])
+        require(checksum(manager) == tx["managerBefore"], "Manager rollback failed")
     if tx["previous"]:
         save(ACTIVE, tx["previous"])
     else:
@@ -344,8 +407,8 @@ def stop_launcher():
         wait_for(lambda: not running(), 9, "Launcher still running")
 
 
-def stop_services():
-    for name in ("shell", "apps", "companion", "snoopy"):
+def stop_services(names=SERVICES):
+    for name in reversed(list(names)):
         if active(name):
             run("systemctl", "stop", "tvos-suite-" + name + ".service", timeout=35)
             require(not active(name), name + " did not stop")
@@ -353,23 +416,29 @@ def stop_services():
 
 def start_services(names):
     for name in names:
-        if name == "shell" and not SELECTION.exists():
+        spec = SERVICES[name]
+        if spec.home and not SELECTION.exists():
             continue
-        if not active(name):
-            run("sh", INIT / SERVICES[name], "transaction")
+        try:
+            if not active(name):
+                run("sh", INIT / SERVICE_HOOKS[name], "transaction")
+        except (OSError, subprocess.SubprocessError) as exc:
+            if spec.required:
+                raise
+            print(f"Optional service {name} failed: {exc}", file=sys.stderr)
     for name in names:
-        if name != "shell" or SELECTION.exists():
+        spec = SERVICES[name]
+        if spec.required and (not spec.home or SELECTION.exists()):
             wait_for(lambda: active(name), 10, name + " unavailable")
 
 
 def profile(action):
-    res = run("python3", "-B", DATA / "shell/home_profile.py", action, timeout=30)
+    res = run("python3", "-B", DATA / "shell/selection.py", action, timeout=30)
     return json.loads(res.stdout)
 
 
 def restore_home():
-    if active("shell"):
-        run("systemctl", "stop", "tvos-suite-shell.service")
+    stop_services(HOME_SERVICES)
     status = profile("disable")
     require(all(status[k] != ID for k in ("selection", "home", "idle")), "Home still points to suite")
     return status
@@ -409,12 +478,23 @@ def present():
     require(running() and foreground() == ID, "Home did not stay visible")
 
 
+def home_ready():
+    import socket
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as probe:
+            probe.connect(str(CACHE / "home.sock"))
+        return True
+    except OSError:
+        return False
+
+
 def healthy(names):
     for name in names:
-        require(active(name), "Failed service: " + name)
-    if "shell" in names:
-        if luna("com.webos.service.tvpower/power/getPowerState").get("state") == "Active":
-            wait_for(lambda: (CACHE / "remote-ready").is_file(), 10, "Remote did not initialize")
+        if SERVICES[name].required:
+            require(active(name), "Failed service: " + name)
+    if "home" in names:
+        # Remote support is optional. Verify the Home event loop independently.
+        wait_for(home_ready, 10, "Home did not initialize")
         status = profile("status")
         require(all(status[k] == ID for k in ("home", "idle", "selection")), "Home not selected")
 
@@ -451,22 +531,29 @@ def standby_ready():
 
 def ensure_qml_permissions():
     run("python3", "-B", APP / "app/platform/webos/qml_permissions.py", timeout=55)
+    # SAM normally removes the package registration. Record the exact files we touched
+    # so that only unchanged, application-specific leftovers can be cleaned up.
+    save(STATE / "registration.json", {p.parent.name + "/" + p.name: checksum(p)
+                                      for p in registration_files() if p.is_file()})
 
 
 def activate(bootstrap, install=False, standby=False):
     require(not JOURNAL.exists(), "Recovery pending")
+    require(not (STATE / "uninstall.json").exists(), "Resume uninstall first")
     if standby and (not read(PENDING).get("standby") or not standby_ready()):
         return {"deferred": True}
     tx = prepare()
     tx["services"] = [name for name in SERVICES if active(name)]
     tx["selected"] = SELECTION.exists()
     require(install or tx["selected"] or ACTIVE.exists(), "Use install for first setup")
-    names = [name for name in SERVICES if name != "shell" or install or tx["selected"]]
+    # A fresh installation presents setup without changing SAM or the idle app.
+    reenable = install and ACTIVE.exists() and read(DATA / "setup.json").get("complete") is True
+    names = [name for name in SERVICES if name not in HOME_SERVICES or reenable or tx["selected"]]
     require(not active("privacy"), "Wait for privacy configuration to finish")
-    # Keep recovery outside the IPK, independent of all Qt and AirPlay binaries.
-    atomic(STATE / "recover.py", bootstrap)
     if standby and not standby_ready():
         return {"deferred": True}
+    tx["expectedServices"] = names
+    stage_manager(tx, bootstrap)
     (STATE / "presented").unlink(missing_ok=True)
     recovery = "hooks/" + RECOVERY
     if recovery in tx["changes"]:
@@ -483,27 +570,24 @@ def activate(bootstrap, install=False, standby=False):
             ensure_qml_permissions()
         for directory in ("photos", "aerials", "thumbnails"):
             (DATA / "screensaver" / directory).mkdir(parents=True, exist_ok=True)
-        start_services([name for name in names if name != "shell"])
+        start_services([name for name in names if name not in HOME_SERVICES])
         if not standby:
             try:
                 present()
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                 stop_launcher()
                 present()
-        if install and not tx["selected"]:
+        if reenable and not tx["selected"]:
             profile("enable")
-        if "shell" in names:
-            if CACHE.is_dir() and not CACHE.is_symlink():
-                (CACHE / "remote-ready").unlink(missing_ok=True)
-            start_services(["shell"])
+        if "home" in names:
+            start_services(HOME_SERVICES)
         healthy(names)
         if standby:
             # Keep undo files until the first natural presentation of Home.
             tx["trial"] = True
             save(JOURNAL, tx)
             return {"trial": tx["manifest"]["build"]}
-        save(ACTIVE, tx["manifest"])
-        remove(JOURNAL)
+        commit(tx)
     except BaseException:
         recover()
         raise
@@ -512,12 +596,14 @@ def activate(bootstrap, install=False, standby=False):
 
 
 # Only dedicated suite directories belong to a full uninstall.
+AIRPLAY = Path("/mnt/lg/appstore/tvos-suite-airplay")
+LUNA_DEV = Path("/var/luna-service2-dev")
 PRIVATE_TREES = (
     Path.home() / ".local/share" / ID,
     Path.home() / ".cache" / ID,
     Path.home() / ".config" / ID,
     Path("/media/internal/.tvos-suite/screensavers"),
-    Path("/mnt/lg/appstore/tvos-suite-airplay"),
+    AIRPLAY,
     Path("/run/tvos-suite-privacy"),
 )
 
@@ -535,33 +621,91 @@ def clear_owned(path, keep=()):
         path.rmdir()
 
 
+def registration_files():
+    return (LUNA_DEV / "manifests.d" / (ID + ".json"),
+            LUNA_DEV / "client-permissions.d" / (ID + ".app.json"),
+            LUNA_DEV / "roles.d" / (ID + ".app.json"))
+
+
+def clear_registration():
+    recorded = read(STATE / "registration.json")
+    files = registration_files()
+    remaining = [p for p in files if p.exists()]
+    for path in remaining:
+        require(path.resolve() == path and path.is_file()
+                and recorded.get(path.parent.name + "/" + path.name) == checksum(path),
+                "Unexpected registration file: " + str(path))
+    if files[0] in remaining:
+        luna("com.webos.service.bus/removeOneManifest", path=str(files[0]), prefix="")
+    for path in remaining:
+        path.unlink(missing_ok=True)
+
+
+def restore_airplay(root):
+    journal = DATA / "airplay-restore.json"
+    if not journal.exists():
+        return
+    helper = root / "adapter/bridge.py"
+    require(helper.resolve() == helper and helper.is_file()
+            and read(root / "component.json") == {"id": "airplay", "format": 1},
+            "AirPlay recovery helper unavailable")
+    run("python3", "-B", helper, "--recover", DATA, timeout=35)
+    require(not journal.exists(), "AirPlay restoration pending")
+
+
 def uninstall():
     require(not JOURNAL.exists(), "Recover before uninstall")
-    require(read(ACTIVE), "Missing ownership manifest")
+    marker = STATE / "uninstall.json"
+    pending = read(marker)
     require(not active("privacy"), "Wait for privacy configuration to finish")
-    status = restore_home()
-    prior = status["selection"] or status["home"]
-    require(prior and prior != ID, "No replacement Home")
-    luna(SAM + "launch", id=prior)
-    wait_for(lambda: foreground() == prior, 15, "Replacement Home did not open")
-    stop_services()
-    stop_launcher()
-    privacy = DATA / "privacy/device_privacy.py"
-    if privacy.is_file():
-        run("python3", "-B", privacy, "disable", timeout=45)
+    if not pending:
+        manifest = read(ACTIVE)
+        require(manifest.get("id") == ID, "Missing ownership manifest")
+        owned = [name for name in manifest["files"] if name.startswith(("support/", "hooks/"))]
+        for name in owned:
+            target(name)
+        status = restore_home()
+        prior = status["selection"] or status["home"]
+        require(prior and prior != ID, "No replacement Home")
+        luna(SAM + "launch", id=prior)
+        wait_for(lambda: foreground() == prior, 15, "Replacement Home did not open")
+        services = [name for name in SERVICES if active(name)]
+        stop_services()
+        try:
+            stop_launcher()
+            restore_airplay(AIRPLAY)
+            privacy = DATA / "privacy/device_privacy.py"
+            if privacy.is_file():
+                run("python3", "-B", privacy, "disable", timeout=45)
+            cleanup()
+            pending = {"id": ID, "home": prior, "files": owned}
+            save(marker, pending)
+        except BaseException:
+            start_services(services)
+            raise
+    else:
+        require(pending.get("id") == ID and not SELECTION.exists(), "Invalid uninstall state")
+        stop_services()
+        stop_launcher()
+        restore_airplay(AIRPLAY)
     if (APP / "appinfo.json").is_file():
         require(read(APP / "appinfo.json").get("id") == ID, "Unexpected package")
         luna("com.webos.appInstallService/dev/remove", id=ID)
     wait_for(lambda: not (APP / "appinfo.json").exists(), 30, "IPK removal incomplete")
-    for name in read(ACTIVE)["files"]:
-        if name.startswith(("support/", "hooks/")):
-            target(name).unlink(missing_ok=True)
-    cleanup()
+    clear_registration()
+    for name in pending["files"]:
+        require(name.startswith(("support/", "hooks/")), "Invalid uninstall path")
+        target(name).unlink(missing_ok=True)
     for path in (*PRIVATE_TREES, CACHE):
         clear_owned(path)
-    # The photo input folder and exported copies are user documents.
-    clear_owned(DATA, (DATA / "screensaver/photos", DATA / "backups"))
-    return {"uninstalled": True, "home": prior}
+    # Keep the retry marker until every destructive operation has succeeded.
+    clear_owned(DATA, (DATA / "screensaver/photos", DATA / "backups", marker, DATA / ".lifecycle.lock"))
+    remove(marker)
+    STATE.rmdir()
+    (DATA / ".lifecycle.lock").unlink(missing_ok=True)
+    if not any(DATA.iterdir()):
+        DATA.rmdir()
+    return {"uninstalled": True, "home": pending["home"]}
 
 
 def confirm_trial():
@@ -572,12 +716,11 @@ def confirm_trial():
         wait_for(lambda: (STATE / "presented").exists(), 18, "No first frame after standby")
         require(running(), "Launcher exited during trial")
         verify(tx["manifest"])
-        healthy(tx["services"])
+        healthy(tx["expectedServices"])
+        commit(tx)
     except Exception:
         recover()
         raise
-    save(ACTIVE, tx["manifest"])
-    remove(JOURNAL)
     cleanup()
 
 
@@ -604,18 +747,23 @@ def install_local():
 def status():
     return {
         "installed": read(ACTIVE).get("build"),
+        "uninstallPending": (STATE / "uninstall.json").exists(),
         "pending": read(PENDING).get("manifest", {}).get("build"),
         "queued": read(PENDING).get("standby", False),
         "trial": read(JOURNAL).get("trial", False),
         "recovery": JOURNAL.exists(),
         "selected": SELECTION.exists(),
+        "setupComplete": read(DATA / "setup.json").get("complete") is True,
         "foreground": foreground(),
         "services": {name: active(name) for name in SERVICES},
+        "remoteReady": active("home") and (CACHE / "remote-ready").is_file(),
     }
 
 
 def dispatch(request, stream, bootstrap):
     action = request["action"]
+    if (STATE / "uninstall.json").exists():
+        require(action in ("status", "uninstall"), "Resume uninstall first")
     if action == "status":
         return status()
     if action == "plan":
@@ -625,6 +773,7 @@ def dispatch(request, stream, bootstrap):
         m = read(ACTIVE)
         require(m, "No installed manifest")
         verify(m)
+        require(checksum(STATE / "recover.py") == m["managerSha256"], "Recovery manager differs")
         return status()
     if action == "confirm-trial":
         confirm_trial()
@@ -632,14 +781,14 @@ def dispatch(request, stream, bootstrap):
     if action == "boot" and not JOURNAL.exists():
         # The IPK may have been removed from Homebrew Channel while powered off.
         if SELECTION.exists() and not (APP / "app/main.qml").is_file():
-            run("python3", "-B", DATA / "shell/home_profile.py", "boot", timeout=40)
+            run("python3", "-B", DATA / "shell/selection.py", "boot", timeout=40)
         return
     if action in ("recover", "boot"):
         recover()
         return {"recovered": True}
     require(not JOURNAL.exists(), "Run recover first")
     if action == "standby":
-        require(SELECTION.is_file() and ACTIVE.is_file(), "No managed Home installation")
+        require(ACTIVE.is_file(), "No managed installation")
         pending = read(PENDING)
         if pending.get("automatic") and not (DATA / "automatic-updates").exists():
             cleanup()
@@ -655,7 +804,7 @@ def dispatch(request, stream, bootstrap):
     if action == "stage":
         standby = request.get("standby", False)
         if standby:
-            require(ACTIVE.is_file() and SELECTION.is_file(), "First deployment must be interactive")
+            require(ACTIVE.is_file(), "First deployment must be interactive")
         try:
             result = stage(
                 request["manifest"], request["changes"], stream, standby, request.get("repair", False)
@@ -682,15 +831,13 @@ def dispatch(request, stream, bootstrap):
         require(request.get("erase_data") is True, "Confirm removal of all suite data")
         return uninstall()
     if action == "reload":
-        shell = active("shell")
-        if shell:
-            run("systemctl", "stop", "tvos-suite-shell.service")
+        resume = [name for name in HOME_SERVICES if active(name)]
+        stop_services(resume)
         try:
             stop_launcher()
             present()
         finally:
-            if shell:
-                start_services(["shell"])
+            start_services(resume)
         return status()
     raise ValueError(action)
 
