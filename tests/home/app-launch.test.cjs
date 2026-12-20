@@ -328,3 +328,22 @@ records.tasks.visits.kodi++;
 tasks.openRecentTasks('');
 assert.deepEqual(Array.from(taskRows,r=>r.id),['launcher','kodi','netflix']);
 console.log('PASS: dismiss, protect Home, skip stopped tasks, restore on new visit');
+
+// A transient focus event from closing an overlay must not reactivate Home.
+{
+    const source=fs.readFileSync(require('path').join(__dirname,'../../app/platform/webos/OverlayCoordinator.qml'),'utf8');
+    let reply, count=0, focus=0;
+    const context=vm.createContext({
+        activationGeneration:0, card:{active:true,appId:'launcher',ready:true},
+        view:{becameActive(){count++},recentCoverReleased(){},forceActiveFocus(){focus++},checkUnmappedLaunch(){}},
+        client:{call(uri,params,cb){reply=cb}},cover:{engaged:false}
+    });
+    for(const n of ['confirmHomeActive','activeChanged','released'])vm.runInContext(fn(n,source),context);
+    function foreground(id){return {returnValue:true,foregroundAppInfo:[{appId:id,primary:true,windowType:'_WEBOS_WINDOW_TYPE_CARD'}]};}
+    context.activeChanged(); reply(foreground('netflix')); assert.equal(count,0);
+    context.activeChanged(); context.released(true); reply(foreground('launcher'));
+    assert.equal(focus,0); assert.equal(count,0);
+    context.activeChanged(); reply(foreground('launcher')); assert.equal(count,1);
+    context.released(false); assert.equal(focus,1);
+}
+console.log('PASS: overlay focus, stale foreground reply and handoff ownership');

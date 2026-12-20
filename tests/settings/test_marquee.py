@@ -1,4 +1,4 @@
-"""Run with uv run --with pyqt5 python tests/settings/marquee.py."""
+"""Run with uv run --with pyqt5 python tests/settings/test_marquee.py."""
 from pathlib import Path
 
 from PyQt5.QtCore import QUrl

@@ -11,11 +11,12 @@ from PyQt5.QtQuick import QQuickWindow
 from PyQt5.QtTest import QTest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "app/platform/webos"))
-from ha_bridge import Bridge
+from companion.bridge import Bridge
 
 # No listeners, device state or real services for this test.
 bridge = Bridge.__new__(Bridge)
 bridge.lock = threading.Condition()
+bridge.replacement = None
 bridge.enabled, bridge.pairing, bridge.images = True, None, {}
 bridge.events, bridge.state = deque(), {"token": "test"}
 
@@ -38,10 +39,10 @@ engine.warnings.connect(lambda messages: warnings.extend(m.toString() for m in m
 engine.loadData(b"""
 import QtQuick 2.9
 import QtQuick.Window 2.2
-import "../../app/ui"
+import "../../app/notifications"
 Window {
     width: 650; height: 480; visible: true
-    NativeNotice { id: card }
+    NotificationHost { id: card }
     function showText(title, body, icon, wrap) {
         card.present("companion", body, "", "", "", icon, 10, false, "", title, wrap)
     }

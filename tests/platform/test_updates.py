@@ -13,7 +13,7 @@ import zipfile
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-fixture = runpy.run_path(str(Path(__file__).with_name("lifecycle.py")))["Runtime"]
+fixture = runpy.run_path(str(Path(__file__).with_name("test_lifecycle.py")))["Runtime"]
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "app/platform/webos/maintenance")
 )
@@ -27,6 +27,7 @@ class Releases(unittest.TestCase):
     assert_user = fixture.assert_user
 
     def initialize(self):
+        self.enterContext(patch.object(updates, "night", return_value="night-1"))
         foreground = patch.object(tv, "foreground", return_value=tv.ID)
         foreground.start()
         self.addCleanup(foreground.stop)
@@ -38,6 +39,7 @@ class Releases(unittest.TestCase):
             **tv.read(tv.ACTIVE),
             "version": "0.2.0",
             "build": "second",
+            "managerSha256": tv.digest(b"# test bootstrap"),
             "files": {
                 k: {"sha256": tv.digest(v), "size": len(v)}
                 for k, v in self.files.items()
@@ -83,6 +85,28 @@ class Releases(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
+    def test_night_boundary(self):
+        stamp = updates.datetime.datetime.fromisoformat
+        def night(at):
+            return updates.night(stamp(at).timestamp())
+        self.assertIsNone(night("2026-12-17T19:59"))
+        self.assertEqual(night("2026-12-17T20:00"), night("2026-12-18T05:59"))
+        self.assertIsNone(night("2026-12-18T06:00"))
+        self.assertNotEqual(night("2026-12-17T20:00"), night("2026-12-18T20:00"))
+
+    def test_failed_check_consumes_night(self):
+        self.initialize()
+        updates.perform(tv, {"action":"auto-setting", "enabled":True})
+        with patch.object(updates, "latest", side_effect=OSError) as fetch:
+            with self.assertRaises(OSError):
+                updates.perform(tv, {"action":"automatic"})
+            self.assertEqual(updates.perform(tv, {"action":"automatic"}), {})
+            fetch.assert_called_once()
+        updates.perform(tv, {"action":"check"})
+        self.assertEqual(updates.perform(tv, {"action":"automatic"}), {})
+        with patch.object(updates, "night", return_value="night-2"):
+            self.assertTrue(updates.perform(tv, {"action":"automatic"})["queued"])
+
     def test_check_history(self):
         self.initialize()
         self.assertEqual(updates.last_check(tv), 0)
@@ -113,7 +137,7 @@ class Releases(unittest.TestCase):
             self.assertEqual(updates.last_check(tv), 200000)
             self.assertFalse(updates.perform(tv, {"action": "check"})["version"])
         self.assertEqual(updates.last_check(tv), 200010)
-        self.assertEqual(tv.read(tv.STATE / "last-check.json")["time"], 200000)
+        self.assertNotIn("time", tv.read(tv.STATE / "last-check.json"))
 
     def test_signature(self):
         self.initialize()
@@ -143,6 +167,24 @@ class Releases(unittest.TestCase):
         updates.perform(tv, {"action": "auto-setting", "enabled": False})
         self.assertFalse((tv.STATE / "next.py").exists())
         self.assert_user()
+
+    def test_automatic_with_system_home(self):
+        self.initialize()
+        tv.SELECTION.unlink()
+        tv.present.reset_mock()
+        updates.perform(tv, {"action": "auto-setting", "enabled": True})
+        self.assertTrue(updates.perform(tv, {"action": "automatic"})["queued"])
+        with patch.object(tv, "in_standby", return_value=True), patch.object(tv, "running", return_value=False):
+            result = tv.dispatch({"action": "standby"}, None, (tv.STATE / "next.py").read_bytes())
+        self.assertEqual(result["trial"], "second")
+        self.assertFalse(tv.SELECTION.exists())
+        self.assertFalse(set(tv.HOME_SERVICES).intersection(tv.healthy.call_args.args[0]))
+        tv.present.assert_not_called()
+        (tv.STATE / "presented").touch()
+        with patch.object(tv, "running", return_value=True):
+            tv.confirm_trial()
+        self.assertEqual(tv.read(tv.ACTIVE)["build"], "second")
+        self.assertFalse(tv.SELECTION.exists())
 
     def test_resident_standby(self):
         self.initialize()

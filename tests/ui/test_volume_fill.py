@@ -8,7 +8,7 @@ from PyQt5.QtQml import QQmlApplicationEngine
 app = QGuiApplication([])
 engine = QQmlApplicationEngine()
 root = Path(__file__).resolve().parents[2]
-engine.load(QUrl.fromLocalFile(str(root / "app/ui/VolumeIndicator.qml")))
+engine.load(QUrl.fromLocalFile(str(root / "app/audio/VolumeIndicator.qml")))
 hud = engine.rootObjects()[0]
 assert isinstance(hud, QQuickItem)
 clock = next(c for c in hud.findChildren(QObject) if c.property("coefficient") is not None)

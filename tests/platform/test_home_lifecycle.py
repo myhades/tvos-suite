@@ -4,25 +4,27 @@ from tempfile import TemporaryDirectory
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "app/platform/webos"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "app/platform/webos/shell"))
 with patch.dict(sys.modules, {"fcntl": object()} if sys.platform == "win32" else {}):
-    import home_session as session
+    import service as session
+    import home
+    import volume
 
 
 class VolumeTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        cache = patch.object(session, "CACHE", Path(tmp.name))
+        cache = patch.object(volume, "CACHE", Path(tmp.name))
         self.failed = cache.start() / "volume-failed"
         self.addCleanup(cache.stop)
 
     def adjust(self, code, **status):
-        with patch.object(session, "call", side_effect=[
+        with patch.object(volume, "call", side_effect=[
                 {"volumeStatus": status}, {"returnValue": True}]) as call:
-            session.adjust_volume(session.RELAY_VOLUME[code], time.monotonic())
+            volume.adjust_volume(volume.RELAY_VOLUME[code], time.monotonic())
             return call
 
     def test_silent_step(self):
@@ -44,7 +46,7 @@ class VolumeTests(unittest.TestCase):
         call = self.adjust(187, soundOutput="external_arc",
                            externalDeviceControl=True, volumeSyncable=False)
         call.assert_called_with("com.webos.service.eim/cec/sendKeyEvent",
-                                {"key": session.ARC_KEYS["volume-down"]})
+                                {"key": volume.ARC_KEYS["volume-down"]})
 
 
 class ReturnCoverTests(unittest.TestCase):
@@ -53,36 +55,80 @@ class ReturnCoverTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         directory = Path(tmp.name)/"commands"
         directory.mkdir()
-        self.cover = session.ReturnCover(directory)
+        self.respond = Mock()
+        self.cover = session.ReturnCover(directory, self.respond)
         self.card = {"primary": True, "appId": "kodi", "windowType": "_WEBOS_WINDOW_TYPE_CARD"}
         self.overlay = {"appId": session.APP, "windowType": "_WEBOS_WINDOW_TYPE_FLOATING"}
 
-    @patch.object(session, "launch")
-    def test_wait_for_cover_then_consume_exactly_once(self, launch):
-        self.cover.begin("kodi", "kodi-1.jpg")
+    def test_wait_for_cover_then_consume_exactly_once(self):
+        self.cover.begin("kodi", "kodi-1.jpg", 123)
         marker = self.cover.marker
         now = self.cover.deadline - .1
         self.cover.observe(now, [self.card], False)
-        launch.assert_not_called()
+        self.respond.assert_not_called()
         self.assertTrue(marker.exists())
         for _ in range(2):
             self.cover.observe(now, [self.card, self.overlay], False)
         self.assertFalse(marker.exists())
-        launch.assert_called_once_with(session.APP, "home", "kodi", "kodi-1.jpg")
+        self.respond.assert_called_once_with(123, "kodi", "kodi-1.jpg")
 
-    @patch.object(session, "launch")
-    def test_timeout_cannot_reuse_another_snapshot(self, launch):
-        self.cover.begin("kodi", "previous-0.jpg")
+    def test_timeout_cannot_reuse_another_snapshot(self):
+        self.cover.begin("kodi", "previous-0.jpg", 123)
         self.cover.observe(self.cover.deadline, [self.card], False)
-        launch.assert_called_once_with(session.APP, "home", "kodi", "")
+        self.respond.assert_called_once_with(123, "kodi", "")
 
-    @patch.object(session, "launch")
-    def test_sleep_or_changed_foreground_cancels(self, launch):
+    def test_sleep_or_changed_foreground_cancels(self):
         for blocked, card in [(True, self.card), (False, dict(self.card, appId="other"))]:
-            self.cover.begin("kodi", "kodi-0.jpg")
+            self.cover.begin("kodi", "kodi-0.jpg", 123)
             self.cover.observe(self.cover.deadline, [card, self.overlay], blocked)
             self.assertIsNone(self.cover.deadline)
-        launch.assert_not_called()
+            self.respond.assert_called_with(123, None, None)
+
+
+class ActivationTests(unittest.TestCase):
+    def setUp(self):
+        self.fallback = Mock()
+        self.pending = home.Activation(None, self.fallback)
+        for key, result in (("send", False), ("launch", None)):
+            mock = patch.object(home, key, return_value=result)
+            setattr(self, key, mock.start())
+            self.addCleanup(mock.stop)
+        self.windows = [{"primary": True, "appId": "kodi", "windowType": "_WEBOS_WINDOW_TYPE_CARD"}]
+        query = patch.object(home, "call", side_effect=lambda method: (
+            {"state": "Active"} if method == home.POWER else
+            {"returnValue": True, "foregroundAppInfo": self.windows}
+        ))
+        query.start()
+        self.addCleanup(query.stop)
+
+    def test_expire_retry_only_once_without_reusing_frame(self):
+        self.send.return_value = True
+        self.pending.request("home", True, "kodi")
+        token = self.pending.token
+        self.pending.finish(token, "kodi", "kodi-0.jpg")
+        self.pending.finish(token, "kodi", "kodi-0.jpg")
+        self.assertEqual(self.launch.call_count, 1)
+        self.pending.expire(self.pending.deadline)
+        self.launch.assert_called_with(home.APP, "home", "", None)
+        self.pending.expire(self.pending.deadline)
+        self.pending.expire(time.monotonic() + 30)
+        self.assertEqual(self.launch.call_count, 2)
+        self.fallback.assert_called_once()
+
+    def test_actual_card_or_other_app_cancels(self):
+        for card in (home.APP, "netflix"):
+            self.pending.request("home", True, "kodi")
+            self.pending.observe(card)
+            self.pending.expire(time.monotonic() + 30)
+        self.assertEqual(self.launch.call_count, 2)
+        self.fallback.assert_not_called()
+
+    def test_lost_window_event(self):
+        self.pending.request("home", True, "kodi")
+        self.windows[0]["appId"] = home.APP
+        self.pending.expire(self.pending.deadline)
+        self.assertIsNone(self.pending.token)
+        self.launch.assert_called_once()
 
 
 class Lifecycle(unittest.TestCase):
@@ -120,9 +166,9 @@ class Lifecycle(unittest.TestCase):
         self.assertIsNotNone(session.begin_reload(token, "idle", False))
         call.assert_called_with("com.webos.applicationManager/closeByAppId", {"id": session.APP})
 
-    @patch.object(session, "call")
+    @patch.object(home, "call")
     def test_repeated_reclaims_back_off_and_recover(self, call):
-        warm = session.WarmHome()
+        warm = home.WarmHome()
         call.return_value = {"returnValue": True, "running": []}
         for t in (0, .45, 1, 15.45, 16):
             warm.update(t, False, False, True)
@@ -136,13 +182,13 @@ class Lifecycle(unittest.TestCase):
         warm.update(108, False, True, True)
         self.assertIsNone(warm.due)
 
-    @patch.object(session, "call")
+    @patch.object(home, "call")
     def test_home_press_racing_preload(self, call):
-        warm = session.WarmHome()
+        warm = home.WarmHome()
         warm.update(0, False, False, True)
-        call.return_value = {"returnValue": True, "running": [{"id": session.APP}]}
+        call.return_value = {"returnValue": True, "running": [{"id": home.APP}]}
         warm.fire(1)
-        call.assert_called_once_with(session.RUNNING)
+        call.assert_called_once_with(home.RUNNING)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@ from pathlib import Path
 import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "app/platform/webos"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "app/platform/webos/shell"))
 import saver_policy
 
 
@@ -39,6 +39,23 @@ class SaverPolicy(unittest.TestCase):
         session["playState"] = "playing"
         self.assertEqual(saver_policy.playback("netflix", "launcher", {"foregroundAppInfo": [session]},
                                              video, pipelines), "video")
+
+    def test_missing_session_and_pipeline_only_playback(self):
+        media = {"foregroundAppInfo": []}
+        video = {"foregroundVideoWindow": []}
+        def classify(app, pipes):
+            return saver_policy.playback(app, "launcher", media, video, pipes)
+
+        self.assertEqual(classify("netflix", []), "unknown")
+        pipe = dict(currentAppId="netflix", mediaState="MEDIA_PLAY", resource=[{"resource": "ADEC"}])
+        self.assertEqual(classify("netflix", [pipe]), "video")
+        pipe["currentAppId"] = "spotify-beehive"
+        self.assertEqual(classify("spotify-beehive", [pipe]), "audio")
+        pipe["mediaState"] = "MEDIA_PAUSE"
+        self.assertEqual(classify("spotify-beehive", [pipe]), "idle")
+        del pipe["mediaState"]
+        self.assertEqual(classify("spotify-beehive", [pipe]), "unknown")
+        self.assertEqual(classify("settings", []), "idle")
 
     def test_active_audio_is_distinct_from_unknown_and_video_wins(self):
         audio = {"appId": "music", "playState": "playing", "type": "media", "mediaId": "song"}

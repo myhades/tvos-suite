@@ -10,10 +10,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "tools/device"), str(ROOT / "components/airplay")]
-import archive
+sys.path[:0] = [str(ROOT / "tools/device"), str(ROOT / "app/platform/webos/maintenance")]
+import backup_archive as archive
 import lifecycle as tv
-import manage
+import airplay_manager as manage
 import payload
 import user_data as data
 
@@ -126,13 +126,17 @@ class Transfer(unittest.TestCase):
     def test_component(self):
         app = manage.ROOT / "python/bin/python3.12"
         tv.atomic(app, b"runtime")
+        self.assertFalse(manage.perform(tv, {"operation": "status"})["managed"])
         req = {"operation": "deploy", "files": manage.bundle(ROOT)}
         with patch.object(tv, "active", return_value=False), patch.object(tv, "run"):
+            with self.assertRaises(RuntimeError):
+                manage.perform(tv, req)
+            tv.save(manage.ROOT / "component.json", {"id":"airplay", "format":1})
             installed = manage.perform(tv, req)
             self.assertEqual(
                 manage.perform(tv, dict(req, operation="verify"))["verified"], installed["build"]
             )
-            self.assertNotIn("airplay.py", str(list(payload.paths())))
+            self.assertNotIn("sender.py", str(list(payload.paths())))
             manage.perform(tv, {"operation": "remove"})
             self.assertTrue(app.exists())
             self.assertFalse((manage.ROOT / "adapter").exists())

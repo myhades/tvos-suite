@@ -6,14 +6,32 @@ import unittest
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-path = Path(__file__).resolve().parents[2] / "app/platform/webos/home_remote.py"
-spec = importlib.util.spec_from_file_location("home_remote", path)
+path = Path(__file__).resolve().parents[2] / "app/platform/webos/shell/remote.py"
+spec = importlib.util.spec_from_file_location("remote", path)
 remote = importlib.util.module_from_spec(spec)
 if sys.platform == "win32":
     with patch.dict(sys.modules, {"fcntl": object()}):
         spec.loader.exec_module(remote)
 else:
     spec.loader.exec_module(remote)
+
+
+class ButtonOverride(unittest.TestCase):
+    def test_explicit_opt_in(self):
+        with TemporaryDirectory() as root, patch.object(remote, "_last_mapping", {}):
+            db = Path(root) / "prefs.sqlite"
+            with patch.object(remote, "DB", db):
+                for key in remote.DEFAULTS:
+                    self.assertFalse(remote.mapping(key)[0])
+                with remote.sqlite3.connect(db) as connection:
+                    connection.execute("CREATE TABLE kv(k,v)")
+                    connection.execute("INSERT INTO kv VALUES('remoteButtons',?)",
+                                       ('{"home":{"enabled":true},"settings":{"long":"quick"}}',))
+                connection.close()
+                self.assertTrue(remote.mapping("home")[0])
+                self.assertFalse(remote.mapping("settings")[0])
+                db.unlink()
+                self.assertFalse(remote.mapping("home")[0])
 
 
 class VolumeOverride(unittest.TestCase):

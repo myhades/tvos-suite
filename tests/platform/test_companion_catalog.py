@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "app/platform/webos"))
-from ha_bridge import Bridge
+from companion.bridge import Bridge
 
 
 def receiver(directory):
@@ -19,21 +19,35 @@ with TemporaryDirectory() as root:
         bridge.route(False, "POST", "/v1/pair", {}, "")
         _, result = bridge.route(False, "POST", "/v1/pair/confirm", bridge.pairing, "")
         auth = "Bearer " + result["token"]
+        assert not bridge.settings()["paired"]
         catalog = {"scenes": [{"id": "scene.night", "title": "Night"}], "cameras": [{
             "id": "camera.entry", "title": "Entry", "image": "private-url",
             "stream": {"url": "private-url"}, "accessories": [
                 {"id": "light.hall", "title": "Hall", "type": "light", "on": True}]}]}
         assert bridge.route(False, "POST", "/v1/config", catalog, auth)[0] == 200
+        bridge.next_pair = 0
+        bridge.route(False, "POST", "/v1/pair", {}, "")
+        _, new = bridge.route(False, "POST", "/v1/pair/confirm", bridge.pairing, "")
+        pending = "Bearer " + new["token"]
+        assert bridge.authorized(auth) and not bridge.authorized(pending)
+        assert bridge.display_catalog()["scenes"] == catalog["scenes"]
+        assert bridge.route(False, "POST", "/v1/unpair", {}, pending)[0] == 401
+        with patch.object(bridge, "save", side_effect=OSError):
+            assert bridge.route(False, "POST", "/v1/config", catalog, pending)[0] == 500
+        assert bridge.authorized(auth)
+        assert bridge.route(False, "POST", "/v1/config", catalog, pending)[0] == 200
+        assert bridge.authorized(pending) and not bridge.authorized(auth)
+        auth = pending
         assert "private-url" not in bridge.state_path.read_text()
-        file, _ = bridge.camera_snapshot("camera.entry")
-        bridge.write_snapshot("camera.entry", file, b"old", 1000)
+        file, _ = bridge.cameras.camera_snapshot("camera.entry")
+        bridge.cameras.write_snapshot("camera.entry", file, b"old", 1000)
         assert file.exists()
         path = "/ui/camera-snapshot/camera.entry"
         assert bridge.route(True, "POST", path, {"clear": True}, "") == (200, {})
         assert not file.exists()
-        assert not bridge.write_snapshot("camera.entry", file, b"late", 2000)
+        assert not bridge.cameras.write_snapshot("camera.entry", file, b"late", 2000)
         assert not file.exists()
-        assert bridge.write_snapshot("camera.entry", file, b"fresh", bridge.snapshot_cutoffs["camera.entry"] + 1)
+        assert bridge.cameras.write_snapshot("camera.entry", file, b"fresh", bridge.cameras.snapshot_cutoffs["camera.entry"] + 1)
         assert file.read_bytes() == b"fresh"
 
         def click():
@@ -50,7 +64,7 @@ with TemporaryDirectory() as root:
                 assert not pending.done()
                 bridge.route(False, "POST", "/v1/scene-result", reply, auth)
                 assert pending.result(timeout=1) == (200, {"ok": success})
-            with patch("ha_bridge.SCENE_TIMEOUT", .15):
+            with patch("companion.bridge.SCENE_TIMEOUT", .15):
                 pending = pool.submit(click)
                 _, result = bridge.route(False, "GET", "/v1/actions", {}, auth)
                 assert pending.result(timeout=1)[0] == 504
@@ -75,3 +89,24 @@ with TemporaryDirectory() as root:
         assert bridge.route(True, "POST", "/ui/unpair", {}, "")[0] == 200
         assert bridge.display_catalog() is None and "catalog" not in bridge.state
 print("PASS: offline catalog, reconnect, empty catalog and unpair")
+
+# Launcher lifecycle and maintenance remain available even if HA cannot start.
+from http.client import HTTPConnection
+from launcher_service import LauncherService
+
+with TemporaryDirectory() as root:
+    lifecycle = Path(root) / "lifecycle"
+    lifecycle.mkdir()
+    (lifecycle / "transaction.json").touch()
+    with patch("companion.bridge.Bridge", side_effect=ValueError("broken state")), patch("logging.exception"):
+        with closing(LauncherService(Path(root) / "companion", "Test", ui_port=0, on_tv=True)) as service:
+            def post(path, body="{}"):
+                with closing(HTTPConnection("127.0.0.1", service.local_port, timeout=3)) as client:
+                    client.request("POST", path, body)
+                    return client.getresponse().status
+
+            assert post("/ui/presented") == 200
+            assert (lifecycle / "presented").exists()
+            assert post("/ui/maintenance/prepare", '{"action":"export"}') == 200
+            assert post("/ui/scene") == 503
+print("PASS: launcher API remains usable without the companion")

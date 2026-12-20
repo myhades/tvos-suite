@@ -20,6 +20,8 @@ class Runtime(unittest.TestCase):
         state, work = root / "data/lifecycle", root / "work"
         self.root = root
         paths = dict(
+            LUNA_DEV=root / "luna",
+            AIRPLAY=root / "component",
             PRIVATE_TREES=(root / "qt", root / "component", root / "media"),
             CACHE=root / "cache",
             APP=root / "ipk",
@@ -61,12 +63,13 @@ class Runtime(unittest.TestCase):
             stub.start()
             self.addCleanup(stub.stop)
 
-    def upload(self):
+    def upload(self, manager=b"manager"):
         m = {
             "id": tv.ID,
             "format": 1,
             "version": "1",
             "build": "new",
+            "managerSha256": tv.digest(manager),
             "files": {k: {"sha256": tv.digest(v), "size": len(v)} for k, v in self.files.items()},
         }
         changes = tv.plan(m)
@@ -99,7 +102,7 @@ class Runtime(unittest.TestCase):
         tv.SELECTION.unlink()
         bundle = tv.APP / "bootstrap"
         tv.save(bundle / "runtime.json", manifest)
-        tv.atomic(bundle / "lifecycle.py", b"# manager")
+        tv.atomic(bundle / "lifecycle.py", b"manager")
         for key, body in self.files.items():
             if key.startswith("package/"):
                 tv.atomic(tv.target(key), body, 0o644)
@@ -107,7 +110,9 @@ class Runtime(unittest.TestCase):
                 tv.atomic(bundle / key, body)
         with patch.object(tv, "profile") as profile:
             tv.install_local()
-            profile.assert_called_once_with("enable")
+            profile.assert_not_called()
+            self.assertFalse(tv.SELECTION.exists())
+            self.assertNotIn("shell", tv.healthy.call_args.args[0])
             tv.ensure_qml_permissions.assert_called_once_with()
         tv.verify(manifest)
         self.assertEqual(tv.read(tv.ACTIVE), manifest)
@@ -168,6 +173,50 @@ class Runtime(unittest.TestCase):
         self.assertEqual((tv.APP / "app/main.qml").read_bytes(), b"existing")
         self.assertFalse(tv.ACTIVE.exists())
         self.assert_user()
+
+    def test_staged_manager_mismatch(self):
+        self.upload()
+        with self.assertRaisesRegex(RuntimeError, "Manager differs"):
+            tv.activate(b"# different")
+        tv.stop_services.assert_not_called()
+        self.assertFalse(tv.JOURNAL.exists())
+
+    def test_manager_rollback_at_commit(self):
+        self.upload(b"# replacement")
+        manager = tv.STATE / "recover.py"
+        tv.atomic(manager, b"# previous", 0o640)
+        original = tv.save
+        def fail_manifest(path, data):
+            if path == tv.ACTIVE:
+                self.assertEqual(manager.read_bytes(), b"# replacement")
+                raise OSError("interrupted commit")
+            original(path, data)
+        with patch.object(tv, "save", side_effect=fail_manifest):
+            with self.assertRaisesRegex(OSError, "interrupted commit"):
+                tv.activate(b"# replacement")
+        self.assertEqual(manager.read_bytes(), b"# previous")
+        self.assertEqual(manager.stat().st_mode & 0o777, 0o640)
+        self.assertFalse((tv.STATE / "transaction.py").exists())
+        self.assert_user()
+
+    def test_retired_support_is_checked(self):
+        self.upload(b"# previous")
+        tv.activate(b"# previous")
+        key = "shell/volume.py"
+        path = tv.DATA / key
+        old = tv.read(tv.ACTIVE)
+        self.files.pop("support/" + key)
+        with patch.dict(tv.COPIES):
+            del tv.COPIES[key]
+            path.write_bytes(b"edited")
+            with self.assertRaisesRegex(RuntimeError, "Modified obsolete"):
+                self.upload()
+            path.write_bytes(b"# helper\n")
+            self.upload(b"# next")
+            tv.activate(b"# next")
+            self.assertFalse(path.exists())
+            self.assertNotIn(key, tv.read(tv.ACTIVE)["supportSources"])
+            self.assertIn(key, old["supportSources"])
 
     def test_power_loss(self):
         self.upload()
@@ -293,6 +342,37 @@ class Runtime(unittest.TestCase):
         self.assertEqual((self.root / "external/file").read_bytes(), b"original")
         self.assertEqual((tv.DATA / "screensaver/photos/family.jpg").read_bytes(), b"user")
         self.assertEqual((tv.DATA / "backups/test.tvossuite").read_bytes(), b"export")
+
+    def test_uninstall_retries_after_package_removal(self):
+        self.upload()
+        tv.activate(b"manager")
+        tv.SELECTION.unlink()
+        tv.restore_home.return_value = {"home": "lg", "selection": "lg"}
+        role = tv.registration_files()[-1]
+        tv.save(role, {"appId": tv.ID})
+        tv.save(tv.STATE / "registration.json", {"roles.d/" + role.name: tv.checksum(role)})
+        journal = tv.DATA / "airplay-restore.json"
+        tv.save(journal, {"mute": {}})
+        tv.save(tv.AIRPLAY / "component.json", {"id": "airplay", "format": 1})
+        tv.atomic(tv.AIRPLAY / "adapter/bridge.py", b"# stub")
+
+        def call(method, **params):
+            if method.endswith("/remove"):
+                (tv.APP / "appinfo.json").unlink()
+                tv.save(role, {"changed": True})
+
+        with patch.object(tv, "luna", side_effect=call), patch.object(tv, "foreground", return_value="lg"), patch.object(tv, "run"):
+            with self.assertRaisesRegex(RuntimeError, "restoration pending"):
+                tv.uninstall()
+            self.assertTrue(journal.exists() and (tv.APP / "appinfo.json").exists())
+            journal.unlink()
+            with self.assertRaisesRegex(RuntimeError, "Unexpected registration"):
+                tv.uninstall()
+            self.assertTrue(role.exists())
+            self.assertFalse((tv.APP / "appinfo.json").exists())
+            tv.save(role, {"appId": tv.ID})
+            self.assertTrue(tv.uninstall()["uninstalled"])
+        self.assertFalse(role.exists() or (tv.STATE / "uninstall.json").exists())
 
     def test_uninstall_requires_restored_home(self):
         self.upload()

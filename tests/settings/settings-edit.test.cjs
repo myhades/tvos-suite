@@ -1,5 +1,5 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
-const pagesSource=fs.readFileSync(require('path').join(__dirname, '../../app/settings/SettingsPages.qml'),'utf8');
+const pagesSource=fs.readFileSync(require('path').join(__dirname, '../../app/settings/SettingsCatalog.qml'),'utf8');
 const s=pagesSource+'\n'+fs.readFileSync(require('path').join(__dirname, '../../app/home/Home.qml'),'utf8');
 function fn(n,text=s){let a=text.indexOf('function '+n+'('),b=text.indexOf('{',a),d=1,i=b+1;for(;d;i++){if(text[i]==='{')d++;if(text[i]==='}')d--;}return text.slice(a,i);}
 const Qt={Key_Left:1,Key_Right:2,Key_Up:3,Key_Down:4,Key_Return:5,Key_Back:6};
@@ -47,6 +47,15 @@ c.Ui.localizedLanguageName=tag=>c.Messages.format(c.Ui.language,({de:'German',en
 c.tvTimeFormat='HH24';c.clock={update(){}};c.onOff=v=>v?'On':'Off';
 vm.runInContext(fn('choicePage'),c);
 const pages=id=>c.pageFor(id).rows.map(r=>r.page).filter(Boolean);
+c.remote=c;
+vm.runInContext(fn('remoteButton',fs.readFileSync(require('path').join(__dirname,'../../app/home/RemoteInput.qml'),'utf8')),c);
+c.remoteButtons={};
+c.remoteActionLabel=v=>v;
+const remoteValues=()=>Array.from(c.pageFor('remote').rows.filter(r=>!r.hidden),r=>r.value);
+assert.deepEqual(remoteValues(),['LG Magic Remote','Off','Off','Off','Off']);
+c.remoteButtons.home={enabled:true};
+assert.equal(c.remoteButton('home').enabled,true);
+c.remoteButtons={};
 c.requestStandby=()=>{};
 c.openLegal=()=>{};
 const power=c.pageFor('top').rows.at(-1);
@@ -161,7 +170,7 @@ for(const [mode,label] of [['Automatic','自动'],['On','显示'],['Off','隐藏
 c.sources[0].connected=true;c.sourcePref=()=>({});
 assert.equal(c.pageFor('sources').rows[0].note,'“HDMI 1”已连接。');
 c.Ui.text=englishText;
-const maintenanceSource=fs.readFileSync(require('path').join(__dirname,'../../app/settings/MaintenancePages.qml'),'utf8');
+const maintenanceSource=fs.readFileSync(require('path').join(__dirname,'../../app/settings/MaintenanceCatalog.qml'),'utf8');
 let notice, noticeTitle;
 c.maintenance=vm.createContext({host:c,Ui:c.Ui,updated:false,demo:true,projectUrl:'github.com/myhades/tvos-suite',dialog:{alert:(title,body)=>{noticeTitle=title;notice=body;}}});
 for(const n of ['pageFor','about','build','version','info','size','showProject','showHelp','resetOptions']) vm.runInContext(fn(n,maintenanceSource),c.maintenance);
@@ -274,12 +283,19 @@ assert(notice.includes('github.com/myhades/tvos-suite'));
 assert.equal(previewSystem[3].act,c.reloadLauncher);
 assert(!device[3].disclosure && !device[3].page);
 const calls=[];
+const controllerSource=fs.readFileSync(require('path').join(__dirname,'../../app/settings/MaintenanceController.qml'),'utf8');
 const restartCtx={restartingDevice:false,onTv:true,previewReturn:()=>{},deviceRestartTimeout:{start(){}},refreshSettings(){},
     appId:'tv',call:(uri,request)=>calls.push(request.settings.powerRequest)};
-const reboot=vm.runInNewContext('('+fn('restartDevice')+')',restartCtx);
+restartCtx.companionSettings={systemHome:false};
+restartCtx.deviceCommand=vm.runInNewContext('('+fn('deviceCommand',controllerSource)+')',restartCtx);
+const reboot=vm.runInNewContext('('+fn('restartDevice',controllerSource)+')',restartCtx);
 reboot();assert.equal(calls.length,0);
 restartCtx.previewReturn=null;restartCtx.restartingDevice=false;reboot();reboot();assert.equal(calls.length,1);
 assert.match(calls[0],/^reboot:[0-9]{13}$/);
+restartCtx.companionSettings.systemHome=true;
+restartCtx.maintenanceRequest=action=>calls.push(action);
+restartCtx.restartingDevice=false;reboot();
+assert.deepEqual(calls.slice(1),['restart-device']);
 const privacy=c.pageFor('preferences').rows.find(r=>r.label==='Reduce Tracking');
 assert(privacy.busy && !privacy.value);
 c.privacySaving=false;

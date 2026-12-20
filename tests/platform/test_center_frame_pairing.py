@@ -1,4 +1,4 @@
-"""Run on Linux with python3 tests/platform/center-frame-pairing.py."""
+"""Run on Linux with python3 tests/platform/test_center_frame_pairing.py."""
 import ctypes
 from pathlib import Path
 import socket
@@ -8,7 +8,7 @@ from time import monotonic, monotonic_ns, sleep
 import tempfile
 from threading import Event, Thread
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "app/platform/webos"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "app/platform/webos/shell"))
 import center_frames
 
 

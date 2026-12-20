@@ -16,14 +16,14 @@ sys.path[:0] = [
     str(ROOT / p)
     for p in ("tools/device", "components/airplay", "app/platform/webos/maintenance")
 ]
-import archive
+import backup_archive as archive
 import gateway
 import lifecycle as tv
-import manage
+import airplay_manager as manage
 import media_cache
 import service
 import user_data
-from openssl_archive import OpenSSLCipher
+from backup_crypto import OpenSSLCipher
 
 
 class Maintenance(unittest.TestCase):
@@ -34,6 +34,8 @@ class Maintenance(unittest.TestCase):
         for obj, key, p in [
             (tv, "DATA", "data"),
             (tv, "ACTIVE", "installed"),
+            (tv, "SELECTION", "selection"),
+            (tv, "CACHE", "cache"),
             (tv, "JOURNAL", "journal"),
             (user_data, "DB", "db"),
             (manage, "ROOT", "component"),
@@ -144,6 +146,12 @@ class Maintenance(unittest.TestCase):
         ):
             self.assertTrue(install(output.read_bytes())["installed"])
             self.assertTrue(service.info(tv, "airplay")["component"])
+            entry = manage.ROOT / "adapter/start.sh"
+            entry.rename(entry.with_suffix(".missing"))
+            broken = service.info(tv, "airplay")
+            self.assertTrue(broken["managed"])
+            self.assertIsNone(broken["component"])
+            entry.with_suffix(".missing").rename(entry)
             with self.assertRaises(RuntimeError):
                 install(b"broken")
             self.assertTrue((manage.ROOT / "adapter/start.sh").is_file())
@@ -186,7 +194,67 @@ class Maintenance(unittest.TestCase):
         self.assertGreater(result["free"], 0)
         self.assertNotIn("cache", result)
 
+    def test_standalone_controls(self):
+        with patch.object(tv, "SELECTION", self.root / "selection"), patch.object(tv, "run") as run, \
+                patch.object(tv, "luna") as luna, patch.object(tv, "stop_launcher") as stop, patch.object(tv, "present") as show:
+            for action in ("restart-device", "power-off", "restart-launcher"):
+                self.assertTrue(service.perform(tv, {"action": action})["returnValue"])
+            stop.assert_called_once()
+            show.assert_called_once()
+            run.assert_called_once_with("systemctl", "--no-block", "reboot", timeout=4)
+            luna.assert_called_once_with("com.webos.service.tvpower/power/powerOff", reason="remoteKey")
+            tv.SELECTION.touch()
+            with self.assertRaises(RuntimeError):
+                service.perform(tv, {"action":"restart-device"})
+
+    def test_setup_home_is_opt_in(self):
+        tv.save(tv.ACTIVE, {"id": tv.ID})
+        with (
+            patch.object(tv, "profile", side_effect=lambda _: tv.SELECTION.touch()) as select,
+            patch.object(tv, "active", return_value=False),
+            patch.object(tv, "start_services") as start,
+            patch.object(tv, "healthy") as health,
+        ):
+            service.perform(tv, {"action": "setup-save", "step": "home", "useHome": True})
+            select.assert_not_called()
+            self.assertFalse(tv.SELECTION.exists())
+            request = {"action": "setup-finish", "useHome": True}
+            self.assertTrue(service.perform(tv, request)["selected"])
+            self.assertTrue(service.perform(tv, request)["complete"])
+            select.assert_called_once_with("enable")
+            start.assert_called_once_with(["home", "shell"])
+            health.assert_called_once_with(["home", "shell"])
+
+    def test_setup_import_and_finish(self):
+        tv.save(tv.ACTIVE, {"id": tv.ID})
+        service.perform(tv, {"action": "setup-save", "step": "backup", "useHome": True})
+        file = Path(service.perform(tv, {"action": "export", "password": ""})["path"])
+        self.assertNotIn("setup.json", archive.unseal(file.read_bytes(), "")["files"])
+        req = dict(action="import", file=file.name, password="", resumeStep="remote")
+        with (
+            patch.object(tv, "active", return_value=False), patch.object(tv, "stop_services"),
+            patch.object(tv, "stop_launcher"), patch.object(tv, "start_services"), patch.object(tv, "present"),
+        ):
+            service.perform(tv, req)
+        state = service.info(tv, "setup")
+        self.assertEqual(state["step"], "remote")
+        self.assertTrue(state["imported"] and state["useHome"])
+        finish = {"action": "setup-finish", "useHome": True}
+        with (
+            patch.object(tv, "profile", side_effect=lambda _: tv.SELECTION.touch()),
+            patch.object(tv, "active", return_value=False), patch.object(tv, "start_services"),
+            patch.object(tv, "healthy", side_effect=RuntimeError("remote")),
+            patch.object(tv, "restore_home", side_effect=tv.SELECTION.unlink),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "remote"):
+                service.perform(tv, finish)
+        self.assertFalse(tv.SELECTION.exists())
+        self.assertFalse(service.info(tv, "setup")["complete"])
+        self.assertTrue(service.perform(tv, dict(finish, useHome=False))["complete"])
+        self.assertFalse(service.perform(tv, finish)["selected"])
+
     def test_reset(self):
+        tv.save(tv.DATA / "setup.json", {"complete": True})
         with (
             patch.object(tv, "active", return_value=False),
             patch.object(tv, "stop_services"),
@@ -198,6 +266,7 @@ class Maintenance(unittest.TestCase):
             self.db.execute("SELECT count(*) FROM kv WHERE k='prefs'").fetchone()[0], 0
         )
         self.assertEqual(self.db.execute("SELECT count(*) FROM kv").fetchone()[0], 3)
+        self.assertFalse(service.info(tv, "setup")["complete"])
 
 
 if __name__ == "__main__":

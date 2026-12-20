@@ -7,8 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "app/shelf"))
-import kodi
-import kodi_play
+import provider_kodi as kodi
 
 
 class KodiLibrary(unittest.TestCase):
@@ -53,9 +52,9 @@ class KodiLibrary(unittest.TestCase):
             second = added["items"][1]["playAction"]
             self.assertEqual((first["kind"], first["id"], first["resume"]), ("episode", 3, True))
             self.assertEqual((second["id"], second["resume"]), (4, False))
-            kodi_play.validate(first, profile)
+            kodi.validate(first, profile)
             with self.assertRaises(ValueError):
-                kodi_play.validate(dict(first, id=4), profile)
+                kodi.validate(dict(first, id=4), profile)
 
 
 if __name__ == "__main__":

@@ -1,11 +1,16 @@
 """Provider response, ordering and snapshot lifecycle checks; no device or credentials required."""
 import importlib.util
+import sys
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "app/shelf"))
+import provider_spotify
+import provider_webos
 
 spec = importlib.util.spec_from_file_location("providers", Path(__file__).resolve().parents[2] / "app/shelf/providers.py")
 p = importlib.util.module_from_spec(spec)
@@ -19,10 +24,10 @@ class Providers(unittest.TestCase):
             rows.append({"type": "content", "category": group, "contentId": str(i), "titleText": str(i),
                          "image": {"url": "card"}, "catalog": '{"release_year":2025}',
                          "onClick": {"targetAppId": "netflix", "contentId": "action-" + str(i)}})
-        items = p.native_feed("netflix", rows)["items"]
+        items = provider_webos.native_feed("netflix", rows)["items"]
         self.assertEqual([i["id"] for i in items], ["0","1","2"])
         self.assertEqual(items[0]["displayAction"], {"contentTarget": "action-0"})
-        groups = p.native_feed("amazon", rows)["sections"]
+        groups = provider_webos.native_feed("amazon", rows)["sections"]
         self.assertEqual([g["title"] for g in groups], ["A","B"])
         self.assertEqual([it["id"] for it in groups[0]["items"]], ["0","2"])
         self.assertEqual(groups[0]["items"][0]["year"], 2025)
@@ -36,7 +41,7 @@ class Providers(unittest.TestCase):
         saved = {"items": [{"album": dict(album, images=[])}] + [{"album": obj("album", str(i))} for i in range(12)]}
         playlists = {"items": [None, obj("playlist", "mix")]}
         with patch.object(p, "http_json", side_effect=[recent, saved, playlists]) as get:
-            feed = p.spotify_shelf("test")
+            feed = provider_spotify.spotify_shelf("test", p.http_json)
         self.assertEqual(get.call_count, 3)
         self.assertEqual(feed["mediaType"], "music")
         self.assertEqual([(g["id"], len(g["items"])) for g in feed["sections"]],
@@ -45,7 +50,7 @@ class Providers(unittest.TestCase):
         self.assertEqual((item["shape"], item["displayAction"]), ("square", {"contentTarget":"spotify:playlist:mix"}))
         self.assertNotIn("playAction", item)
         with patch.object(p, "http_json", return_value={"items": []}):
-            self.assertEqual(p.spotify_shelf("test")["sections"], [])
+            self.assertEqual(provider_spotify.spotify_shelf("test", p.http_json)["sections"], [])
 
     def test_spotify_offline_week(self):
         app = "spotify-beehive"

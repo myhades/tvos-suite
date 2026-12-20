@@ -3,8 +3,8 @@ import QtTest 1.2
 import "../../app/settings" as Launcher
 
 TestCase {
-    name: "IconRefresh"
-    Launcher.IconRefresh { id: job; monitorWorker: false }
+    name: "IconRefreshController"
+    Launcher.IconRefreshController { id: job; monitorWorker: false }
     SignalSpy { id: starts; target: job; signalName: "requested" }
     SignalSpy { id: finishes; target: job; signalName: "completed" }
 

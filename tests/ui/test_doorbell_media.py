@@ -36,7 +36,7 @@ class DoorbellMediaTest(unittest.TestCase):
 
     def test_expand_snapshot_before_first_live_frame(self):
         with TemporaryDirectory() as directory:
-            ui = (Path(__file__).resolve().parents[2] / "app/ui").as_uri()
+            ui = (Path(__file__).resolve().parents[2] / "app/notifications").as_uri()
             still = Path(directory) / "still.jpg"
             still.write_bytes(bytes(jpeg("red")))
             wrapper = Path(directory) / "Snapshot.qml"
@@ -44,7 +44,7 @@ class DoorbellMediaTest(unittest.TestCase):
 import "{ui}" as UI
 Item {{
     width: 800; height: 450
-    UI.NativeNotice {{ id: card; x:305; y:50 }}
+    UI.NotificationHost {{ id: card; x:305; y:50 }}
     function ring() {{ card.present("doorbell","Test","{still.as_uri()}","","abc","",10,true); }}
     function home() {{ card.toggleCamera(); }}
 }}""", encoding="utf-8")
@@ -75,13 +75,13 @@ Item {{
         sockets = []
         server.newConnection.connect(lambda: sockets.append(server.nextPendingConnection()))
         with TemporaryDirectory() as directory:
-            ui = (Path(__file__).resolve().parents[2] / "app/ui").as_uri()
+            ui = (Path(__file__).resolve().parents[2] / "app/notifications").as_uri()
             wrapper = Path(directory) / "Notice.qml"
             wrapper.write_text(f"""import QtQuick 2.9
 import "{ui}" as UI
 Item {{
     width: 800; height: 450
-    UI.NativeNotice {{ id: card; x:305; y:50 }}
+    UI.NotificationHost {{ id: card; x:305; y:50 }}
     readonly property bool full: card.expanded
     readonly property bool showing: card.showing
     function ring() {{
@@ -129,7 +129,7 @@ Item {{
                 for y in range(90):
                     image.setPixelColor(x, y, QColor("blue"))
             self.assertTrue(image.save(str(path / "still.png")))
-            ui = (Path(__file__).resolve().parents[2] / "app/ui").as_uri()
+            ui = (Path(__file__).resolve().parents[2] / "app/notifications").as_uri()
             wrapper = path / "Card.qml"
             wrapper.write_text(f'''import QtQuick 2.9
 import "{ui}" as UI
@@ -163,7 +163,7 @@ UI.DoorbellNotice {{
 
         server.newConnection.connect(connected)
         view = QQuickView()
-        view.setSource(QUrl.fromLocalFile(str(Path(__file__).resolve().parents[2] / "app/ui/DoorbellNotice.qml")))
+        view.setSource(QUrl.fromLocalFile(str(Path(__file__).resolve().parents[2] / "app/notifications/DoorbellNotice.qml")))
         self.assertEqual(view.status(), view.Ready)
         card = view.rootObject()
         card.setWidth(444)
