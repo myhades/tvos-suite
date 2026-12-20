@@ -1,4 +1,6 @@
 import QtQuick 2.9
+import "../audio"
+import "../camera"
 import "../design/materials/GlassLighting.js" as Lighting
 import "../design/materials/MaterialStyles.js" as Styles
 import QtQuick.Window 2.3
@@ -666,7 +668,7 @@ Item {
             delegate: CenterPanel { center: stage.parent; pageName: modelData }
         }
     }
-    HomeCamera {
+    CameraViewer {
         id: cameraView; anchors.fill: parent; center: parent
         imageSource: (tileOpacity>0 || expanded) ? center.cameraImage : ""
         focusScale: center.row===0 && center.page==="home" ? 1.035 : 1
