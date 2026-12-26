@@ -8,7 +8,8 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
-URL = "https://github.com/myhades/tvos-suite/releases/download/screensaver-catalog/resources.json"
+ASSET = "resources-v2.json"
+URL = "https://github.com/myhades/tvos-suite/releases/download/screensaver-catalog/" + ASSET
 DIRECTORY = Path("/var/lib/tvos-suite/screensaver")
 LIMIT = 2 * 1024 * 1024
 KIND = "com.myhades.tvossuite.screensavers"
@@ -51,6 +52,11 @@ def validate(doc):
             require(re.fullmatch("[A-Za-z0-9_-]+", title))
             require(title + ".mov" in movie["files"])
             groups.append(movie["files"])
+    if "sha256" in source:
+        hashes = source["sha256"]
+        require(isinstance(hashes, dict) and set(hashes) == {name for files in groups for name in files})
+        require(all(isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value)
+                    for value in hashes.values()))
     for files in groups:
         require(files)
         for name, entry in files.items():

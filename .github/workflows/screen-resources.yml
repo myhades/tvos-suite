@@ -51,8 +51,8 @@ jobs:
         run: |
           tag=screensaver-catalog
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" resources.json --clobber
+            gh release upload "$tag" resources-v2.json --clobber
           else
-            gh release create "$tag" resources.json --target "$GITHUB_SHA" --prerelease --latest=false \
+            gh release create "$tag" resources-v2.json --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "Screen Saver Catalog" --notes "Signed download locations and media indexes. No launcher update required."
           fi

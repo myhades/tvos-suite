@@ -17,6 +17,8 @@ SAVER = ROOT / "app/screensaver"
 sys.path[:0] = [str(ROOT / "app/platform/webos/maintenance"), str(ROOT / "app/platform/webos/inventory")]
 import resources
 import store_icons
+sys.path.insert(0, str(SAVER))
+from snoopy.library import HTTP_HEADERS
 
 APPLE_TLS = ssl.create_default_context()
 APPLE_TLS.load_verify_locations(str(SAVER / "aerials/apple-root.pem"))
@@ -44,11 +46,12 @@ def sign_document(doc):
                                signature=base64.b64encode(key.sign(data)).decode())).encode()
     if len(envelope) > resources.LIMIT:
         raise ValueError("Catalog exceeds device limit")
-    Path("resources.json").write_bytes(envelope)
+    Path(resources.ASSET).write_bytes(envelope)
 
 
 def probe(label, url, kind, offset=0, size=None):
-    request = Request(url, headers={"Range": f"bytes={offset}-{offset+31}", "Accept-Encoding": "identity"})
+    headers = HTTP_HEADERS if size else {"Accept-Encoding": "identity"}
+    request = Request(url, headers={**headers, "Range": f"bytes={offset}-{offset+31}"})
     with urlopen(request, timeout=18, context=None if size else APPLE_TLS) as reply:
         if reply.geturl().split(":")[0] != "https":
             raise ValueError("unexpected redirect")
@@ -73,7 +76,7 @@ def checks(doc):
             yield f"{key} offset {offset}", probe, (source["url"], None, offset, source["size"])
 
     def pattern(label):
-        with urlopen(source["pattern"], timeout=18) as reply:
+        with urlopen(Request(source["pattern"], headers=HTTP_HEADERS), timeout=18) as reply:
             if hashlib.sha256(reply.read(1024 * 1024 + 1)).hexdigest() != source["patternSha256"]:
                 raise ValueError("pattern changed")
     yield "halftone", pattern, ()

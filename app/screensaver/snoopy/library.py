@@ -12,6 +12,7 @@ import zlib
 
 
 SOURCE = json.loads(Path(__file__).with_name("source.json").read_bytes())
+HTTP_HEADERS = {"User-Agent": "tvOS-Suite/1 (Screen Saver)", "Accept-Encoding": "identity"}
 CATALOG = Path("/var/lib/tvos-suite/screensaver/resources.json")
 PACK = json.loads(Path(__file__).with_name("pack.json").read_text(encoding="utf8"))
 
@@ -29,7 +30,8 @@ def current():
         doc = json.loads(CATALOG.read_bytes())
         if doc["format"] == 1 and doc["id"] == "com.myhades.tvossuite.screensavers":
             index = doc["snoopy"]
-            if all(isinstance(index[k], dict) and index[k] for k in BUNDLED):
+            if (all(isinstance(index[k], dict) and index[k] for k in BUNDLED)
+                    and index["source"].get("sha256")):
                 return index
     except (OSError, ValueError, KeyError, TypeError):
         pass
@@ -97,7 +99,7 @@ def archive_range(start, end, archive, source=SOURCE):
             stream.seek(start)
             yield stream
         return
-    request = Request(source["url"],headers={"Range":f"bytes={start}-{end-1}","Accept-Encoding":"identity"})
+    request = Request(source["url"], headers={**HTTP_HEADERS, "Range": f"bytes={start}-{end-1}"})
     with urlopen(request,timeout=25) as response:
         if response.status != 206 or response.headers.get("Content-Range") != f"bytes {start}-{end-1}/{size}":
             raise ValueError("Unexpected upstream archive version or range")
@@ -134,6 +136,7 @@ def download(files, stage, stop, progress, archive=None, source=SOURCE):
                 if method not in (0,8) or pos>end:
                     raise ValueError("Unsupported archive entry")
                 decoder = zlib.decompressobj(-15) if method==8 else None
+                digest = sha256() if "sha256" in source else None
                 left,crc = compressed,0
                 with (stage/name).open("wb") as out:
                     while left:
@@ -149,10 +152,14 @@ def download(files, stage, stop, progress, archive=None, source=SOURCE):
                         if out.tell()+len(data)>size:
                             raise ValueError("Oversized screen saver resource")
                         out.write(data)
+                        if digest is not None:
+                            digest.update(data)
                         crc = zlib.crc32(data,crc)
                         progress(done*94//total)
                     if out.tell()!=size or crc!=checksum or (decoder and not decoder.eof):
                         raise ValueError("Incomplete screen saver resource")
+                    if digest is not None and digest.hexdigest() != source["sha256"][name]:
+                        raise ValueError("Screen saver resource digest mismatch")
 
 
 def discard_render_cache(cache, key):
@@ -198,7 +205,7 @@ def install(cache, key, stop, progress, writer, archive=None):
             download(files, stage, stop, progress, archive, source)
             (stage/".index.json").write_text(json.dumps(index[key]), encoding="utf-8")
             if key == "base":
-                with urlopen(source["pattern"], timeout=20) as response:
+                with urlopen(Request(source["pattern"], headers=HTTP_HEADERS), timeout=20) as response:
                     pattern = response.read(1024 * 1024 + 1)
                 if sha256(pattern).hexdigest() != source["patternSha256"]:
                     raise ValueError("Invalid halftone artwork")
