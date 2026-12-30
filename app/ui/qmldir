@@ -1,3 +1,4 @@
 singleton Style 1.0 Style.qml
 singleton Ui 1.0 Ui.qml
+singleton Accessibility 1.0 Accessibility.qml
 singleton RemoteArtwork 1.0 RemoteArtwork.qml

@@ -13,6 +13,7 @@ import "../design/materials/GlassLighting.js" as Lighting
    its SF Symbol; the focused row is a white pill. Delete is system red. Home places it (x, y) and handles the keys; this only draws. */
 Item {
     id: menu
+    function hoverItem() { return actions.itemAt(Math.min(index,9)); }
     property var rows: []          // [{ id, label, glyph, red }]
     property int index: 0
     property bool inactive: false
@@ -27,9 +28,9 @@ Item {
     // The submenu takes focus from its parent without restarting the parent's entrance.
     readonly property real depthScale: 1 - 0.01 * recess.progress
     TimedBlend { id: recess; active: menu.primary && menu.inactive; inMs: 150; outMs: 210 }
-    readonly property real displayZoom: zoom * depthScale
+    readonly property real displayZoom: Accessibility.reduced ? 1 : zoom * depthScale
     property real exposed: 1
-    readonly property real surfaceHeight: height * exposed
+    readonly property real surfaceHeight: Accessibility.reduced ? height : height * exposed
     onShownChanged: {
         panelMotion.stop();
         if (shown && reveal < 0.001) {
@@ -111,7 +112,8 @@ Item {
         property variant sharp: underlay.sharp
         property real verticalStep: underlay.blurScale / underlay.textureSize.height
         readonly property real rimBand: Styles.menu.band
-        readonly property vector3d tone: Styles.menu.tone
+        readonly property vector3d tone: Accessibility.opaque ? Qt.vector3d(0,0,.15) :
+            Accessibility.contrast ? Qt.vector3d(.18,.36,.065) : Styles.menu.tone
         property real bend: menu.refraction
         property size panel: Qt.size(width, height)
         property real corner: Math.min(menu.radius, height / 2)
@@ -165,6 +167,7 @@ Item {
             y: menu.verticalPad
             width: menu.width - 2 * menu.pad
             Repeater {
+                id: actions
                 model: Math.min(10, menu.rows.length)
                 delegate: Item {
                     id: rowItem
@@ -210,7 +213,7 @@ Item {
                                 width: rowItem.width - 116; elide: Text.ElideRight
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: rowItem.info.label || ''
-                                font.weight: Font.Medium; font.pixelSize: 25
+                                font: Style.homeMenuLabel
                                 color: rowItem.info.red ? (rowItem.focused ? 'white' : '#ff2039') : rowItem.focused ? '#1c1c1e' : 'white'
                             }
                         }
