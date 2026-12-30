@@ -21,7 +21,11 @@ QtObject {
             return true;
         }
         if (key === Qt.Key_Home && notices.canExpand) {
-            if (!repeat) host.homeDown();
+            if (!repeat) {
+                // A notification command with an ID is already a resolved single press.
+                if (id) notices.toggleCamera();
+                else host.homeDown();
+            }
             return true;
         }
         if (!notices.expanded) return false;
@@ -29,6 +33,7 @@ QtObject {
         return true;
     }
     function centerPress(key, repeat) {
+        if (host.previewReturn && key === Qt.Key_Backslash) key = Qt.Key_Home;
         if (noticeKey("", key, repeat)) return true;
         if (saverWakeKey === key && repeat) return true;
         if (screenSaver.playing) {
@@ -61,7 +66,7 @@ QtObject {
         }
         if (transition.handleTransitionKey(host.isBack(key), host.isOk(key), key === Qt.Key_Home, repeat)) return true;
         screenSaver.activity();
-        if (chooser.blocking && !center.blocking && !dialog.active && key!==Qt.Key_F2 && key!==Qt.Key_Home) {
+        if (chooser && chooser.blocking && !center.blocking && !dialog.active && key!==Qt.Key_F2 && key!==Qt.Key_Home) {
             chooser.key(key,host.isBack(key),host.isOk(key),repeat);
             saverWakeKey=key;
             return true;
@@ -72,11 +77,12 @@ QtObject {
         return true;
     }
     function centerRelease(key, repeat) {
-        if (notices.expanded) return true;
+        if (host.previewReturn && key === Qt.Key_Backslash) key = Qt.Key_Home;
+        if (notices.expanded && key!==Qt.Key_Home) return true;
         if (saverWakeKey===key) {
             if (!repeat) {
                 saverWakeKey=0;
-                if (host.isOk(key) && chooser.opened && !center.blocking && !dialog.active) chooser.release();
+                if (host.isOk(key) && chooser && chooser.opened && !center.blocking && !dialog.active) chooser.release();
             }
             return true;
         }
