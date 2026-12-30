@@ -21,7 +21,7 @@ def stage(destination):
         if source.suffix == ".sh" or source.name == "alpha64":
             target.chmod(0o755)
 
-    # Local bootstrap runs only on explicit installation. No second asset tree.
+    # First launch and the developer CLI share the same package and installer.
     bootstrap = destination / "bootstrap"
     bootstrap.mkdir(exist_ok=True)
     (bootstrap / "lifecycle.py").write_bytes(payload.source_bytes(ROOT / "tools/device/lifecycle.py"))

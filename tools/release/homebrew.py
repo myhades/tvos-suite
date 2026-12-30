@@ -1,0 +1,81 @@
+"""Generate Homebrew downloads, the single-app catalog and the apps-repo submission."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+NON_FREE_ASSETS = (
+    "Includes proprietary fonts, SF Symbols, app artwork, navigation sounds and an Apple aerial video."
+)
+
+
+def submission(dist, repo, app_id, title, description):
+    # This file goes in apps-repo/packages, separate from the download manifest.
+    latest = f"https://github.com/{repo}/releases/latest/download"
+    packages = dist / "packages"
+    packages.mkdir(exist_ok=True)
+    (packages / f"{app_id}.yml").write_text(f"""title: {json.dumps(title)}
+iconUri: {latest}/app-icon-large.png
+manifestUrl: {latest}/{app_id}.manifest.json
+category: launcher
+pool: main
+antiFeatures:
+  NonFreeAssets: {json.dumps(NON_FREE_ASSETS)}
+description: |
+  {description}
+
+  Requires root, Homebrew Channel and a system QML runner on webOS TV 25 or later.
+  Open the app to finish setup. With Home Chooser installed, select the Home Screen
+  there. Remote shortcuts, Control Center and the App Switcher are unavailable in this mode.
+
+  Use Software Updates in tvOS Suite to install updates.
+  [Installation and removal](https://github.com/{repo}/blob/main/docs/deployment.md)
+""", encoding="utf-8")
+
+
+def build(ipk, repo):
+    info = json.loads((ROOT / "app/appinfo.json").read_bytes())
+    app_id, version = info["id"], info["version"]
+    if ipk.name != f"{app_id}_{version}_all.ipk":
+        raise ValueError("IPK does not match appinfo.json")
+    dist = ipk.parent
+    url = f"https://github.com/{repo}/releases/download/v{version}"
+    desc = "A native Home Screen for rooted LG webOS TVs, inspired by Apple TV."
+    with ipk.open("rb") as package:
+        sha256 = hashlib.file_digest(package, "sha256").hexdigest()
+    manifest = {
+        "id": app_id, "version": version, "type": info["type"], "title": info["title"],
+        "appDescription": desc, "iconUri": f"{url}/app-icon-large.png",
+        "sourceUrl": f"https://github.com/{repo}", "rootRequired": True,
+        "ipkUrl": f"{url}/{ipk.name}", "ipkHash": {"sha256": sha256}, "ipkSize": ipk.stat().st_size,
+    }
+    catalog = {
+        "paging": {"page": 1, "count": 1, "maxPage": 1, "itemsTotal": 1},
+        "packages": [{
+            "id": app_id, "title": info["title"], "shortDescription": desc,
+            "category": "launcher", "antiFeatures": {"NonFreeAssets": NON_FREE_ASSETS},
+            "fullDescriptionUrl": f"{url}/description.html", "iconUri": manifest["iconUri"], "manifest": manifest,
+        }],
+    }
+    for name, data in [("repo.json", catalog), (f"{app_id}.manifest.json", manifest)]:
+        (dist / name).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    submission(dist, repo, app_id, "tvOS Suite", desc)
+    shutil.copyfile(ROOT / "assets/ui/launcher/app-icon-large.png", dist / "app-icon-large.png")
+    (dist / "description.html").write_text(f"""<h1>tvos-suite {version}</h1>
+<p>{desc} Dock, app grid, Liquid Glass, a Top Shelf with each app's splash or popular shows from TMDB (your own API
+key), Settings, and Home-button takeover. Requires root (Homebrew Channel).</p>
+<p>Requires rooted webOS TV 25 or later. Tested on webOS TV 26 (11.2.0). Open tvOS Suite after installation to finish setup.</p>
+<p>Use Software Updates in tvOS Suite for updates. See <a href="https://github.com/{repo}/blob/main/docs/deployment.md">installation instructions</a>.</p>
+<p>{NON_FREE_ASSETS}</p>
+<p>This product uses the TMDB API but is not endorsed or certified by TMDB. Not affiliated with LG or Apple.</p>
+""", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    build(Path(sys.argv[1]), os.environ.get("REPO", "myhades/tvos-suite"))

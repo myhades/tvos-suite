@@ -43,19 +43,14 @@ def build(directory, key):
     with zipfile.ZipFile(directory / "airplay.zip") as air:
         if json.loads(air.read("component.json"))["id"] != "airplay" or air.testzip():
             raise ValueError("Invalid AirPlay artifact")
-    with (
-        zipfile.ZipFile(directory / "runtime.zip", "w", zipfile.ZIP_DEFLATED) as core,
-        zipfile.ZipFile(directory / "icons.zip", "w", zipfile.ZIP_DEFLATED) as icons,
-    ):
-        core.writestr("manifest.json", json.dumps(manifest, sort_keys=True))
-        core.writestr("lifecycle.py", payload.source_bytes(Path(tv.__file__)))
+    with zipfile.ZipFile(directory / "icons.zip", "w", zipfile.ZIP_DEFLATED) as icons:
         for name, path in sorted(files.items()):
+            if not name.startswith("package/assets/icon-packs/"):
+                continue
             data = path if isinstance(path, bytes) else payload.source_bytes(path)
             if tv.digest(data) != manifest["files"][name]["sha256"]:
                 raise ValueError("Payload changed during packaging")
-            core.writestr(name, data)
-            if name.startswith("package/assets/icon-packs/"):
-                icons.writestr(name, data)
+            icons.writestr(name, data)
     catalog = {
         "format": 1,
         "id": tv.ID,
@@ -65,7 +60,7 @@ def build(directory, key):
     }
     for path in [
         ipk,
-        *(directory / (name + ".zip") for name in ("runtime", "icons", "airplay")),
+        *(directory / (name + ".zip") for name in ("icons", "airplay")),
     ]:
         catalog["files"][path.name] = {
             "size": path.stat().st_size,
