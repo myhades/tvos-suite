@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import "../../ui"
 import "MaterialStyles.js" as Styles
 import "SceneSampling.js" as SceneSampling
 import "GlassLighting.js" as Lighting
@@ -13,6 +14,8 @@ import "Dither.js" as Dither
    between while that frost fades in. liquid = 0: a plain clear edge
    magnified 3.5% with a hairline glint. All per pixel, every frame. */
 ShaderEffect {
+    readonly property bool solidPanel: Accessibility.opaque
+    readonly property bool strongInk: Accessibility.contrast
     id: glass
     property var material: Styles.dock
     // Screen position of this glass (the art inside lines up with the backdrop behind it).
@@ -52,6 +55,8 @@ ShaderEffect {
     fragmentShader: "
         varying highp vec2 qt_TexCoord0;
         uniform lowp float qt_Opacity;
+        uniform bool solidPanel;
+        uniform bool strongInk;
         uniform sampler2D sharpA;
         uniform sampler2D frostA;
         uniform sampler2D sharpB;
@@ -106,6 +111,10 @@ ShaderEffect {
             highp vec2 n = glassNormal(q, sign(p - c));
             lowp float alpha = clamp(0.5 - dist, 0.0, 1.0);
             if (alpha <= 0.0) { gl_FragColor = vec4(0.0); return; }
+            if (solidPanel) {
+                gl_FragColor = vec4(vec3(strongInk ? .09 : .23),1.)*alpha*qt_Opacity;
+                return;
+            }
             highp float d = max(0.0, -dist);              // depth inside the rim, px
 
             highp vec2 s = origin + p * sampleScale;                     // screen point under this pixel
@@ -133,7 +142,7 @@ ShaderEffect {
                 lowp float hair = 1.0 - smoothstep(0.75, 1.75, d);
                 col += vec3(hair * mix(0.04, 0.34, lit));
             }
-            gl_FragColor = ditherSdr(vec4(clamp(col, 0.0, 1.0), 1.0) * alpha * qt_Opacity);
+            gl_FragColor = ditherSdr(vec4(clamp(strongInk ? col*.72 : col, 0.0, 1.0), 1.0) * alpha * qt_Opacity);
         }
     "
 }

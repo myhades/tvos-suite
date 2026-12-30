@@ -6,7 +6,8 @@ ShaderEffectSource {
     property var inputTexture
     property bool up: false
     property real spread: 1
-    property vector3d grade: Qt.vector3d(1, 0, 1)
+    // Same channel order as transmitPanel, with lift scaled by premultiplied alpha.
+    property vector3d grade: Qt.vector3d(1, 1, 0)
     smooth: true; visible: false
     sourceItem: filter
     ShaderEffect {
@@ -33,7 +34,7 @@ ShaderEffectSource {
                             + texture2D(source, uv-vec2(0.0,2.0*d.y))) / 12.0;" : "
                 mediump vec4 c = (corners + 4.0 * texture2D(source, uv)) / 8.0;") + "
                 mediump float y = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
-                c.rgb = clamp(vec3(grade.x*y + grade.y*c.a) + grade.z*(c.rgb-y), 0.0, c.a);
+                c.rgb = clamp(vec3(grade.x*y + grade.z*c.a) + grade.y*(c.rgb-y), 0.0, c.a);
                 gl_FragColor = c * qt_Opacity;
             }"
     }

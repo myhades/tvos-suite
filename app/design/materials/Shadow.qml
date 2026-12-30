@@ -2,7 +2,7 @@ import QtQuick 2.9
 import "Dither.js" as Dither
 
 /* A soft drop shadow for a rounded rectangle (CSS box-shadow 0 dy blur rgba(0,0,0,strength)), one shader pass.
-   Place it over the shape's own rectangle; it draws `blur` px beyond it on every side. */
+   The fragment shader reaches zero alpha at distance 0.75 * blur. */
 ShaderEffect {
     id: root
     property real radius: 28
@@ -13,14 +13,15 @@ ShaderEffect {
     // Black alpha is multiplied by the backdrop at blend time. Round at its
     // effective number of SDR levels, keeping tiny shadow tails unbiased.
     property real ditherLevels: 0
-    // The shape's size; the item itself is larger by the blur.
+    // Keep the original distance field, but don't shade its transparent margins.
+    readonly property real extent: blur * 0.75
     property real shapeW: 250
     property real shapeH: 150
 
-    x: -blur
-    y: -blur + dy
-    width: shapeW + 2 * blur
-    height: shapeH + 2 * blur
+    x: -extent
+    y: -extent + dy
+    width: shapeW + 2 * extent
+    height: shapeH + 2 * extent
 
     property size px: Qt.size(width, height)
     property size shape: Qt.size(shapeW, shapeH)

@@ -5,6 +5,7 @@ import "MaterialStyles.js" as Styles
 Item {
     id: blur
     property Item scene
+    property alias hideSource: capture.hideSource
     property var material: Styles.folderBackdrop
     property real spread: blur.material.spread
     property real contrast: blur.material.contrast
@@ -34,6 +35,6 @@ Item {
         id: output
         anchors.fill: parent; visible: true; up: true
         inputTexture: medium; textureSize: quarter.textureSize; spread: blur.spread
-        grade: Qt.vector3d(blur.contrast, blur.lift, blur.chroma)
+        grade: Qt.vector3d(blur.contrast, blur.chroma, blur.lift)
     }
 }

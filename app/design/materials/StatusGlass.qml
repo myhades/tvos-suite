@@ -1,10 +1,13 @@
 import QtQuick 2.9
+import "../../ui"
 import "MaterialStyles.js" as Styles
 import "GlassLighting.js" as Lighting
 import "MenuBlur.js" as Blur
 import "Dither.js" as Dither
 
 ShaderEffect {
+    readonly property bool solidPanel: Accessibility.opaque
+    readonly property bool strongInk: Accessibility.contrast
     id: pill
     property Item scene
     property point origin
@@ -34,7 +37,9 @@ ShaderEffect {
         uniform mediump vec3 tone;
         uniform sampler2D source;
         uniform lowp float qt_Opacity;
-        " + Lighting.shader + Blur.shader + Dither.shader + "
+        uniform bool solidPanel;
+        uniform bool strongInk;
+        " + Lighting.shader + Lighting.panelTone + Blur.shader + Dither.shader + "
         void main() {
             highp vec2 p=qt_TexCoord0*px, halfSize=px*0.5;
             highp vec2 q=abs(p-halfSize)-halfSize+halfSize.y;
@@ -44,9 +49,9 @@ ShaderEffect {
             highp vec2 n=glassNormal(q,sign(p-halfSize));
             highp vec2 ray=origin+sampleScale*(p-n*glassBend(max(d,0.0),band,bend));
             mediump vec3 art=blurMenu((ray-crop.xy)/crop.zw,vec2(0.0,texel));
-            mediump float luma=dot(art,vec3(0.213,0.715,0.072));
+            mediump float luma=panelLuma(art);
             mediump vec3 chroma=art-vec3(luma);
-            mediump vec3 body=tone.x*luma+tone.y+tone.z*chroma;
+            mediump vec3 body=transmitPanel(art,tone);
             // The two flat reflections fade around the caps. Their hue follows
             // the refracted image, including on a bright or saturated poster.
             mediump float saturation=max(art.r,max(art.g,art.b))-min(art.r,min(art.g,art.b));
@@ -57,6 +62,6 @@ ShaderEffect {
                                       n.y<0.0 ? top : bottom,pow(abs(n.y),3.0));
             mediump vec3 light=vec3(0.181+0.12*luma)+1.80*chroma;
             mediump vec3 color=clamp(body+light*reflection,0.0,1.0);
-            gl_FragColor=ditherSdr(vec4(color,1.0)*coverage*qt_Opacity);
+            gl_FragColor=ditherSdr(vec4(solidPanel ? vec3(.16) : strongInk ? color*.62 : color,1.0)*coverage*qt_Opacity);
         }"
 }

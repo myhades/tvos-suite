@@ -97,3 +97,32 @@ var menuRim = [
     "    return body + edge * lift + lip * ((0.06 + 0.16 * sides.x) * luma + (0.13 + 1.17 * sides.x) * (ground - luma));",
     "}"
 ].join("\n");
+
+var controlRim = [
+    "mediump vec3 controlReflection(mediump vec3 body, lowp vec3 frost, lowp vec3 sharp, lowp float clarity) {",
+    "    lowp vec3 transmitted = mix(frost,sharp,clarity);",
+    "    lowp float intensity = dot(transmitted,vec3(0.213,0.715,0.072));",
+    "    mediump vec3 lift = 0.151+0.17*intensity+1.74*(transmitted-intensity);",
+    "    return min(vec3(1.0),body+lift);",
+    "}",
+    "highp vec3 controlRim(highp vec2 p, highp vec2 n, highp float depth, highp float radius,",
+    "    highp float cornerProgress, highp float rimVisibility, highp float rimGain, highp float rimWidth, bool powerRim) {",
+    "    // The round and oblong controls reflect two crescents. The power tile",
+    "    // also reflects along its vertical sides, equally on the left and right.",
+    "    highp float vertical=mix(max(0.0,(n.y*n.y-0.25)/0.75),abs(n.y),cornerProgress);",
+    "    highp vec3 direction=rimDirections(n.y,vertical);",
+    "    highp float strength=rimVisibility*rimGain*dot(direction,mix(vec3(1.0,0.035,0.39),vec3(1.0,0.50,0.39),cornerProgress));",
+    "    highp float thickness=rimWidth*dot(direction,mix(vec3(2.12,1.9,1.46),vec3(2.86,2.83,2.0),cornerProgress));",
+    "    if (powerRim && p.y>0.0) {",
+    "        // Along either lower arc the reflected band narrows and dims",
+    "        // before the diagonal, then widens again along the base.",
+    "        highp float arc=(p.y-abs(p.x))/radius;",
+    "        highp float trough=smoothstep(-1.14,-0.48,arc)*(1.0-smoothstep(-0.48,0.72,arc));",
+    "        strength*=1.0-0.30*trough;",
+    "        thickness*=1.0-0.29*trough;",
+    "    }",
+    "    highp float slope=dot(direction,mix(vec3(0.31,0.08,0.43),vec3(0.205,0.29,0.47),cornerProgress));",
+    "    highp float lip=rimCoverage(depth,thickness)*clamp(1.0-slope*(depth-0.5),0.0,1.0);",
+    "    return vec3(strength,thickness,lip);",
+    "}"
+].join("\n");

@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import "../../ui"
 import "FocusMotion.js" as Motion
 
 Timer {
@@ -13,8 +14,8 @@ Timer {
     property real pressAmount: pressed ? 1 : 0
     property real focusLift: portrait ? 0 : -7
     property real zoomGain: portrait ? 0.1 : 0.063
-    readonly property real lift: focusLift * amount
-    readonly property real zoom: 1 + amount * (zoomGain - 0.025 * pressAmount)
+    readonly property real lift: Accessibility.reduced ? 0 : focusLift * amount
+    readonly property real zoom: Accessibility.reduced ? 1 : 1 + amount * (zoomGain - 0.025 * pressAmount)
     readonly property real topOffset: lift - (zoom - 1) * posterHeight / 2
 
     interval: 1; repeat: true

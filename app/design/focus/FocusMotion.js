@@ -1,6 +1,7 @@
 .pragma library
 
 var tileExitMs = 150;
+var tileFocusScale = 1.224;
 
 // Poster lighting and geometry share one response, with a slower release.
 function posterProgress(gaining, elapsed) {
