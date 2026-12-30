@@ -5,17 +5,20 @@ import "."
 Item {
     id: editor
     property Item backgroundItem
+    property bool drawBackdrop:true
+    property real headingY:150
     property bool lightAppearance: false
     property var backKeys: []
     property string heading: ''
     property string subtitle: ''
     property bool password: false
     property bool numeric: false
+    property bool requireName: false
     readonly property alias value: field.text
     signal accepted()
     signal cancelled()
     function back() {
-        if (password) cancelled(); else accepted();
+        if (password || requireName) cancelled(); else accepted();
     }
 
     function begin(label, limit) {
@@ -26,7 +29,15 @@ Item {
         showKeyboard.restart();
     }
     Timer { id: showKeyboard; interval: 0; onTriggered: if (field.activeFocus) Qt.inputMethod.show() }
-    MaterialBlur { anchors.fill: parent; scene: editor.backgroundItem; material: editor.lightAppearance ? Styles.lightEditor : Styles.darkEditor }
+    Rectangle {
+        anchors.fill: parent; visible: editor.drawBackdrop && Accessibility.opaque
+        color: Style.opaqueBackdrop(editor.lightAppearance)
+    }
+    MaterialBlur {
+        anchors.fill: parent; visible: editor.drawBackdrop && !Accessibility.opaque
+        scene: visible ? editor.backgroundItem : null
+        material: editor.lightAppearance ? Styles.lightEditor : Styles.darkEditor
+    }
     MouseArea {
         anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton
         onClicked: if (mouse.button === Qt.RightButton) editor.back()
@@ -34,18 +45,18 @@ Item {
     Column {
         id: caption
         visible: !!editor.heading
-        y: 150; width: 1160; spacing: 12
+        y: editor.headingY; width: 1160; spacing: 12
         anchors.horizontalCenter: parent.horizontalCenter
         UiText {
             width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
             text: editor.heading; color: editor.lightAppearance ? '#222222' : '#f1f2f5'
-            font.pixelSize: 50; font.weight: Font.DemiBold
+            font: Style.face(50, Font.DemiBold)
         }
         UiText {
             width: parent.width; visible: !!text
             horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
             text: editor.subtitle; color: editor.lightAppearance ? '#474748' : '#c2c5cc'
-            font.pixelSize: 30; font.weight: Font.Medium
+            font: Style.face(30, Font.Medium)
         }
     }
     Rectangle {
@@ -58,7 +69,7 @@ Item {
             anchors.fill: parent; anchors.leftMargin: 30; anchors.rightMargin: 30
             verticalAlignment: TextInput.AlignVCenter; horizontalAlignment: TextInput.AlignLeft
             color: editor.lightAppearance ? '#333333' : Qt.rgba(1, 1, 1, 0.62); selectionColor: '#697788'; selectedTextColor: 'white'
-            font.pixelSize: 49; font.weight: Font.Medium; clip: true
+            font: Style.face(49, Font.Medium); clip: true
             selectByMouse: true; activeFocusOnPress: true
             Accessible.name: editor.heading
             Accessible.description: editor.subtitle
@@ -67,7 +78,7 @@ Item {
             validator: editor.numeric ? digits : null
             RegExpValidator { id: digits; regExp: /[0-9]*/ }
             EnterKey.type: Qt.EnterKeyDone
-            onAccepted: if (!inputMethodComposing) editor.accepted()
+            onAccepted: if (!inputMethodComposing && (!editor.requireName || text.trim())) editor.accepted()
             Keys.onPressed: {
                 if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back || editor.backKeys.indexOf(event.key) >= 0) {
                     editor.back(); event.accepted = true;

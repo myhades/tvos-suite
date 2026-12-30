@@ -15,27 +15,38 @@ Item {
     readonly property var material: lightAppearance ? Styles.alertLight : Styles.alertDark
     property real refraction: material.bend
     property real reveal: 0
-    property real zoom: 0.93
+    readonly property real restingScale: Accessibility.reduced ? 1 : 0.86
+    property real zoom: restingScale
     property bool showFocus: false
+    property bool keepHomeStatus: false
     property var acceptAction: null
     property bool prepared: false
     property var notices: []
+    property bool deferNotices: false
+    onDeferNoticesChanged: if (!deferNotices && notices.length) Qt.callLater(showNextNotice)
     property string heading: ""
     property string message: ""
     property string actionLabel: ""
     property string actionRole: "normal"
+    property string noticeRole: "normal"
     property var stackedActions: []
+    property var pendingActions: null
     property string dismissLabel: ""
     property string dismissRole: "primary"
     readonly property bool stacked: stackedActions.length > 0
     property bool shown: false
+    function hoverItem() { return actionButtons.itemAt(choice); }
     property int choice: 0
+    readonly property string selectedLabel: stacked ? (stackedActions[choice] || {}).label || dismissLabel :
+                                            singleButton || choice===1 ? actionLabel : Ui.text("Cancel")
     readonly property bool singleButton: actionRole === "notice"
     readonly property bool blocking: prepared || motion.running
     readonly property bool active: blocking || veilMotion.running
     visible: active
 
     function prepare(title, detail, action, role, callback) {
+        keepHomeStatus = false;
+        pendingActions = null;
         settle.stop();
         stackedActions = [];
         heading = title;
@@ -48,7 +59,18 @@ Item {
         prepared = true;
     }
     function presentActions(title, detail, actions, options) {
+        // Only a running exit can deliver a stop signal. The last interpolated
+        // opacity can remain slightly positive after the animation has ended.
+        if (!shown && motion.running) {
+            prepared = true;
+            pendingActions = {title:title, detail:detail, actions:actions, options:options};
+            return;
+        }
+        showActions(title, detail, actions, options);
+    }
+    function showActions(title, detail, actions, options) {
         prepare(title, detail, '', 'normal', null);
+        keepHomeStatus = !!(options && options.keepHomeStatus);
         stackedActions = actions;
         dismissRole = options && options.dismissRole || "primary";
         dismissLabel = options && options.dismissLabel || Ui.text("Cancel");
@@ -71,7 +93,7 @@ Item {
         showNextNotice();
     }
     function showNextNotice() {
-        if (active || !notices.length) return;
+        if (deferNotices || active || !notices.length) return;
         var next = notices[0];
         notices = notices.slice(1);
         prepare(next.title, next.detail, Ui.text('OK'), 'notice', null);
@@ -84,6 +106,7 @@ Item {
         settle.start();
     }
     function dismiss(accept) {
+        pendingActions = null;
         var wasShown = shown;
         var callback = null;
         if (shown && accept) {
@@ -102,18 +125,29 @@ Item {
     onShownChanged: {
         motion.stop();
         fade.to = shown ? 1 : 0;
-        fade.duration = shown ? 255 : 170;
-        sizeChange.to = shown ? 1 : 0.93;
-        sizeChange.duration = shown ? 258 : 170;
+        // tvOS 27.2 Reset. The ink settles well before the last few
+        // pixels of expansion. On dismissal the glass contracts first.
+        fade.duration = shown ? 210 : 250;
+        fade.easing.bezierCurve = shown ? [0.26,0,0.18,1,1,1] : [0.33,0,0.18,1,1,1];
+        sizeChange.to = shown ? 1 : restingScale;
+        sizeChange.duration = shown ? 365 : 280;
+        sizeChange.easing.bezierCurve = shown ? [0.16,0.73,0.22,1,1,1] : [0.25,0.77,0.38,1,1,1];
         motion.start();
         if (shown) initialFocus.restart();
     }
     ParallelAnimation {
         id: motion
-        NumberAnimation { id: fade; target: dialog; property: "reveal"; easing.type: Easing.Bezier; easing.bezierCurve: [0.38,0,0.27,1,1,1] }
-        NumberAnimation { id: sizeChange; target: dialog; property: "zoom"; easing.type: Easing.OutCubic }
+        onStopped: {
+            if (dialog.shown) return;
+            dialog.reveal = 0;
+            dialog.zoom = dialog.restingScale;
+            var next = dialog.pendingActions;
+            if (next) dialog.showActions(next.title, next.detail, next.actions, next.options);
+        }
+        NumberAnimation { id: fade; target: dialog; property: "reveal"; easing.type: Easing.Bezier }
+        NumberAnimation { id: sizeChange; target: dialog; property: "zoom"; easing.type: Easing.Bezier }
     }
-    Timer { id: initialFocus; interval: 275; onTriggered: dialog.showFocus = true }
+    Timer { id: initialFocus; interval: 370; onTriggered: dialog.showFocus = true }
     Timer { id: settle; interval: 210; onTriggered: if (dialog.prepared) dialog.shown = true }
 
     Rectangle {
@@ -134,7 +168,7 @@ Item {
     Item {
         id: panel
         anchors.centerIn: parent
-        width: dialog.singleButton || dialog.stacked ? 502 : 586; height: content.y + content.height + 31
+        width: (dialog.singleButton || dialog.stacked ? 502 : 586) + Style.compactStep * 22; height: content.y + content.height + 31
         // Prepare the text atlas and live sample during the dimmer and menu handoff.
         // Under one output code value, the panel is visually transparent but participates in Qt's render pass.
         opacity: dialog.prepared ? Math.max(0.002, dialog.reveal) : dialog.reveal
@@ -159,7 +193,8 @@ Item {
             property variant source: sample
             property real blurScale: sample.blurScale
             readonly property real rimBand: dialog.material.band
-            readonly property vector3d tone: dialog.material.tone
+            readonly property vector3d tone: Accessibility.opaque ? Qt.vector3d(0,0,light ? .92 : .12) :
+                Accessibility.contrast ? (light ? Qt.vector3d(.14,.20,.78) : Qt.vector3d(.10,.24,.055)) : dialog.material.tone
             property real bend: dialog.refraction
             property size sizePx: Qt.size(width, height)
             property real blurInset: sample.bleed
@@ -211,14 +246,14 @@ Item {
             UiText {
                 x: content.textInset; width: parent.width - 2 * x
                 horizontalAlignment: Text.AlignLeft
-                font.pixelSize: 32; font.weight: Font.Bold
+                font: Style.alertTitle
                 color: dialog.lightAppearance ? 'black' : 'white'; text: dialog.heading; textFormat: Text.PlainText
                 wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
             }
             UiText {
                 x: content.textInset; width: parent.width - 2 * x
                 horizontalAlignment: Text.AlignLeft
-                font.pixelSize: dialog.singleButton || dialog.stacked ? 25 : 26; font.weight: Font.Medium
+                font: dialog.singleButton || dialog.stacked ? Style.alertBody : Style.alertWideBody
                 color: dialog.lightAppearance ? Qt.rgba(0, 0, 0, 0.75) : Qt.rgba(1, 1, 1, 0.65); text: dialog.message; textFormat: Text.PlainText
                 wrapMode: Text.Wrap
             }
@@ -227,11 +262,12 @@ Item {
                 columns: dialog.stacked || dialog.singleButton ? 1 : 2
                 width: parent.width; spacing: dialog.stacked ? 16 : 24; topPadding: dialog.singleButton ? 25 : 22
                 Repeater {
+                    id: actionButtons
                     model: dialog.stacked ? dialog.stackedActions.map(function(a){return a.label;}).concat([dialog.dismissLabel]) :
                            dialog.singleButton ? [dialog.actionLabel] : [Ui.text("Cancel"), dialog.actionLabel]
                     delegate: Item {
                         id: button
-                        readonly property string role: dialog.stacked ?
+                        readonly property string role: dialog.singleButton ? dialog.noticeRole : dialog.stacked ?
                             (index < dialog.stackedActions.length ? dialog.stackedActions[index].role : dialog.dismissRole) :
                             (index === 1 ? dialog.actionRole : "normal")
                         readonly property bool neutral: role === "normal"
@@ -239,7 +275,7 @@ Item {
                         readonly property color ink: button.role === "destructive" ? (dialog.lightAppearance ? Qt.rgba(accent.r, accent.g, accent.b, 0.75) : "#ff4f53")
                                                                                          : (dialog.lightAppearance ? "#003d72" : "#00aeff")
                         readonly property bool highlighted: dialog.showFocus && dialog.choice === index
-                        readonly property real emphasis: focusMotion.progress
+                        readonly property real emphasis: focusMotion.progress * (dialog.shown ? 1 : dialog.reveal * 0.78)
                         TimedBlend {
                             id: focusMotion
                             active: button.highlighted
@@ -261,10 +297,10 @@ Item {
                                 property size sizePx: Qt.size(width, height)
                                 // Neutral light buttons pass through a darker tint as focus moves.
                                 readonly property bool neutralLight: button.neutral && dialog.lightAppearance
-                                property color idle: button.neutral ? (neutralLight ? Qt.rgba(0,0,0,0.10 + 0.13 * Math.min(button.emphasis / 0.4, 1))
-                                                                                    : Qt.rgba(1,1,1,0.10))
-                                                                    : Qt.rgba(button.accent.r,button.accent.g,button.accent.b,0.20)
-                                property color lit: button.neutral ? "white" : button.accent
+                                property color idle: button.neutral ? (neutralLight ? Qt.rgba(0,0,0,Styles.button.lightFill.a + 0.13 * Math.min(button.emphasis / 0.4, 1))
+                                                                                    : Styles.button.darkFill)
+                                                                    : Qt.rgba(button.accent.r,button.accent.g,button.accent.b,Styles.button.accentAlpha)
+                                property color lit: button.neutral ? Styles.button.focus : button.accent
                                 property real lipOpacity: button.neutral ? 0.94 : 0.84
                                 property real fill: neutralLight ? Math.pow(Math.max(0,(button.emphasis - 0.4) / 0.6), 1.35) : button.emphasis
                                 fragmentShader: "
@@ -286,7 +322,7 @@ Item {
                         }
                         UiText {
                             anchors.centerIn: parent; text: modelData
-                            font.pixelSize: 29; font.weight: Font.DemiBold
+                            font: Style.alertAction
                             scale: Math.min(1 + 0.025 * button.emphasis, (button.width - 30) / Math.max(1, implicitWidth))
                             color: {
                                 var idle = button.neutral ? (dialog.lightAppearance ? Qt.rgba(0,0,0,1) : Qt.rgba(1,1,1,1)) : button.ink;

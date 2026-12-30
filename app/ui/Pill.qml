@@ -75,7 +75,7 @@ Item {
         UiText {
             id: caption
             text: pill.label
-            font.weight: Font.DemiBold; font.pixelSize: 29
+            font: Style.face(29, Font.DemiBold)
             color: Qt.rgba(1 - pill.highlight, 1 - pill.highlight, 1 - pill.highlight, 1)
         }
     }
