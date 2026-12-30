@@ -38,8 +38,10 @@ Item {
         visible: false; hideSource: true; sourceItem: shell.controls
         sourceRect: Qt.rect(Region.field.x, 0, Region.field.width, 1080); textureSize: Qt.size(Region.field.width, 1080)
     }
+    // Build the panel texture in this window while the first sample is pending.
+    // The final pass stays transparent until the session starts its reveal.
     OverlayProbe {
-        visible: !shell.waitingForFrame
+        preparing: shell.waitingForFrame
         x: Region.field.x; width: Region.field.width; height: 1080
         source: rightSide
         sparseHud: shell.sparseHud || shell.fullFrame

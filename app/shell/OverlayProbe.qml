@@ -3,12 +3,14 @@ import QtQuick 2.9
 ShaderEffect {
     property variant source
     property bool sparseHud: false
+    property bool preparing: false
     property real phase:-1
     fragmentShader: "varying highp vec2 qt_TexCoord0;
         uniform sampler2D source;
         uniform lowp float qt_Opacity;
         uniform highp float phase;
         uniform bool sparseHud;
+        uniform bool preparing;
         void main() {
             highp vec4 c=texture2D(source,qt_TexCoord0);
             if (phase>=0.) {
@@ -28,6 +30,6 @@ ShaderEffect {
                     c.rgb=clamp(c.rgb,vec3(3./255.),vec3(c.a-3./255.))+mark;
                 }
             }
-            gl_FragColor=c*qt_Opacity;
+            gl_FragColor=preparing ? vec4(0.) : c*qt_Opacity;
         }"
 }

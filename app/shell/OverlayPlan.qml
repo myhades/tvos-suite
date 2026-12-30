@@ -5,6 +5,7 @@ import "../design/materials/BackdropRegion.js" as Region
 // Both grids sample exactly the odd pixel centres of the same 448 x 720 crop.
 ShaderEffect {
     property variant source
+    readonly property size grid: Qt.size(width, height)
     property int columns: 56
     // The two integer grids use uniform taps. The 168-column path below
     // integrates the fractional overlap explicitly.
@@ -13,8 +14,9 @@ ShaderEffect {
     width: columns; height: Region.rows(columns); visible:false
     fragmentShader: "varying highp vec2 qt_TexCoord0;
         uniform sampler2D source;
+        uniform highp vec2 grid;
         void main() {
-            highp vec2 cellId=floor(qt_TexCoord0*vec2("+width+".0,"+height+".0));
+            highp vec2 cellId=floor(qt_TexCoord0*grid);
             " + (columns === 168 ? "
             highp vec2 origin=2.0*(cellId+floor(cellId/3.0))+1.5;
             highp vec2 f=(1.0+mod(cellId,3.0))*0.25;

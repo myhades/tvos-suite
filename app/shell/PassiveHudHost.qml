@@ -1,41 +1,42 @@
 import QtQuick 2.9
 import "../audio"
-import "../notifications"
 import "../ui"
 
 // Visual children attach directly to their destination so their z order with
 // camera PiP and the control center survives a switch between windows.
 Item {
     id: host
+    readonly property alias volumeMaterial: volume.barMaterial
     property Item localSurface
     property Item centerSurface
     property Item floatingSurface
     property Item localScene
-    property Item volumeScene
     property bool backdropPending: false
     property Item sampledScene
     property var cameraHost
-    readonly property bool canExpand: notice.canExpand
-    readonly property bool expanded: notice.expanded
-    readonly property string fullScreenCameraId: notice.fullScreenCameraId
+    readonly property bool canExpand: !centerBusy && !!notice && notice.canExpand
+    readonly property bool expanded: !!notice && notice.expanded
+    readonly property string fullScreenCameraId: notice ? notice.fullScreenCameraId : ""
     property string outputGlyph
     readonly property bool volumeVisible: volume.drawing
-    readonly property bool showing: notice.showing
-    function toggleCamera() { return notice.toggleCamera(); }
-    function cameraKey(key, okay, repeat) { notice.cameraKey(key, okay, repeat); }
+    readonly property bool showing: !centerBusy && !!notice && notice.showing
+    function toggleCamera() { return canExpand && notice.toggleCamera(); }
+    function cameraKey(key, okay, repeat) { if (notice) notice.cameraKey(key, okay, repeat); }
     property Item cameraFeed
     property url cameraPlayer
     property string buttonHint: "LG Magic Remote"
-    readonly property string noticeId: notice.visibleId
-    function renewDoorbell(event) { notice.renewDoorbell(event.id, event.duration); }
-    function dismissNotice() { return notice.dismiss(); }
+    readonly property string noticeId: notice ? notice.visibleId : ""
+    function renewDoorbell(event) { if (notice) notice.renewDoorbell(event.id, event.duration); }
+    function dismissNotice() { return !!notice && notice.dismiss(); }
     property bool away: false
     property bool cameraPinned: false
     property bool doNotDisturb: false
     property bool slotReady: true
-    readonly property bool noticeActive: notice.ownsSlot
+    property bool centerBusy: false
+    readonly property bool noticeActive: !!notice && notice.ownsSlot
     readonly property bool glassActive: noticeActive || volume.drawing
-    readonly property Item glassScene: centerSurface || floating ? sampledScene : localScene
+    // Both HUDs crop the original scene locally. Only other windows need the sampled feed.
+    readonly property Item glassScene: centerSurface || away ? sampledScene : localScene
     readonly property bool floating: away && !centerSurface && !!floatingSurface
     readonly property Item hudSurface: centerSurface || (floating ? floatingSurface : localSurface)
     readonly property bool needsFloatingWindow: floating && (glassActive || cameraPinned)
@@ -43,38 +44,31 @@ Item {
     function displayVolume(value, delta, receiver, muted, pending) { volume.step(value, delta, receiver, muted, pending); }
     function updateVolume(value, muted) { volume.confirmLevel(value, muted); }
     function presentDoorbell(event, fromHomeAssistant) {
-        notice.present("doorbell", event.name, event.thumbnail, event.stream, event.id, "", event.duration || 30, fromHomeAssistant, event.cameraId);
+        if (noticeLoader.ensure()) notice.present("doorbell", event.name, event.thumbnail, event.stream, event.id, "", event.duration || 30, fromHomeAssistant, event.cameraId);
     }
-    function presentNotice(kind, label, picture) { notice.present(kind, label, picture); }
+    function presentNotice(kind, label, picture) { if (noticeLoader.ensure()) notice.present(kind, label, picture); }
     function presentCompanion(event, demo) {
-        notice.present("companion", event.content, "", "", event.id || (demo ? "" : String(Date.now())), event.icon, event.duration, !demo, "", event.title, event.multiline);
+        if (noticeLoader.ensure()) notice.present("companion", event.content, "", "", event.id || (demo ? "" : String(Date.now())), event.icon, event.duration, !demo, "", event.title);
     }
 
     VolumeIndicator {
         id: volume
         outputGlyph: host.outputGlyph
         parent: host.hudSurface
-        // The narrow HUD can sample its local scene directly. External
-        // windows still use the live feed, never their own composite.
-        sceneSource: host.centerSurface || host.away ? host.sampledScene : host.volumeScene
+        sceneSource: host.glassScene
         anchors.fill: parent
         z: 105
     }
-    NotificationHost {
-        id: notice
-        cameraHost: host.cameraHost
-        buttonHint: host.buttonHint
-        doNotDisturb: host.doNotDisturb
-        sharedFeed: host.cameraFeed
-        cameraPlayer: host.cameraPlayer
-        parent: host.hudSurface
-        sceneSource: host.glassScene
-        backdropPending: host.backdropPending
-        slotReady: host.slotReady
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.rightMargin: 51
-        anchors.topMargin: 50
-        z: 110
+    readonly property bool preparing: noticeLoader.status === Loader.Loading
+    readonly property Item notice: noticeLoader.item
+    Loader {
+        id: noticeLoader
+        asynchronous: true
+        active: host.cameraHost.preload || !asynchronous
+        source: "HudNotice.qml"
+        function ensure() {
+            if (!item) asynchronous = false;
+            return !!item;
+        }
     }
 }

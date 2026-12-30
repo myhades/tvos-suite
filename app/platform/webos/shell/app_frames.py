@@ -7,7 +7,7 @@ import subprocess
 
 
 CACHE = Path("/tmp/tvos-suite-app-frames")
-HOME = {"com.myhades.tvossuite", "com.webos.app.home"}
+HOME = {"io.github.myhades.tvossuite", "com.webos.app.home"}
 SAM = "com.webos.applicationManager/getForegroundAppInfo"
 SURFACE = "com.webos.surfacemanager/"
 
@@ -32,7 +32,10 @@ def publish(path, value):
 
 def update_recents():
     result = call("com.webos.service.recent/listRecents")
-    if not result.get("returnValue"):
+    if not isinstance(result, dict) or not result.get("returnValue"):
+        return
+    rows = result.get("recentsAppList")
+    if not isinstance(rows, list):
         return
     index = CACHE / "recents.json"
     try:
@@ -41,14 +44,21 @@ def update_recents():
         prior = {}
     # SAM can omit the foreground app from Recents. Keep its previous real
     # thumbnail as long as webOS still owns the file.
-    frames = {app: path for app, path in prior.items() if Path(path).is_file()}
-    rows = result.get("recentsAppList", [])
+    if not isinstance(prior, dict):
+        prior = {}
+    frames = {app: path for app, path in prior.items()
+              if isinstance(path, str) and path.startswith("/") and Path(path).is_file()}
+    apps = []
     for row in rows:
-        path = row.get("cardSnapShotFilePath") or ""
-        if path.startswith("/") and Path(path).is_file() and re.fullmatch(r"[a-zA-Z0-9_.-]+", row.get("appId") or ""):
-            frames[row["appId"]] = path
+        app = row.get("appId") if isinstance(row, dict) else None
+        if not isinstance(app, str) or not re.fullmatch(r"[a-zA-Z0-9_.-]+", app):
+            continue
+        apps.append(app)
+        path = row.get("cardSnapShotFilePath")
+        if isinstance(path, str) and path.startswith("/") and Path(path).is_file():
+            frames[app] = path
     publish(index, frames)
-    return [row["appId"] for row in rows if row.get("appId")]
+    return apps
 
 
 def alone(app):

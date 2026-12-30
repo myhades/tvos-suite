@@ -2,7 +2,6 @@ import QtQuick 2.9
 import Qt.labs.folderlistmodel 2.11
 import "../../design/materials/BackdropRegion.js" as Region
 import "../../shell"
-import "center" 1.0 as Live
 
 Item {
     id: sampler
@@ -13,7 +12,7 @@ Item {
     readonly property string token: sampling ? markers.currentToken : ""
     property bool waitingForFrame: false
     property bool fullFrame: false
-    readonly property Item scene: feed.hasImage ? background : null
+    readonly property Item scene: feed.item && feed.item.hasImage ? background : null
     property bool pending: true
     onSceneChanged: if (scene) { pending = false; firstSample.stop(); }
     // While the first pair is in flight, leave glass transparent. A missing
@@ -22,22 +21,23 @@ Item {
     signal initialFrameReady()
     anchors.fill: parent
 
-    function prioritizeInput() { feed.prioritizeInput(); }
-    function stop() { feed.stop(); }
+    function prioritizeInput() { if (feed.item) feed.item.prioritizeInput(); }
+    function stop() { if (feed.item) feed.item.stop(); }
     property bool complete: false
     onTokenChanged: if (complete) restart()
     onHostWindowChanged: if (complete) restart()
     Component.onCompleted: { complete = true; restart(); }
     property string connectedToken: ""
     function restart() {
+        if (!feed.item) { pending=false; return; }
         pending = true;
         firstSample.restart();
         if (!hostWindow || !token) {
             connectedToken = "";
-            feed.stop();
+            feed.item.stop();
         } else if (connectedToken !== token) {
             connectedToken = token;
-            feed.start(hostWindow, token);
+            feed.item.start(hostWindow, token);
         }
     }
 
@@ -68,11 +68,16 @@ Item {
         id: background
         visible: false; width: 1920; height: Region.field.height
         readonly property int fieldColumns: Region.columns
-        Live.CenterFeed {
-            id: feed; columns: background.fieldColumns; interval: Region.interval
+        Loader {
+            id: feed
             x: Region.field.x; width: Region.field.width; height: Region.field.height
-            onPlanRequested: composition.prepare(ticket, grid, feed)
-            onInitialFrameReady: sampler.initialFrameReady()
+            source: "CenterTexture.qml"
+            onLoaded: if (sampler.complete) sampler.restart()
+            Connections {
+                target: feed.item
+                onPlanRequested: composition.prepare(ticket, grid, feed.item)
+                onInitialFrameReady: sampler.initialFrameReady()
+            }
         }
     }
     OverlayComposition {
@@ -82,6 +87,6 @@ Item {
         waitingForFrame: sampler.waitingForFrame
         sparseHud: sampler.role === "hud"
         fullFrame: sampler.fullFrame
-        pulse: feed.pulse
+        pulse: feed.item ? feed.item.pulse : 0
     }
 }

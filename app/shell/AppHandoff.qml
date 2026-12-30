@@ -34,13 +34,24 @@ QtObject {
             return JSON.parse(request.responseText) || {};
         } catch (e) { return {}; }
     }
-    function knownFrame(id) {
+    function knownFrame(id, batch) {
         if (nativeFrames && /^[a-zA-Z0-9_.-]+$/.test(id)) {
             var image = frameRecord(id).image;
             if (image === id + '-0.jpg' || image === id + '-1.jpg') return frameDirectory + image;
         }
-        var nativePath = frameRecord('recents')[id];
+        // The fallback index is shared by the whole deck. Read it lazily,
+        // once per presentation, without caching paths between visits.
+        if (!batch) batch = {};
+        if (!batch.recents) batch.recents = frameRecord('recents');
+        var nativePath = batch.recents[id];
         return nativePath && nativePath.charAt(0) === '/' ? 'file://' + nativePath : (systemFrames[id] || '');
+    }
+    // The card and the floating launch window need the same still. Scope
+    // Qt's decoded copy to this launch: the producer reuses two JPEG paths.
+    function launchFrame(id) {
+        var url = knownFrame(id);
+        return transition.parallelLaunch && url && url.indexOf('file://') === 0 && url.indexOf('#') < 0
+            ? url + '#launch-' + transition.serial : url;
     }
     function readRecentFrame(serial, id) {
         home.call('luna://com.webos.service.recent/listRecents', {}, function (result) {
@@ -50,7 +61,7 @@ QtObject {
             // customImageFilePath is package artwork, even when Recents shows it full-screen.
             var path = row && row.cardSnapShotFilePath || '';
             systemFrames[id] = path.charAt(0) === '/' ? 'file://' + path : path.indexOf('file:///') === 0 ? path : '';
-            if (transition.phase !== 'closing') transition.recentImage = knownFrame(id);
+            if (transition.phase !== 'closing') transition.recentImage = launchFrame(id);
         });
     }
 
@@ -68,7 +79,7 @@ QtObject {
         if (transition.open(app || {id:id, name:name || id}, target.tile, target.bounds, null, dispatch, coverTarget)) {
             transition.failureTitle = title || Ui.text('Unable to Open “%1”', name || Ui.appName(app) || id);
             if (warm) {
-                transition.recentImage = knownFrame(id);
+                transition.recentImage = launchFrame(id);
                 readRecentFrame(transition.serial, id);
             }
         }
@@ -95,14 +106,23 @@ QtObject {
         transition.returnExternal(entry, frame, nativeFrames);
     }
 
-    function taskInfo(id) {
+    function taskInfo(id, batch) {
         if (id === Cat.SETTINGS_ID)
             return {id:id, name:Ui.text('Launcher Settings'), art:home.launcherSettingsApp, settings:true};
-        var app=home.appById[id], metadata=(home.installed || {})[id] || {};
-        var preview=(transition.previewFrames || {})[id] || {};
+        var app=home.inputById[id] || home.appById[id], metadata=(home.installed || {})[id] || {};
+        // Reading one frame record per installed task blocks the opening
+        // frame on webOS. Resolve only on demand, once per presentation.
+        var frameUrl;
+        if (home.previewReturn) {
+            var preview=(transition.previewFrames || {})[id] || {};
+            frameUrl=preview.active || preview.launch || '';
+        }
         return { id:id, name:Ui.appName(app) || metadata.title || id,
-                 art:app || {icon:metadata.tileIcon ? Cat.dataUrl(metadata.tileIcon) : '', color:metadata.iconColor},
-                 image:home.previewReturn ? (preview.active || preview.launch || '') : knownFrame(id) };
+                 art:app || {id:id, icon:metadata.tileIcon ? Cat.dataUrl(metadata.tileIcon) : '', color:metadata.iconColor},
+                 get image() {
+                     if (frameUrl===undefined) frameUrl=knownFrame(id, batch);
+                     return frameUrl;
+                 } };
     }
     // webOS keeps closed cards in its history. Hide only that visit, so
     // relaunching the same app brings it straight back into the switcher.
@@ -143,6 +163,7 @@ QtObject {
         })
     }
     function openRecentTasks(origin) {
+        if (!switcher) return;
         if (switcher.visible) { switcher.back(); return; }
         home.dismissCenterForTasks();
         var history = frameRecord('tasks');
@@ -155,7 +176,9 @@ QtObject {
         }
         if (origin && origin !== home.appId && !home.nonCardTarget(origin))
             ids=[origin].concat(ids.filter(function(v){return v!==origin;}));
-        var rows=ids.filter(function(id){ return id!==home.appId && !home.nonCardTarget(id); }).map(taskInfo);
+        var batch = {};
+        var rows=ids.filter(function(id){ return id!==home.appId && !home.nonCardTarget(id); })
+                    .map(function(id){ return taskInfo(id, batch); });
         rows.unshift({id:home.appId, name:'', icon:'', image:''});
         lastReturnVisit=frameRecord('foreground').visit || lastReturnVisit;
         if (transition.drawsCard) transition.cancel();
@@ -194,5 +217,5 @@ QtObject {
         } else if (home.launchCover.engaged) home.launchCover.finishAnimation();
         else switcher.reset();
     }
-    function recentCoverReleased() { if (switcher.exiting) switcher.reset(); }
+    function recentCoverReleased() { if (switcher && switcher.exiting) switcher.reset(); }
 }

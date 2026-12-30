@@ -9,15 +9,43 @@ Loader {
     readonly property bool blocking: !!item && item.blocking
     property bool powerPending: false
     property string pendingDestination: ""
+    signal unavailable()
+    property bool failed: false
     signal standbySelected()
     signal destinationSelected(string destination, bool fromExternal)
 
-    parent: external ? externalWindow.controls : localSurface
+    // Keep an idle panel in the window that will host the next gesture.
+    // Moving a live tree between scene graphs invalidates its GPU resources.
+    property bool away: false
+    parent: external || (away && externalWindow && !requested && !blocking)
+            ? externalWindow.controls : localSurface
     anchors.fill: parent
     z: 100
-    active: false
-
-    function open() { if (active && item) item.open(); else active = true; }
+    // Keep the prepared controls. Drop transient content while the panel is
+    // still in its current window, before the external surface is hidden.
+    property bool priming: false
+    property bool finishDuringStartup: false
+    property bool requested: false
+    active: requested || priming
+    asynchronous: !requested && !finishDuringStartup
+    function prime() { if (!active && !failed) priming=true; }
+    function prepare() {
+        if (failed) { unavailable(); return; }
+        requested=true;
+        priming=false;
+    }
+    function discard() {
+        if (blocking) return;
+        if (item) {
+            item.releaseSession();
+            priming=true;
+        }
+        requested=false;
+    }
+    function open() {
+        prepare();
+        if (item) item.open();
+    }
     function dismiss() { if (item) item.dismiss(); }
     function navigate(key, back, okay, repeat, released) { if (item) item.navigate(key, back, okay, repeat, released); }
     function selectDestination(destination) {
@@ -25,13 +53,19 @@ Loader {
         dismiss();
     }
 
-    onLoaded: if (!external || !externalWindow.waitingForFrame) item.open()
+    onStatusChanged: if (status===Loader.Error) {
+        failed=true;
+        var notify=requested || external;
+        requested=false; priming=false;
+        pendingDestination=""; powerPending=false;
+        if (notify) Qt.callLater(host.unavailable);
+    }
     onBlockingChanged: if (!blocking) Qt.callLater(finishDismissal)
     function finishDismissal() {
-        if (!active || blocking || (external && externalWindow.waitingForFrame)) return;
+        if (!requested || blocking || (external && externalWindow.waitingForFrame)) return;
         var fromExternal = external, destination = pendingDestination;
         pendingDestination = "";
-        active = false;
+        discard();
         if (fromExternal) externalWindow.hide();
         if (powerPending) {
             powerPending = false;

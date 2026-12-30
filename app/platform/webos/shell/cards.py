@@ -1,7 +1,7 @@
 """Shared webOS card selection, activation and return-frame capture."""
 import fcntl
 import re
-import subprocess
+import logging
 import time
 
 from app_frames import CACHE, HOME, call, sample
@@ -14,6 +14,12 @@ def external(app):
     return (isinstance(app, str) and re.fullmatch(r"[a-zA-Z0-9_.-]+", app)
             and app not in HOME and app != saver_policy.NATIVE_APP
             and not app.startswith("com.webos.app.starfish_flutter_systemui"))
+
+
+def system_settings(kind):
+    app = "com.webos.app.quicksettings" if kind == "quick" else "com.palm.app.settings"
+    call("com.webos.applicationManager/launch",
+         {"id": app, "params": {} if kind == "quick" else {"target": "general"}})
 
 
 def launch(app, kind=None, origin=None, frame=None):
@@ -41,5 +47,9 @@ def safe_sample(app):
         with (CACHE/"capture.lock").open("ab") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return sample(app)
-    except (ValueError, OSError, subprocess.SubprocessError):
+    except BlockingIOError:
+        return None
+    except Exception:
+        # An optional image backend must never prevent returning to Home.
+        logging.warning("Return frame unavailable", exc_info=True)
         return None

@@ -12,12 +12,16 @@ import time
 
 from app_frames import CACHE, SURFACE, call
 
-LIBRARY = Path('/media/developer/apps/usr/palm/applications/com.myhades.tvossuite/app/platform/webos/center/libcenterpixels.so')
+LIBRARY = Path('/media/developer/apps/usr/palm/applications/io.github.myhades.tvossuite/app/platform/webos/center/libcenterpixels.so')
 
 
 class CenterFrames:
-    def __init__(self):
+    def __init__(self, checks=None):
         self.pool = ThreadPoolExecutor(max_workers=1)
+        # The graphics worker can be occupied by an existing HUD stream.
+        # Reuse the shell's capture queue for the app-scoped decision so the
+        # next overlay can connect while the compositor replies.
+        self.checks = checks or self.pool
         self.stop = Event()
         self.session = None
         self.pending_grant = None
@@ -27,15 +31,24 @@ class CenterFrames:
 
     @staticmethod
     def authorized(app):
-        # Only the app-scoped capture decision is used. The BMP is discarded.
+        # Only the app-scoped capture decision is used. Avoid a full BMP write.
         with tempfile.TemporaryDirectory(dir=CACHE) as guard:
             result = call(SURFACE + 'captureCompositorOutput',
-                          {'appId': app, 'format': 'BMP', 'output': guard + '/scope.bmp'})
+                          {'appId': app, 'format': 'JPG', 'output': guard + '/scope.jpg'})
         return bool(result.get('returnValue'))
 
-    def prepare(self, app, token):
+    def prepare(self, app, token, sample=None):
         self.discard_grant()
-        self.pending_grant = (app, token, self.pool.submit(self.authorized, app))
+
+        def check():
+            # A key-down capture is queued before this check. Reuse an
+            # in-flight one only if it succeeded for this exact gesture.
+            if (sample and sample.done() and not sample.cancelled() and
+                    sample.exception() is None and sample.result()):
+                return True
+            return self.authorized(app)
+
+        self.pending_grant = (app, token, self.checks.submit(check))
 
     def discard_grant(self):
         if self.pending_grant:
@@ -103,6 +116,8 @@ class CenterFrames:
     def serve_client(self, client, app, token, stop, grant):
         # Floating launch covers share the window type but never connect.
         # Authorize the actual foreground owner only when a HUD consumes glass.
+        if stop.is_set():
+            return
         allowed = grant.result() if grant is not None else self.authorized(app)
         seed = grant is not None and time.monotonic_ns() - int(token.split(".")[0]) < 700_000_000
         if stop.is_set():

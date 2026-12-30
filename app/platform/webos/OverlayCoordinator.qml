@@ -10,8 +10,10 @@ QtObject {
     property var cover
     property var client
     readonly property string overlayRequest: card ? card.parsed(card.launchParams).activateType || '' : ''
-    readonly property bool overlayOnly: overlayRequest === 'shellCenter' || overlayRequest === 'shellSaver' ||
-                                        overlayRequest === 'shellWarm'
+    readonly property bool overlayOnly: isOverlay(overlayRequest)
+    function isOverlay(kind) {
+        return kind === 'shellCenter' || kind === 'shellSaver' || kind === 'shellWarm';
+    }
 
     property int activationGeneration: 0
     function confirmHomeActive(callback) {
@@ -37,7 +39,9 @@ QtObject {
         if (!card.ready) return;
         var request = card.parsed(card.launchParams);
         if (request.activateType === 'shellWarm') return;
-        if (overlayOnly) {
+        // The overlayOnly binding may still describe shellWarm in this
+        // change handler. Dispatch the request that actually arrived.
+        if (isOverlay(request.activateType)) {
             activationGeneration++;
             Qt.callLater(coordinator.openRequestedOverlay);
             return;
@@ -54,6 +58,7 @@ QtObject {
     }
 
     function openRequestedOverlay() {
+        if (!overlay) return;
         if (overlayRequest === 'shellSaver') overlay.openSaverRequested();
         else if (overlayRequest === 'shellCenter') overlay.openRequested();
     }
