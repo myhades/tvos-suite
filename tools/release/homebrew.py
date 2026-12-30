@@ -35,7 +35,6 @@ description: |
   there. Remote shortcuts, Control Center and the App Switcher are unavailable in this mode.
 
   Use Software Updates in tvOS Suite to install updates.
-  [Installation and removal](https://github.com/{repo}/blob/main/docs/deployment.md)
 """, encoding="utf-8")
 
 
@@ -71,7 +70,7 @@ def build(ipk, repo):
 <p>{desc} Dock, app grid, Liquid Glass, a Top Shelf with each app's splash or popular shows from TMDB (your own API
 key), Settings, and Home-button takeover. Requires root (Homebrew Channel).</p>
 <p>Requires rooted webOS TV 25 or later. Tested on webOS TV 26 (11.2.0). Open tvOS Suite after installation to finish setup.</p>
-<p>Use Software Updates in tvOS Suite for updates. See <a href="https://github.com/{repo}/blob/main/docs/deployment.md">installation instructions</a>.</p>
+<p>Use Software Updates in tvOS Suite for updates.</p>
 <p>{NON_FREE_ASSETS}</p>
 <p>This product uses the TMDB API but is not endorsed or certified by TMDB. Not affiliated with LG or Apple.</p>
 """, encoding="utf-8")
