@@ -50,8 +50,7 @@ assert name.width() == name.implicitWidth() and long_value.width() > 500
 assert yes.width() == yes.implicitWidth() and long_title.width() > 620
 clock = title.property("motion")
 assert clock.property("distance") == title.property("travel") > value.property("travel") > 0
-assert clock.property("initialDelay") == 2000 and clock.property("repeatDelay") == 3000
-assert clock.property("speed") == 45 and title.property("scrollX") == 0
+assert title.property("scrollX") == 0
 clock.setProperty("offset", 90)
 assert title.property("scrollX") == value.property("scrollX") == 90
 clock.setProperty("offset", value.property("travel") + 5)

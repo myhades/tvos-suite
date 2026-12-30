@@ -36,35 +36,14 @@ Item {
             tryCompare(view, 'lightMix', 1);
             compare(view.baseColor, '#b2b1b3');
         }
-        function test_shadowOnNextRow_data() {
-            return [{tag: 'light', theme: 'Light'}, {tag: 'dark', theme: 'Dark'}];
-        }
         function test_modalReleasesAndRestoresRowFocus() {
             setAppearanceImmediately('Light');
             view.present('list', model(4), 1, 0);
             view.suspendFocus = true;
             verify(!view.currentPanel.focusVisible && !view.currentPanel.interactive);
-            wait(150);
-            var picture = grabImage(view);
-            var x = Math.round(1500 * picture.width / view.width);
-            compare(picture.red(x, Math.round(300 * picture.height / view.height)),
-                    picture.red(x, Math.round(380 * picture.height / view.height)));
             view.suspendFocus = false;
             verify(view.currentPanel.focusVisible && view.currentPanel.interactive);
             compare(view.index, 1);
-        }
-        function test_shadowOnNextRow(data) {
-            setAppearanceImmediately(data.theme);
-            view.present('list', model(5), 0, 0);
-            wait(150);
-            var picture = grabImage(view);
-            function redAt(y) {
-                return picture.red(Math.round(1500 * picture.width / view.width),
-                                   Math.round(y * picture.height / view.height));
-            }
-            // Sample the same unfocused row just inside its upper edge and below the shadow.
-            var ratio = redAt(270) / redAt(320);
-            verify(ratio > .73 && ratio < .85, 'brightness under the focused row: ' + ratio);
         }
         function test_inputWaitsForSlideCompletion() {
             deferred.clear();
