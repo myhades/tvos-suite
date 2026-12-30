@@ -1,5 +1,7 @@
 import QtQuick 2.9
+import "../screensaver"
 import "../ui"
+import "../design/materials/MaterialStyles.js" as Styles
 import "../design/motion/Curves.js" as Motion
 
 // The settings surface covers the launcher immediately. Its controls can fade independently.
@@ -10,24 +12,26 @@ Item {
 
     property bool opened: false
     property bool suspendFocus: false
+    property bool fastVerticalHold: false
     property real reveal: 0
     property string appearance: 'Automatic'
     property bool daylight: new Date().getHours() >= 7 && new Date().getHours() < 19
     readonly property bool light: appearance === 'Light' || (appearance === 'Automatic' && daylight)
     readonly property real lightMix: appearanceFade.running ? appearanceFade.mix : (light ? 1 : 0)
-    readonly property color baseColor: Qt.tint('#1c1c1c', Qt.rgba(178/255, 177/255, 179/255, lightMix))
+    property Item saverTexture
+    readonly property color baseColor: Accessibility.opaque ? Style.opaqueBackdrop(lightMix) : Qt.tint('#1c1c1c', Qt.rgba(178/255, 177/255, 179/255, lightMix))
     property bool appearanceReady: false
     Component.onCompleted: appearanceReady = true
     onLightChanged: if (appearanceReady && opened && reveal > 0 && appearanceFade) appearanceFade.begin(light)
-    readonly property color illustrationColor: Qt.tint(baseColor, light ? '#4d000000' : '#40ffffff')
-    readonly property color titleColor: Qt.tint(baseColor, light ? '#66000000' : '#40ffffff')
-    readonly property color groupColor: Qt.tint(baseColor, light ? '#66000000' : '#4dffffff')
-    readonly property color noteColor: Qt.tint(baseColor, light ? '#99000000' : '#82ffffff')
-    readonly property color rowColor: Qt.tint(baseColor, light ? '#33ffffff' : '#19ffffff')
-    function labelSpacing(text) { return /[\u3400-\u9fff]/.test(text) ? 0.15 : 0.35; }
+    readonly property color illustrationColor: light ? '#4d000000' : '#40ffffff'
+    readonly property color titleColor: Accessibility.contrast ? (light ? '#b3000000' : '#ccffffff') : light ? '#66000000' : '#40ffffff'
+    readonly property color groupColor: Accessibility.contrast ? (light ? '#ad000000' : '#ccffffff') : light ? '#66000000' : '#4dffffff'
+    readonly property color noteColor: Accessibility.contrast ? (light ? 'black' : 'white') : light ? '#99000000' : '#82ffffff'
+    readonly property color rowColor: light ? Styles.listFill.light : Styles.listFill.dark
     readonly property color labelColor: light ? 'black' : 'white'
-    readonly property color secondaryColor: Qt.tint(rowColor, light ? '#66000000' : '#4dffffff')
-    readonly property color focusedSecondary: '#999999'
+    // Light rows already draw their fill. tvOS applies 40% black to both value and chevron.
+    readonly property color secondaryColor: Accessibility.contrast ? (light ? '#a6000000' : '#caffffff') : light ? '#66000000' : Qt.tint(rowColor, '#4dffffff')
+    readonly property color focusedSecondary: Accessibility.contrast ? '#707070' : '#999999'
     visible: opened || reveal > 0
     enabled: opened
     property bool pointerEnabled: true
@@ -47,6 +51,24 @@ Item {
     readonly property var currentPanel: currentSlot === 0 ? first : second
     readonly property var otherPanel: currentSlot === 0 ? second : first
     readonly property var page: currentPanel.page
+    // Text adjustment is a depth change. Both pages stay centered, with
+    // the outgoing device mark growing from x=255 to x=0 in the first 300 ms.
+    readonly property bool adjusting: !!page.adjustment || !!otherPanel.page.adjustment
+    property real passcodeMix: 0
+    readonly property var adjustmentTiming: Motion.settingsDepth
+    readonly property real adjustmentMix: !adjusting ? 0 :
+        Motion.progressAt(adjustmentTiming, page.adjustment ? titleMix : 1-titleMix)
+    readonly property real adjustmentZoom: Accessibility.reduced ? 0 : adjustmentMix
+    Loader {
+        anchors.fill: parent; z: 2
+        active: view.adjustmentMix > 0
+        opacity: view.reveal * view.adjustmentMix
+        scale: Accessibility.reduced ? 1 : .80 + .20 * view.adjustmentZoom
+        sourceComponent: TextAdjustment {
+            light: view.light
+            model: view.page.adjustment ? view.page : view.otherPanel.page
+        }
+    }
     readonly property bool showGlobe: page.illustration === 'globe' || currentPanel.selection.illustration === 'globe'
     readonly property string artworkName: currentPanel.selection.illustration || page.illustration || ''
     property real chooserShift: 0
@@ -60,13 +82,68 @@ Item {
     signal hovered(int row)
     signal clicked(int row)
 
-    function reset() {
+    property bool preparingRoot: false
+    property var catalog
+    property bool canPrefetch: false
+    // Let Qt decode the full-resolution illustration off the navigation
+    // path. The page uses the same URL and stays synchronous on a cold jump.
+    Image {
+        visible: false
+        asynchronous: true
+        source: nextPage.request === 'saver' ? '../../assets/ui/screen-saver/landscape.png' : ''
+    }
+    GlyphWarmup {
+        id: nextPage
+        request: {
+            if (!view.canPrefetch || !view.catalog || view.transitioning || view.suspendFocus) return ''
+            var selected = view.currentPanel.selection
+            if (view.currentPanel.pageId === 'preferences' && selected.choices) return 'choice:' + view.index
+            return /^(preferences|accounts|av|saver|airplay-home|remote|apps|system|about|audioOutput|airplaySpeakers)$/.test(selected.page)
+                ? selected.page : ''
+        }
+        onPrepare: {
+            // Only static or already cached data. Always rebuild the actual
+            // page on activation so pending actions and device values are fresh.
+            var selected = view.currentPanel.selection
+            var next = request.indexOf('choice:') === 0
+                ? view.catalog.choicePage(selected, selected.choices.slice(0, view.currentPanel.retainedRows))
+                : view.catalog.pageFor(request)
+            var labels = '', twoLines = '', values = '', groups = ''
+            for (var i = 0; i < Math.min(next.rows.length, view.currentPanel.retainedRows); ++i) {
+                var row = next.rows[i]
+                if (row.hidden) continue
+                if (next.twoLineRows || row.twoLine) twoLines += row.label || ''
+                else labels += row.label || ''
+                groups += row.group || ''
+                if (typeof row.value === 'string') values += row.value
+            }
+            add(next.title, Style.pageTitle(next.title))
+            add(groups, Style.settingsSection)
+            add(labels, Style.rowLabel(labels, false))
+            add(twoLines, Style.settingsTwoLineLabel)
+            add(values, Style.rowValue(values))
+            var note = next.rows.length && next.rows[0].note
+            if (typeof note === 'string') add(note, Style.pageHint(note))
+            begin()
+        }
+    }
+    function prepareRoot(model) {
+        if (opened || reveal > 0 || currentSlot !== 0 || first.pageId) return;
+        preparingRoot = true;
+        first.populate('top', model, 0);
+        second.reserved = true;
+    }
+    function reset(nextId) {
         slide.stop();
         heldIndex = -1;
         pendingKey = 0;
         currentSlot = 0;
         titleMix = 1;
-        first.clear();
+        // present() still refreshes labels, actions and device-specific rows.
+        if (nextId !== 'top' || first.pageId !== 'top' || first.rowIndex !== 0 || first.scrollOffset !== 0) {
+            preparingRoot = false;
+            first.clear();
+        }
         second.clear();
     }
     function present(id, model, selected, dir, savedOffset) {
@@ -103,7 +180,10 @@ Item {
         heldIndex = -1;
         return activate;
     }
-    onOpenedChanged: if (!opened) { heldIndex = -1; pendingKey = 0; appearanceFade.stop(); }
+    onOpenedChanged: {
+        if (opened) preparingRoot = false;
+        else { heldIndex = -1; pendingKey = 0; appearanceFade.stop(); }
+    }
 
     // The ink switches on selection. Drive the surface by elapsed time even if the TV skips a frame.
     Timer {
@@ -134,7 +214,8 @@ Item {
         property double startedAt: 0
         onTriggered: {
             var elapsed = Date.now() - startedAt;
-            view.titleMix = elapsed < 0 ? 1 : Math.min(1, elapsed / view.travelTiming.duration);
+            var timing = view.adjusting ? view.adjustmentTiming : view.travelTiming;
+            view.titleMix = elapsed < 0 ? 1 : Math.min(1, elapsed / timing.duration);
             if (view.titleMix === 1) {
                 stop();
                 view.otherPanel.clear();
@@ -149,18 +230,27 @@ Item {
         anchors.fill: parent
         opacity: view.opened ? 1 : view.reveal
         color: view.baseColor
+        SaverWallpaper {
+            id: wallpaper
+            source: view.saverTexture
+            visible: !Accessibility.opaque && !!source && source.hasFrame
+            base: view.baseColor
+        }
     }
     Item {
         id: controlsLayer
         anchors.fill: parent
-        opacity: 1 - view.chooserObscure
+        opacity: (1 - view.chooserObscure) * (1 - view.adjustmentMix) * (1-view.passcodeMix)
+        scale: 1 + .34 * Math.max(view.adjustmentZoom, Accessibility.reduced ? 0 : view.passcodeMix)
         visible: opacity > 0
         transform: Translate { x: -200 * view.chooserShift }
     }
     Rectangle {
         id: deviceBox
         parent: controlsLayer
-        x: 255; y: 237; width: 540; height: 540; radius: 115
+        readonly property bool compact: Accessibility.large && !view.showGlobe && view.artworkName === "" && !appArt.presence
+        width: compact ? 296 : 540; height: width; radius: width * 115 / 540
+        x: 525 - width/2; y: compact ? 182 : 237
         visible: !view.showGlobe && opacity > 0
         antialiasing: true; opacity: view.reveal * (1 - appArt.presence) * (1 - view.saverPresence)
         color: view.illustrationColor
@@ -173,16 +263,23 @@ Item {
         ShaderEffect {
             anchors.centerIn: parent
             anchors.horizontalCenterOffset: -1; anchors.verticalCenterOffset: -8
-            width: 129; height: 140
+            width: parent.width * 129 / 540; height: parent.width * 140 / 540
             property size sampleStep: Qt.size(0.225 / width, 0.225 / height)
             property variant source: deviceMark
             property color tint: view.baseColor
+            property variant wall: view.saverTexture
+            property bool textured: !Accessibility.opaque && !!wall && wall.hasFrame
+            property rect region: Qt.rect((deviceBox.x+x)/view.width,(deviceBox.y+y)/view.height,width/view.width,height/view.height)
             // Integrate the original mask directly, without a small intermediate layer.
             fragmentShader: "
                 varying highp vec2 qt_TexCoord0;
                 uniform sampler2D source;
                 uniform highp vec2 sampleStep;
                 uniform lowp vec4 tint;
+                uniform sampler2D wall;
+                uniform highp vec4 region;
+                uniform bool textured;
+                " + wallpaper.grade + "
                 uniform lowp float qt_Opacity;
                 void main() {
                     highp float coverage = 0.0;
@@ -192,7 +289,9 @@ Item {
                             coverage += texture2D(source, qt_TexCoord0 + delta).a;
                         }
                     }
-                    gl_FragColor = tint * (coverage / 16.0) * qt_Opacity;
+                    highp vec2 uv = region.xy + qt_TexCoord0 * region.zw;
+                    lowp vec4 ink = textured ? vec4(settingsColor(texture2D(wall, uv).rgb, tint.rgb), 1.) : tint;
+                    gl_FragColor = ink * (coverage / 16.0) * qt_Opacity;
                 }"
         }
     }

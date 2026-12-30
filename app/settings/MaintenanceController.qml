@@ -1,5 +1,6 @@
 import QtQuick 2.9
 import "../ui"
+import "../platform/webos/MaintenanceRequest.js" as Maintenance
 
 Item {
     property var host
@@ -13,29 +14,9 @@ Item {
     function call(uri, data, done) { host.call(uri, data, done); }
     function refreshSettings() { host.refreshSettings(); }
 
-    readonly property bool reloadingLauncher: reloadTimeout.running
-    Timer {
-        id: reloadTimeout; interval: 8000
-        onTriggered: {
-            if (settingsOpen) Qt.callLater(function() { if (settingsOpen) host.refreshSettings(); });
-            host.reportFailure(Ui.text('Unable to Restart Launcher'), {errorText:'timeout'});
-        }
-    }
     function maintenanceRequest(action, data, done) {
         if (!onTv || previewReturn || !companionAddress) { done(null); return; }
-        var path = '/ui/maintenance';
-        data.action = action;
-        if (action === 'info') { client.request(path, data, done); return; }
-        client.request(path + '/prepare', {action:action}, function(reply) {
-            if (!reply || !reply.token) { done(null); return; }
-            data.token = reply.token;
-            call('luna://com.webos.settingsservice/setSystemSettings', {
-                app_id: appId, category: 'tvos-suite', settings: {powerRequest: 'maintenance:' + data.token}
-            }, function(result) {
-                if (result && result.returnValue) client.request(path, data, done);
-                else done(null);
-            });
-        });
+        Maintenance.send(client,appId,call,action,data,done);
     }
     function deviceCommand(action, token, done) {
         // Restoring LG Home stops the Home-key service. The maintenance
@@ -47,18 +28,6 @@ Item {
         call('luna://com.webos.settingsservice/setSystemSettings', {
             app_id: appId, category: 'tvos-suite', settings: {powerRequest: token}
         }, done);
-    }
-    function reloadLauncher() {
-        if (reloadingLauncher) return;
-        if (previewReturn || !onTv) { host.previewReloadRequested(); return; }
-        reloadTimeout.start();
-        refreshSettings();
-        deviceCommand('restart-launcher', 'reload:' + Date.now(), function(result) {
-            if (result && result.returnValue) return;
-            reloadTimeout.stop();
-            if (settingsOpen) host.refreshSettings();
-            host.reportFailure(Ui.text('Unable to Restart Launcher'), result);
-        });
     }
     property bool restartingDevice: false
     Timer {

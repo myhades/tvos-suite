@@ -1,5 +1,7 @@
 import QtQuick 2.9
 import "../ui"
+import "../data/Catalog.js" as Catalog
+import "../data/Store.js" as Store
 import "../data/Locale.js" as Locale
 
 QtObject {
@@ -7,13 +9,64 @@ QtObject {
     property var host
     property var dialog
     readonly property bool demo: !!host.previewReturn
-    property bool automatic: false
+    property bool automatic: !!(host && host.previewAdapter && host.previewAdapter.automatic)
+    property bool beta: false
+    property bool savingBeta: false
+    property bool demoHome: !host || !host.previewAdapter || host.previewAdapter.useHome
+    // The system Home subscription is independent of our own authority to manage Home.
+    readonly property bool chooserSelected: !!host && host.homeChooserInstalled &&
+        (host.previewAdapter ? host.previewAdapter.chooserSelected : !!host.luna && host.luna.selectedHome === host.appId)
+    onChooserSelectedChanged: if (host && host.currentSettingsPage === "maintenance") refresh()
     property bool installed: demo
     property bool latestComponent: false
     property string backupName: ''
     property double lastCheck: 0
-    property bool updated: false
+    property string installedDemoVersion: ''
     property string job: ''
+    readonly property bool resetting: job === 'restore' || job === 'reset' || job === 'install-update' || job === 'restart-launcher'
+    property bool covered: false
+    property SoftwareUpdate software: SoftwareUpdate { pages: pages }
+
+    // Wait for a definite platform reply. An empty startup snapshot is not an uninstall.
+    readonly property var chooserInstalled: host && host.sessionReady ? host.homeChooserState : undefined
+    property bool chooserPending: false
+    onChooserInstalledChanged: {
+        if (chooserInstalled === undefined) return;
+        var seen = Store.get("homeChooserSeen", false);
+        chooserPending = chooserInstalled && !seen;
+        if (!chooserInstalled && seen) Store.set("homeChooserSeen", false);
+    }
+
+    // Both notices can arrive while Home is in the background. A return must
+    // stay uninterrupted for one second. Never cover another dialog.
+    property Timer homePrompt: Timer {
+        readonly property bool pending: pages.chooserPending || pages.software.pendingOffer
+        readonly property bool atHome: !!pages.host && pages.host.canShowHomePrompt
+        readonly property bool available: pending && atHome && !pages.job && !pages.dialog.active &&
+                                          !pages.dialog.notices.length
+        property bool returning: false
+        onPendingChanged: returning = pending && !atHome
+        onAtHomeChanged: if (!atHome && pending) returning = true
+        onAvailableChanged: if (available && !returning) Qt.callLater(offer)
+        interval: 1000
+        running: available && returning
+        onTriggered: offer()
+        function offer() {
+            if (!available) return;
+            if (!pages.chooserPending) {
+                pages.software.showReady();
+                return;
+            }
+            var alert = pages.dialog;
+            alert.prepare(Ui.text("Not Compatible with “Home Chooser”"),
+                          Ui.text("tvOS Suite can no longer set the default Home Screen or override remote buttons."),
+                          Ui.text("OK"), "notice", null);
+            alert.keepHomeStatus = true;
+            alert.present(false);
+            pages.chooserPending = false;
+            Store.set("homeChooserSeen", true);
+        }
+    }
     property int progress: 0
     property string availableVersion: ''
     property var transfer: null
@@ -22,7 +75,7 @@ QtObject {
     property Timer monitor: Timer {
         interval: 400
         repeat: true
-        running: !!pages.transfer
+        running: !!pages.transfer && pages.job === 'download'
         onTriggered: {
             if (pages.polling || !pages.transfer.token) return;
             pages.polling = true;
@@ -59,6 +112,7 @@ QtObject {
             device = Object.assign({}, device, reply);
             if (reply.hasOwnProperty('lastCheck')) lastCheck = reply.lastCheck;
             if (reply.hasOwnProperty('automatic')) automatic = reply.automatic;
+            if (reply.hasOwnProperty('beta') && !savingBeta) beta = reply.beta;
             if (reply.hasOwnProperty('component')) installed = !!device.component;
             if (reply.hasOwnProperty('latestComponent')) latestComponent = !!device.latestComponent;
             refresh();
@@ -81,10 +135,21 @@ QtObject {
         job = action;
         refresh();
         host.maintenanceRequest(action, data, function(reply) {
+            if (host.observer && (action === 'update' || action === 'download'))
+                host.observer.transferEnded(action === 'update' ? 'softwareDownload' : 'componentDownload',reply);
             transfer = null;
             job = '';
-            if (reply && reply.cancelled) { refresh(); return; }
+            if (action === 'update') {
+                software.cancelling = false;
+                if (reply && reply.queued) software.finish(reply);
+            }
+            if (reply && reply.cancelled) { software.transfer = null; refresh(); return; }
             if (reply && !reply.error) {
+                if (action === 'set-home' || action === 'repair-services') {
+                    device = Object.assign({}, device, {defaultHome:reply.defaultHome});
+                    if (action === 'set-home' && reply.defaultHome)
+                        host.remote.configureButton('home','enabled',true);
+                }
                 if (action === 'auto-setting') automatic = reply.automatic;
                 if (action === 'check') checkedRelease(reply);
                 if (action === 'download') { installed = true; latestComponent = true; }
@@ -98,13 +163,15 @@ QtObject {
                     if (host.settingsOpenNow()) dialog.alert(Ui.text('Settings Exported'),
                         Ui.text('Backup saved to %1', '\n'+reply.path));
                 }
+            } else if (action === 'set-home' && reply && reply.error === 'home-chooser') {
+                homeChooserAlert();
             } else if (host.settingsOpenNow()) {
                 dialog.alert(Ui.text('Unable to Complete Request'), Ui.text(
                     reply && reply.error === 'busy' ? 'Try again when the current task is complete.' :
                     action === 'import' ? 'Check the backup and password, then try again.' : 'Try again later.'));
             }
             refresh();
-            loadInfo(action === 'check' || action === 'auto-setting' ? 'updates' : 'maintenance');
+            if (host.settingsOpenNow()) loadInfo(host.currentSettingsPage);
         });
     }
     function password(action, file) {
@@ -145,7 +212,7 @@ QtObject {
         var list = demo ? [backupName || Ui.text('Living Room')] : (device.backups || []);
         if (!list.length) return [info('No Backups', '', Ui.text('Backups'))];
         return list.map(function(name, i) {
-            return {group:i ? '' : Ui.text('Backups'), label:name, readOnly:!!job,
+            return {group:i ? '' : Ui.text('Backups'), label:name, restriction:'import', readOnly:!!job,
                 value:demo && !backupName ? Ui.text('Yesterday') : '',
                 act:function(){ask(Ui.text('Import Settings?'),Ui.text('Your current settings and Home Assistant pairing will be replaced.'),
                                     Ui.text('Import Settings'),true,function(){password('import',name);});}};
@@ -158,8 +225,13 @@ QtObject {
         dialog.prepare(title, body, button, destructive ? 'destructive' : 'normal', accept);
         dialog.present(false);
     }
+    function homeChooserAlert() {
+        if (host.settingsOpenNow())
+            dialog.alert(Ui.text('Not Compatible with “Home Chooser”'),
+                         Ui.text('To use tvOS Suite as your default Home Screen, remove Home Chooser and try again.'));
+    }
     function previewOnly() {
-        dialog.alert(Ui.text('Preview'), Ui.text('No changes were made to this device.'));
+        dialog.alert(Ui.text('Preview'), Ui.text('No changes were made.'));
     }
     function run(action) {
         if (!demo) {
@@ -175,22 +247,33 @@ QtObject {
     property Timer timer: Timer {
         interval: 100; repeat: true
         onTriggered: {
-            pages.progress += pages.job === 'check' ? 8 : pages.job === 'download' || pages.job === 'update' ? 2 : 5;
-            if (pages.progress < 100) return;
+            if (pages.job === 'update') {
+                pages.software.demoProgress++;
+                if (pages.software.demoProgress < 100) return;
+            } else pages.progress += pages.job === 'check' ? 8 : pages.job === 'download' ? 2 : 5;
+            if (pages.job !== 'update' && pages.progress < 100) return;
             stop();
             var action = pages.job;
             pages.job = '';
             if (action === 'check') pages.checkedRelease({
-                version: pages.updated ? '' : '0.1.1', build: pages.host.previewBuild, lastCheck: Date.now() / 1000
+                version: pages.demoVersion, build: pages.host.previewBuild, lastCheck: Date.now() / 1000
             });
-            if (action === 'update') pages.updated = true;
+            if (action === 'update') pages.software.finish({version:pages.availableVersion,
+                build:pages.host.previewBuild, queued:true, automatic:pages.automatic});
+            if (action === 'set-home') {
+                if (pages.host.homeChooserInstalled) pages.homeChooserAlert();
+                else {
+                    pages.demoHome = true;
+                    pages.host.remote.configureButton('home','enabled',true);
+                }
+            }
             if (action === 'download' || action === 'remove') pages.installed = action === 'download';
             if (action === 'download') pages.latestComponent = true;
             pages.refresh();
             if (action === 'export') {
                 pages.backupName = 'tvOS-Suite-' + Qt.formatDateTime(new Date(), 'yyyyMMdd-HHmmss') + '.tvossuite';
                 pages.dialog.alert(Ui.text('Settings Exported'),
-                    Ui.text('Backup saved to %1', '\n/media/internal/Backups/' + pages.backupName));
+                    Ui.text('Backup saved to %1', '\n' + Catalog.BACKUP_DIR + '/' + pages.backupName));
             }
         }
     }
@@ -198,8 +281,13 @@ QtObject {
     function info(label, value, group) {
         return { label: Ui.text(label), value: value, readOnly: true, plain: true, group: group || '' };
     }
-    function version() { return updated ? '0.1.1' : demo ? host.version : device.version || '—'; }
-    function build() { return updated ? '' : demo ? host.previewBuild : device.build; }
+    readonly property string demoVersion: {
+        if (!demo) return '';
+        var next = host.version.replace(/\d+$/,function(n){return Number(n)+(beta ? 2 : 1);});
+        return installedDemoVersion && (!beta || installedDemoVersion === next) ? '' : next;
+    }
+    function version() { return demo ? installedDemoVersion || host.version : device.version || '—'; }
+    function build() { return installedDemoVersion ? '' : demo ? host.previewBuild : device.build; }
     function releaseLabel(number, revision) {
         return number + (revision && revision !== '—' ? ' (' + revision + ')' : '');
     }
@@ -208,7 +296,9 @@ QtObject {
         var date = new Date(lastCheck * 1000);
         var locale = Qt.locale(host.localeOptions().language.replace('-', '_'));
         var pattern = Ui.language === 'de' ? 'd. MMMM yyyy' :
-                      Ui.language.indexOf('zh') === 0 ? 'yyyy年M月d日' : 'MMMM d, yyyy';
+                      Ui.language === 'fr' ? 'd MMMM yyyy' :
+                      Ui.language === 'es' ? "d 'de' MMMM 'de' yyyy" :
+                      Ui.language === 'ja' || Ui.language.indexOf('zh') === 0 ? 'yyyy年M月d日' : 'MMMM d, yyyy';
         var clock = Locale.use12Hour(host.prefs, host.tvTimeFormat) ? 'h:mm:ss AP' : 'HH:mm:ss';
         return Ui.text('Last check: %1 at %2', date.toLocaleDateString(locale, pattern),
                        date.toLocaleTimeString(locale, clock));
@@ -219,19 +309,21 @@ QtObject {
     function checkedRelease(reply) {
         lastCheck = reply.lastCheck;
         availableVersion = reply.version;
+        if (reply.queued) {
+            software.finish(reply);
+            if (host.currentSettingsPage === 'updates') software.showReady();
+            return;
+        }
         if (host.currentSettingsPage !== 'updates' || dialog.active) return;
         if (!availableVersion) {
             dialog.alert(Ui.text('Software Updates'), Ui.text('tvOS Suite is up to date.'));
             return;
         }
         var release = releaseLabel(availableVersion, reply.build);
-        var question = reply.queued ? 'An update to %1 is ready. Do you want to install it now?' :
-                       'An update is available to %1. Do you want to download and install it now?';
         dialog.presentActions(Ui.text('tvOS Suite Update'),
-            Ui.text(question, release) + '\n\n' +
-            Ui.text('This update may take some time. The launcher will restart automatically to complete the installation.'),
-            [{label:Ui.text(reply.queued ? 'Install' : 'Download and Install'), role:'normal',
-              act:function(){run('update');}}],
+            Ui.text('An update is available to %1. Do you want to download and install it now?', release) + '\n\n' +
+            Ui.text('tvOS Suite will restart automatically to finish installing the update. This may take some time.'),
+            [{label:Ui.text('Download and Install'), role:'normal', act:function(){software.start();}}],
             {dismissLabel:Ui.text('Update Later'), dismissRole:'normal', focusFirst:true});
     }
     readonly property string projectUrl: 'github.com/myhades/tvos-suite'
@@ -251,17 +343,25 @@ QtObject {
             info('Available', demo ? '2.4 GB' : size(device.free))
         ] };
     }
+    function toggleBeta() {
+        if (savingBeta) return;
+        if (demo) { beta = !beta; refresh(); return; }
+        savingBeta = true;
+        host.maintenanceRequest('beta-setting', {enabled:!beta}, function(reply) {
+            savingBeta = false;
+            if (reply && typeof reply.beta === 'boolean') beta = reply.beta;
+            else if (host.settingsOpenNow())
+                dialog.alert(Ui.text('Unable to Complete Request'), Ui.text('Try again later.'));
+            refresh();
+        });
+    }
     function updates() {
-        var checking = job === 'check', loading = job === 'update';
         return {title: Ui.text('Software Updates'), rows:[
-            {label: Ui.text(loading && progress < 100 ? 'Cancel Download' : 'Update Software'),
-             busy: checking, readOnly: !!job && (!loading || progress >= 100),
-             value: loading ? percent : '',
-             note: versionNote(),
-             act: function() { run(loading ? '' : 'check'); }},
-            {label: Ui.text('Automatically Update'), value: host.onOff(automatic), readOnly: !!job,
+            software.row(),
+            {label: Ui.text('Automatically Update'), value: host.onOff(automatic), readOnly: !!job || software.downloading,
              note: Ui.text('tvOS Suite can automatically install new updates when they’re available.'),
-             act:function(){ if (demo) {automatic = !automatic; refresh();} else execute('auto-setting', {enabled:!automatic}); }}
+             act:function(){ if (demo) {automatic = !automatic; refresh();} else execute('auto-setting', {enabled:!automatic}); }},
+            {label:Ui.text('Beta Updates'), value:host.onOff(beta), readOnly:savingBeta, act:toggleBeta}
         ]};
     }
     function speaker() {
@@ -284,24 +384,90 @@ QtObject {
         ]};
     }
     function resetOptions() {
+        if (host.homeChooserInstalled) {
+            confirmReset("reset");
+            return;
+        }
         dialog.presentActions(Ui.text('Reset'),
-            Ui.text('Select Restore System Home to open the system Home Screen with the Home button. tvOS Suite will remain installed.') + '\n\n' +
-            Ui.text('Select Reset All Settings to restore the default Home Screen layout and preferences.'),
-            [{label:Ui.text('Restore System Home'), role:'destructive', act:function(){execute('restore');}},
-             {label:Ui.text('Reset All Settings'), role:'destructive', act:function(){execute('reset');}}]);
+            Ui.text('Select Restore System Home Screen to return to the system Home Screen and restore the default behavior of your remote. Your data will be kept.') + '\n\n' +
+            Ui.text('Select Reset All Settings to restore tvOS Suite to factory settings and erase all settings and information. You’ll need to set up tvOS Suite again.'),
+            [{label:Ui.text('Restore System Home Screen'), role:'destructive', act:function(){confirmReset('restore');}},
+             {label:Ui.text('Reset All Settings'), role:'destructive', act:function(){confirmReset('reset');}}]);
+    }
+    function confirmReset(action) {
+        var restore = action === 'restore';
+        var label = restore ? Ui.text('Restore System Home Screen') : Ui.text('Reset All Settings');
+        var body = restore
+            ? Ui.text('Are you sure you want to restore the system Home Screen and the default behavior of your remote? Your data will be kept.')
+            : Ui.text('Are you sure you want to restore tvOS Suite to factory settings and erase all settings and information? You’ll need to set up tvOS Suite again.');
+        dialog.presentActions(label, body, [{label:label, role:'destructive', act:function() { beginOperation(action); }}]);
+    }
+    function beginOperation(action) {
+        if (job) return;
+        ++serial;
+        job = action;
+    }
+    property Timer operationDelay: Timer {
+        interval: pages.job === 'restart-launcher' ? 1 : 1000
+        running: pages.resetting && !pages.covered && !pages.dialog.active
+        onTriggered: {
+            pages.covered = true;
+            if (pages.demo) { previewReset.start(); return; }
+            var request = {};
+            if (pages.job === 'install-update') {
+                if (!pages.software.ready) { pages.resetFailed(); return; }
+                request = {version:pages.software.ready.version, build:pages.software.ready.build,
+                           enableAutomatic:pages.software.enabling};
+            }
+            pages.host.maintenanceRequest(pages.job, request, function(reply) {
+                if (!reply || reply.error) pages.resetFailed();
+            });
+        }
+    }
+    property Timer previewReset: Timer {
+        interval: 2000
+        onTriggered: {
+            if (pages.job === 'restart-launcher') { pages.host.previewReloadRequested(); return; }
+            if (pages.job !== 'install-update') { pages.host.previewResetRequested(pages.job); return; }
+            pages.installedDemoVersion = pages.software.ready.version;
+            pages.automatic = pages.automatic || pages.software.enabling;
+            pages.software.ready = null;
+            pages.host.previewUpdateRestart();
+            pages.job = '';
+            pages.covered = false;
+        }
+    }
+    function resetFailed() {
+        var restart = job === 'restart-launcher';
+        job = '';
+        covered = false;
+        dialog.alert(restart ? Ui.text('Unable to Restart Launcher') : Ui.text('Unable to Complete Request'), Ui.text('Try again later.'));
+    }
+    function speakerRow() {
+        return {group:Ui.text('Optional Components'),label:Ui.text('AirPlay Speakers'),page:'speaker-component',
+             value:installed ? (demo ? '86.4 MB' : size(device.bytes)) : '',note:Ui.text('Play TV audio on one or more AirPlay speakers.')};
     }
     function maintenance() {
+        var canSelect = host.homeChooserInstalled ? !chooserSelected :
+            host.supports("home") && host.homeSelection !== true && (demo || device.defaultHome !== undefined);
         return {title:Ui.text('Manage Launcher'),rows:[
-            {group:Ui.text('Optional Components'),label:Ui.text('AirPlay Speakers'),page:'speaker-component',
-             value:installed ? (demo ? '86.4 MB' : size(device.bytes)) : '',note:Ui.text('Play TV audio on one or more AirPlay speakers.')},
             {group:Ui.text('Data'),label:Ui.text('Clear Cache'),value:job==='clear' ? '' : demo ? '384 MB' : size(device.cache),busy:job==='clear',readOnly:!!job,
-             act:function(){ask(Ui.text('Clear Cache?'),Ui.text('This clears automatic aerials and cached media, including posters. Manual downloads and optional components will be kept.'),
+             act:function(){ask(Ui.text('Clear Cache?'),Ui.text('This removes automatically downloaded aerials and cached media, including posters. Your manual downloads and optional components will be kept.'),
                                 Ui.text('Clear Cache'),true,function(){execute('clear');});}},
             {label:Ui.text('Export Settings'),busy:job==='export' || job==='export-password',readOnly:!!job,
              note:Ui.text('Back up your Home Screen layout, preferences and Home Assistant pairing.'),
              act:function(){password('export');}},
             {label:Ui.text('Import Settings'),page:'backups',readOnly:!!job},
-            {group:Ui.text('Uninstall'),label:Ui.text('Uninstall tvOS Suite'), destructive:true, readOnly:!!job,
+            {group:Ui.text('Maintenance'),label:Ui.text('Repair Services'),restriction:'launcher',busy:job==='repair-services',readOnly:!!job,
+             act:function(){ask(Ui.text('Repair Services?'),
+                 Ui.text('This will restore the services and system settings required by tvOS Suite. Your data will be kept.'),
+                 Ui.text('Repair'),false,function(){run('repair-services');});}},
+            {label:Ui.text('Set as Default Home Screen'),restriction:'launcher',busy:job==='set-home',readOnly:!!job || !canSelect,dimmed:!canSelect,
+             note:chooserSelected ? Ui.text('Home Chooser has set tvOS Suite as your default Home Screen. This option is unavailable.') : '',
+             act:function(){if (canSelect) ask(Ui.text('Use tvOS Suite as Your Default Home Screen?'),
+                 Ui.text('Press the Home button to open tvOS Suite. You can also customize your remote in Settings.'),
+                 Ui.text('Set as Default'),false,function(){run('set-home');});}},
+            {group:Ui.text('Uninstall'),label:Ui.text('Uninstall tvOS Suite'), restriction:'uninstall', destructive:true, readOnly:!!job,
              act:function(){ask(Ui.text('Uninstall tvOS Suite?'),
                  Ui.text('This will restore the system Home Screen and permanently delete all tvOS Suite data, including settings, pairings and downloads. Your backups will be kept.'),
                  Ui.text('Uninstall'),true,function(){execute('uninstall');});}}

@@ -19,8 +19,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         text: storage.info ? storage.info.label : ''
         elide: Text.ElideRight
-        font.pixelSize: 38; font.weight: Font.Medium
-        font.letterSpacing: storage.theme.labelSpacing(text)
+        font: Style.rowLabel(text, false)
         color: storage.ink
     }
     UiText {
@@ -29,7 +28,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         text: storage.info ? storage.info.value : ''
         color: storage.theme.secondaryColor
-        font.pixelSize: 38
+        font: Style.settingsValue
     }
     Item {
         id: action
@@ -40,7 +39,7 @@ Item {
         Shadow {
             shapeW: action.width + 2 * storage.outset; shapeH: shapeW
             radius: shapeW / 2; blur: 48; dy: 14; strength: .30
-            x: -storage.outset - blur; y: -storage.outset - blur + dy
+            x: -storage.outset - extent; y: -storage.outset - extent + dy
             opacity: storage.focusFill; visible: opacity > 0
         }
         Rectangle {

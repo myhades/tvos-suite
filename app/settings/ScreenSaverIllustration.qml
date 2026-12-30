@@ -17,7 +17,7 @@ ShaderEffect {
         visible: false
         source: !illustration.art ? '' : '../../assets/ui/screen-saver/' + (illustration.art === 'photos' ?
                 (illustration.theme.light ? 'photos-light.png' : 'photos-dark.png') :
-                illustration.art + (illustration.art === 'landscape' ? '.png' : '.jpg'))
+                illustration.art + (illustration.templateImage || illustration.art === 'snoopy' ? '.png' : '.jpg'))
         smooth: true
     }
     fragmentShader: "

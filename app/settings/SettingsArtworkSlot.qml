@@ -5,7 +5,7 @@ Item {
     id: slot
     property var app: null
     readonly property string tile: app && app.tile || ''
-    layer.enabled: useTile && !!app.tileGradient
+    layer.enabled: useTile && app.tileGradient === "store"
     layer.effect: ShaderEffect {
         property variant tex
         fragmentShader: "
@@ -20,7 +20,7 @@ Item {
     }
     layer.samplerName: "tex"
     readonly property string icon: app && app.icon || ''
-    readonly property bool useTile: !!tile && (planes.ready || banner.status !== Image.Error)
+    readonly property bool useTile: (planes.sources.length > 0 && !planes.failed) || (!!tile && banner.status !== Image.Error)
     readonly property bool useIcon: !useTile && !!icon && nativeIcon.status !== Image.Error
     readonly property bool ready: !!app && (useTile ? planes.ready || banner.status === Image.Ready :
                                             useIcon ? nativeIcon.status === Image.Ready : true)
@@ -50,18 +50,9 @@ Item {
         color: slot.app && slot.app.color || '#45464c'
         decorate: false
     }
-    Rectangle {
+    // SettingsAppArtwork applies one continuous mask over both slots.
+    Image {
         anchors.fill: parent
-        visible: !!slot.app && !slot.useTile && !slot.useIcon
-        color: nativeIcon.color
-        UiText {
-            anchors.centerIn: parent
-            width: parent.width - 32
-            horizontalAlignment: Text.AlignHCenter
-            elide: Text.ElideRight
-            text: slot.app ? Ui.appName(slot.app) : ''
-            font.pixelSize: 30; font.weight: Font.Medium
-            color: 'white'
-        }
+        source: slot.app && !slot.useTile && !slot.useIcon ? Ui.appPlaceholder : ""
     }
 }
