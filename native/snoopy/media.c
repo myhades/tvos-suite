@@ -1,4 +1,4 @@
-/* Small ABI adapter for the FFmpeg libraries provided by webOS 12. */
+/* Small ABI adapter for the FFmpeg libraries provided by webOS TV 25 and 26. */
 #include <errno.h>
 #include <limits.h>
 #include <stdint.h>
@@ -218,10 +218,23 @@ int snoopy_audio_capacity(Decoder *decoder, int rate, int flush)
     AVFrame *frame = decoder->frame;
     if (flush && !decoder->resample) return 0;
     if (!decoder->resample) {
+#if LIBAVCODEC_VERSION_MAJOR == 59
+        // webOS 25 ships FFmpeg 5.0, before AVChannelLayout was introduced.
+        int64_t layout = frame->channel_layout;
+        if (!layout) layout = av_get_default_channel_layout(frame->channels);
+        if (!layout) return AVERROR(EINVAL);
+        decoder->resample = swr_alloc_set_opts(NULL, AV_CH_LAYOUT_STEREO, AV_SAMPLE_FMT_S16,
+                                              rate, layout, frame->format, frame->sample_rate, 0, NULL);
+        if (!decoder->resample) return AVERROR(ENOMEM);
+        int status;
+#elif LIBAVCODEC_VERSION_MAJOR == 60
         AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
         int status = swr_alloc_set_opts2(&decoder->resample, &stereo, AV_SAMPLE_FMT_S16, rate,
                                          &frame->ch_layout, frame->format, frame->sample_rate, 0, NULL);
         if (status < 0) return status;
+#else
+#error Unsupported firmware FFmpeg ABI
+#endif
         status = swr_init(decoder->resample);
         if (status < 0) return status;
     }

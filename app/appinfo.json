@@ -1,6 +1,6 @@
 {
-  "id": "com.myhades.tvossuite",
-  "version": "0.1.0",
+  "id": "io.github.myhades.tvossuite",
+  "version": "0.2.0",
   "vendor": "myhades",
   "type": "qml",
   "main": "app/main.qml",
