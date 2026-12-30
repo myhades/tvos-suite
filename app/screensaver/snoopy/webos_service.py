@@ -1,7 +1,8 @@
 """Loopback transport for the installed webOS Snoopy library and live player."""
 from argparse import ArgumentParser
 from collections import deque
-from contextlib import contextmanager
+from base64 import b64encode
+from contextlib import closing, contextmanager
 import fcntl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -12,7 +13,8 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from . import library, webos_media, webos_plane
+from . import library, webos_media, webos_plane, webos_raster
+from .renderer import YardPlayback, pictures
 from .schedule import SelectionHistory, SnoopySchedule
 from .webos_playback import Playback
 
@@ -45,6 +47,7 @@ class SaverService:
         self.removing = set()
         self.events = deque(maxlen=20)
         self.history = SelectionHistory()
+        self.planned = None
         self.event_seq = 0
         self.revision = 0
         self.snapshot = None
@@ -96,6 +99,7 @@ class SaverService:
                 self.changed()
                 threading.Thread(target=self.download, args=(key, stop), daemon=True).start()
             else:
+                self.planned = None
                 self.removing.add(key)
                 if key == "base":
                     for job in self.jobs.values():
@@ -142,7 +146,39 @@ class SaverService:
                 self.changed()
                 self.event("removed", key, error)
 
-    def start(self, volume, environment=None, hybrid=False):
+    def schedule(self, environment):
+        return SnoopySchedule(library.assets(self.cache, "base"),
+                              lambda: library.playable_movies(self.cache), self.history, environment=environment)
+
+    def prepare(self, key, aerial, environment):
+        # No hardware plane, playback thread or audio for a still.
+        if aerial:
+            from io import BytesIO
+            from PIL import Image
+            if not isinstance(aerial, str) or Path(aerial).name != aerial or not aerial.endswith(".mov"):
+                raise ValueError("Invalid aerial")
+            folder = Path("/var/lib/tvos-suite/screensaver/aerials")
+            if not (folder / aerial).is_file():
+                folder = folder / "auto"
+            path = folder / aerial
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("Missing aerial")
+            with closing(webos_media.software_frames(path, "movie", 320, 180)) as stream:
+                _, pixels = next(stream)
+                payload = BytesIO()
+                Image.fromarray(pixels).convert("RGB").save(payload, "JPEG", quality=86)
+                return payload.getvalue()
+        with self.lock:
+            if "base" in self.removing or not library.ready(self.cache, "base"):
+                raise ValueError("No scenes")
+            plan = self.schedule(environment)
+            scene = plan.reserve()
+            self.planned = key, plan
+        view = YardPlayback(scene.base, 320, 180, webos_raster, webos_media.software_frames)
+        with closing(pictures(scene, view)) as stream:
+            return webos_raster.encoded(next(stream), 320, 180)
+
+    def start(self, volume, environment=None, hybrid=False, overlay=False, opening=None, mono=False):
         if volume not in (0, .25, 1):
             raise ValueError("Invalid sound level")
         with self.lock:
@@ -151,9 +187,10 @@ class SaverService:
             webos_media.library()
             if self.playback:
                 self.playback.close()
-            scenes = SnoopySchedule(library.assets(self.cache, "base"),
-                                    lambda: library.playable_movies(self.cache), self.history, environment=environment)
-            self.playback = Playback(token_urlsafe(18), scenes.scenes(), volume, hybrid=hybrid)
+            reserved, self.planned = self.planned, None
+            scenes = reserved[1] if opening and reserved and reserved[0] == opening else self.schedule(environment)
+            scenes.environment = environment
+            self.playback = Playback(token_urlsafe(18), scenes.scenes(), volume, hybrid=hybrid, overlay=overlay, mono=mono)
             self.playback.schedule = scenes
             return self.playback.token
 
@@ -196,9 +233,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if request.path == "/play":
                 session.last_read = time.monotonic()
-                self.respond(dict(ready=bool(session.latest), ended=session.quit.is_set(), error=session.error,
-                                  yard=session.yard_path, hold=session.hold_ready,
-                                  live=session.yard_position is not None and not session.holding))
+                state = dict(ready=bool(session.latest), ended=session.quit.is_set(), error=session.error,
+                             yard=session.yard_path, hold=session.hold_ready,
+                             live=session.yard_position is not None and not session.holding)
+                if query.get("metrics") == ["1"]:
+                    state.update(hybrid=session.hybrid, playhead=session.playhead)
+                self.respond(state)
             elif request.path == "/exit-frame":
                 frame = webos_plane.exit_frame(session)
                 if frame:
@@ -226,8 +266,22 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):
                 raise ValueError("Invalid request")
+            if self.path == "/aerial-exit":
+                frame = webos_plane.aerial_exit_frame()
+                self.respond(dict(image="data:image/jpeg;base64," + b64encode(frame).decode()) if frame else {})
+                return
+            if self.path == "/still":
+                try:
+                    frame = state.prepare(data.get("key"), data.get("aerial"), data.get("environment"))
+                    self.respond(dict(image="data:image/jpeg;base64," + b64encode(frame).decode()))
+                except Exception:
+                    logging.exception("Could not prepare screen saver still")
+                    self.respond({}, 503)
+                return
             if self.path == "/start":
-                self.respond(dict(id=state.start(data.get("volume"), data.get("environment"), data.get("hybrid") is True)))
+                self.respond(dict(id=state.start(data.get("volume"), data.get("environment"),
+                                                 data.get("hybrid") is True, data.get("overlay") is True, data.get("opening"),
+                                                 mono=data.get("mono") is True)))
                 return
             if self.path == "/environment":
                 session = state.session(data.get("id"))

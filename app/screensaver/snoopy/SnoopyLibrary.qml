@@ -12,6 +12,13 @@ Item {
     property int lastEvent: -1
     property string packageLayout: ""
     signal libraryChanged()
+    signal stillReady(string key, string image)
+    function requestStill(key, aerial, environment) {
+        var file = aerial ? decodeURIComponent(aerial.split("/").pop()) : "";
+        request("/still", {key:key, aerial:file, environment:JSON.parse(environment)}, function(result) {
+            if (result && result.image) library.stillReady(key,result.image);
+        });
+    }
     signal failed(string key, string message)
     signal removalFinished(string key, string error)
 

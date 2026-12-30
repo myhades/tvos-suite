@@ -2,6 +2,7 @@ import QtQuick 2.9
 import "../../design/materials"
 import "../../design/focus"
 import "../../ui"
+import "../../design/motion"
 import "../../design/motion/Curves.js" as Motion
 
 Item {
@@ -28,10 +29,6 @@ Item {
     readonly property var categories: ['', 'Cities', 'Space', 'Landscapes', 'Underwater']
     readonly property var labels: ['Downloaded Aerials', 'Cityscape', 'Earth', 'Landscape', 'Underwater']
     property var assets: []
-    // Measured third-row scroll on the 1080p simulator. About two thirds of a row in 0.2 s.
-    readonly property var scrollTiming: Motion.timingForSamples(
-        [0, 44, 95, 149, 215, 283, 397, 500, 630, 790, 920],
-        [0, .16, .39, .56, .71, .81, .91, .952, .979, .994, 1])
     signal dismissed()
     visible: blocking
     opacity: reveal
@@ -158,13 +155,13 @@ Item {
         UiText {
             anchors.horizontalCenter: parent.horizontalCenter; y: 56
             text: Ui.text('Choose Aerials')
-            font.pixelSize: 58; font.weight: Font.Bold; color: chooser.theme.titleColor
+            font: Style.pageTitle(text); color: chooser.theme.titleColor
         }
         UiText {
             anchors.horizontalCenter: parent.horizontalCenter; y: 141; width: 950
             horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
             text: Ui.text('The screen saver rotates through the aerials you include.')
-            font.pixelSize: 29; font.weight: Font.Medium; color: chooser.theme.noteColor
+            font: Style.face(29, Font.Medium); color: chooser.theme.noteColor
         }
         Column {
             x: 75; y: 285; spacing: 6
@@ -182,7 +179,7 @@ Item {
                     readonly property real outset: tabMotion.outset
                     SettingsRowMotion { id: tabMotion; highlighted: tab.highlighted }
                     Shadow {
-                        x: -tab.outset - blur; y: -tab.outset - blur + dy
+                        x: -tab.outset - extent; y: -tab.outset - extent + dy
                         shapeW: tab.width + 2 * tab.outset; shapeH: tab.height + 2 * tab.outset
                         radius: shapeH / 2; blur: 62; dy: 22.5; strength: 0.31
                         opacity: tab.shadowLevel; visible: opacity > 0
@@ -196,7 +193,7 @@ Item {
                     UiText {
                         anchors.verticalCenter: parent.verticalCenter; x: 27 - tab.outset * 0.75
                         width: tab.width - 2 * x; elide: Text.ElideRight
-                        font.pixelSize: 25; font.weight: Font.DemiBold
+                        font: Style.face(25, Font.DemiBold)
                         color: tab.highlighted ? 'black' : chooser.theme.labelColor
                         text: Ui.text(modelData)
                     }
@@ -218,10 +215,9 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             onMovementStarted: scrolling.stop()
             model: chooser.blocking ? chooser.assets : 0
-            NumberAnimation {
+            FocusScroll {
                 id: scrolling; target: grid; property: 'contentY'
-                duration: chooser.scrollTiming.duration
-                easing.type: Easing.Bezier; easing.bezierCurve: chooser.scrollTiming.curve
+                timing: Motion.gridScroll
             }
             delegate: Item {
                 width: grid.cellWidth; height: grid.cellHeight
@@ -252,7 +248,7 @@ Item {
             anchors.centerIn: grid
             visible: !chooser.category && !chooser.assets.length
             text: Ui.text('No Downloaded Aerials')
-            font.pixelSize: 32
+            font: Style.face(32, Font.Normal)
             color: chooser.theme.noteColor
         }
         // Fade into the same solid settings surface without rasterizing the cards and their text into a second layer.

@@ -7,6 +7,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 from contextlib import contextmanager
 
 from .timeline import FPS
@@ -22,20 +23,46 @@ class PlaneSession:
         self.player = player
         self.start = start
         self.origin = None
+        self.first_index = None
+        self.mapped = False
+        self.deadline = None
+        self.retry_at = 0
 
     def frame(self):
+        if self.mapped and not self.player.video_context:
+            raise RuntimeError("Launcher lost the main video plane")
+        # PORT0 is global. A paused app may still own it while Qt loads
+        # the new movie. Only sample its clock after our surface is mapped.
+        if self.player.overlay and not self.mapped:
+            now = time.monotonic()
+            if self.deadline is None:
+                self.deadline = now + 1.5
+            if now < self.retry_at:
+                return None
+            context = expose_video(require_visible=True)
+            if not context:
+                if now >= self.deadline:
+                    raise RuntimeError("Launcher video plane did not become visible")
+                self.retry_at = now + .12
+                return None
+            self.player.video_context = context
+            self.mapped = True
         raw = DISPLAY.read_text()
         match = PTS.search(raw)
         if not match or "PORT0" not in raw or "HEVC" not in raw:
             return None
         pts = int(match[1])
         if self.origin is None:
-            self.player.video_context = expose_video()
+            if not self.mapped:
+                self.player.video_context = expose_video()
             self.origin = pts
         return round((pts - self.origin) * FPS / 90000)
 
     def publish(self, index, count):
         player = self.player
+        if self.first_index is None:
+            self.first_index = index
+        player.plane_moving = index > self.first_index
         player.yard_position = self.start + index
         if index >= count - 3 and player.hold_ready:
             player.holding = True
@@ -65,36 +92,53 @@ def exit_frame(player):
     if not context or player.quit.is_set():
         return None
 
-    def owns_plane():
-        active = [v for v in _request("com.webos.service.videooutput/getStatus")["video"]
-                  if v.get("connected")]
-        return (len(active) == 1 and active[0].get("context") == context
-                and active[0].get("appId") == "com.myhades.tvossuite"
-                and active[0].get("sink") == "MAIN" and active[0].get("fullScreen")
-                and player.video_context == context and not player.quit.is_set())
+    return _capture_frame(context, lambda: player.video_context == context and not player.quit.is_set(), 1280)
 
+
+def _own_context():
+    active = [v for v in _request("com.webos.service.videooutput/getStatus")["video"] if v.get("connected")]
+    if len(active) != 1:
+        return None
+    plane = active[0]
+    if (plane.get("appId") == "io.github.myhades.tvossuite" and plane.get("sink") == "MAIN"
+            and plane.get("fullScreen")):
+        return plane.get("context")
+
+
+def aerial_exit_frame():
+    return _capture_frame(None, lambda: True, 320)
+
+
+def _capture_frame(context, current, width):
     try:
-        if owns_plane():
+        before = _own_context()
+        if before and (context is None or before == context) and current():
             with tempfile.TemporaryDirectory(dir="/tmp", prefix="suite-exit-") as folder:
                 path = Path(folder) / "frame.jpg"
                 _request("com.webos.service.capture/executeOneShot", method="display",
-                         path=str(path), format="jpeg", width=1280, height=720)
-                if owns_plane():
+                         path=str(path), format="jpeg", width=width, height=width * 9 // 16)
+                if current() and _own_context() == before:
                     return path.read_bytes()
     except (OSError, KeyError, ValueError, RuntimeError, subprocess.SubprocessError):
         logging.debug("No exit frame available", exc_info=True)
     return None
 
 
-def expose_video():
+def expose_video(require_visible=False):
     """Qt can start decoding before the hidden preview has a display rect."""
     for video in _request("com.webos.service.videooutput/getStatus")["video"]:
-        if (video.get("appId") == "com.myhades.tvossuite"
+        if (video.get("appId") == "io.github.myhades.tvossuite"
                 and video.get("connectedSource") == "VDEC" and video.get("connected")
                 and video.get("sink") == "MAIN" and video.get("context")):
-            if not video["fullScreen"] or not video["displayOutput"]["width"]:
+            rect = video.get("displayOutput") or {}
+            if not video.get("fullScreen") or not rect.get("width") or not rect.get("height", 1):
                 _request("com.webos.service.videooutput/display/setDisplayWindow", context=video["context"], fullScreen=True)
+                if require_visible:
+                    # The command being accepted doesn't confirm a visible rect.
+                    return None
             return video["context"]
+    if require_visible:
+        return None
     raise RuntimeError("No matching launcher video plane")
 
 
@@ -111,6 +155,12 @@ def watch_window(player):
                     break
                 try:
                     for video in json.loads(line).get("video", []):
+                        if (player.overlay and player.video_context and video.get("connected")
+                                and video.get("sink") == "MAIN" and video.get("appId")
+                                and video["appId"] != "io.github.myhades.tvossuite"):
+                            player.video_context = None
+                            player.plane_moving = False
+                            break
                         if (video.get("context") == player.video_context
                                 and player.video_context and video.get("connected")
                                 and not video["displayOutput"]["width"]):
@@ -125,5 +175,6 @@ def watch_window(player):
             yield
         finally:
             player.video_context = None
+            player.plane_moving = False
             bus.terminate()
             thread.join()

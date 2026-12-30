@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import "../../ui"
 
 Item {
     id: player
@@ -36,9 +37,11 @@ Item {
         starting = true;
         var source = library;
         var initial = environment;
-        source.request("/start", {hybrid:true, volume:saver.silentSession ? 0 : saver.sceneVolume, environment:JSON.parse(initial)}, function(result) {
+        source.request("/start", {hybrid:true, mono:Accessibility.mono, overlay:saver.onOverlay, opening:saver.opening,
+                                  volume:saver.silentSession ? 0 : saver.sceneVolume,
+                                  environment:JSON.parse(initial)}, function(result) {
             starting = false;
-            if (!result || !result.id) { if (player.saver) player.saver.stop(); return; }
+            if (!result || !result.id) { if (player.saver) player.saver.stop("start-failed"); return; }
             if (!player.saver || !player.saver.playing) {
                 source.request("/stop", {id:result.id});
                 return;
@@ -72,9 +75,9 @@ Item {
     property int missedProbes: 0
 
     function probe() {
-        if (!token || checking) return;
+        if (!token || checking || !saver) return;
         checking = true;
-        library.request("/play?id=" + token, null, function(state) {
+        library.request("/play?id=" + token + (saver.host.observer ? "&metrics=1" : ""), null, function(state) {
             checking = false;
             if (!saver || !saver.playing) return;
             // Allow transient loopback errors without tearing down the native plane.
@@ -83,6 +86,8 @@ Item {
                 return;
             }
             missedProbes = 0;
+            if (saver.host.observer && state.playhead >= 0)
+                saver.host.observer.saverClock(state.playhead, state.hybrid);
             if (state.ended) {
                 if (state && state.error) console.warn(state.error);
                 saver.stop('player-ended');

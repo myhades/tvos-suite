@@ -21,7 +21,7 @@ FRAME_BYTES = SAMPLES * 2 * 2
 BUFFER_FRAMES = 5
 
 
-def produce(scenes, scene_lock, packets, errors, stop, video):
+def produce(scenes, scene_lock, packets, errors, stop, video, mono=False):
     # Both consumers see each randomly selected timeline once. Video decoding
     # at a wipe boundary must never hold up the sound device.
     ambience = None if video else Ambience()
@@ -33,7 +33,7 @@ def produce(scenes, scene_lock, packets, errors, stop, video):
                 scene = next(scenes)
             if video and yard is None:
                 yard = YardPlayback(scene.base, WIDTH, HEIGHT, preview_snoopy_raster)
-            with closing(pictures(scene, yard) if video else soundtrack(scene, ambience)) as stream:
+            with closing(pictures(scene, yard) if video else soundtrack(scene, ambience, mono)) as stream:
                 for index, frame in enumerate(stream):
                     packet = (number, scene.name, index, frame) if video else frame
                     while not stop.is_set():
@@ -81,8 +81,8 @@ class SceneVideo(QQuickPaintedItem):
         if self.schedule is not None:
             self.schedule.environment = environment
 
-    @pyqtSlot(QObject, float, "QVariantMap")
-    def start(self, library, volume, environment):
+    @pyqtSlot(QObject, float, "QVariantMap", str, bool)
+    def start(self, library, volume, environment, opening="", mono=False):
         self.close()
         self.pictures = Queue(BUFFER_FRAMES)
         self.sounds = Queue(2 * BUFFER_FRAMES)
@@ -95,11 +95,11 @@ class SceneVideo(QQuickPaintedItem):
         self.volume = volume
         self.fade = AudioFade(volume)
         lock = threading.Lock()
-        self.schedule = library.schedule()
+        self.schedule = library.take_schedule(opening)
         self.updateEnvironment(environment)
         video, audio = tee(self.schedule.scenes())
         for scenes, packets, is_video in ((video, self.pictures, True), (audio, self.sounds, False)):
-            threading.Thread(target=produce, args=(scenes, lock, packets, self.errors, self.stop_event, is_video),
+            threading.Thread(target=produce, args=(scenes, lock, packets, self.errors, self.stop_event, is_video, mono),
                              daemon=True).start()
         self.timer.start()
 

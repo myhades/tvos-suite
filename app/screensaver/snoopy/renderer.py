@@ -286,7 +286,7 @@ def ambience_gain(wipes, frame):
     return 1
 
 
-def soundtrack(scene, ambience):
+def soundtrack(scene, ambience, mono=False):
     ambience.use(scene.yard.ambience)
     ambience.visitors.use(scene.visitors.sounds if scene.visitors else None)
     with closing(active_frames(scene.sounds, scene.duration, lambda cue: audio_frames(cue.path))) as timeline:
@@ -298,4 +298,8 @@ def soundtrack(scene, ambience):
             mix = ambience.audio().astype(np.float32) * gain
             for _, samples in chain(sounds, ambience.visitors.read()):
                 mix += samples
+            if mono:
+                # Downmix before clipping, then feed the existing stereo output.
+                mix[:, 0] = (mix[:, 0] + mix[:, 1]) * 0.5
+                mix[:, 1] = mix[:, 0]
             yield np.clip(mix, -32768, 32767).astype(np.int16).tobytes()

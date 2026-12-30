@@ -21,9 +21,10 @@ LEASE_SECONDS = 4
 
 
 class Playback:
-    def __init__(self, token, scenes, volume, output=PulseOutput, dimensions=FORMAT, hybrid=False):
+    def __init__(self, token, scenes, volume, output=PulseOutput, dimensions=FORMAT, hybrid=False, overlay=False, mono=False):
         self.token = token
         self.volume = volume
+        self.mono = mono
         self.fade = AudioFade(volume)
         self.sound_lock = threading.Lock()
         self.sound_revision = 0
@@ -40,8 +41,10 @@ class Playback:
         self.output = output
         self.dimensions = dimensions
         self.hybrid = hybrid and webos_yard.available()
+        self.overlay = overlay
         self.yard_path = ""
         self.video_context = None
+        self.plane_moving = False
         self.holding = self.hold_ready = False
         self.yard_start = self.yard_position = None
         self.playhead = self.decoded = -1
@@ -156,7 +159,7 @@ class Playback:
             while not self.quit.is_set():
                 with lock:
                     scene = next(scenes)
-                with closing(soundtrack(scene, bed)) as stream:
+                with closing(soundtrack(scene, bed, self.mono)) as stream:
                     for samples in stream:
                         if not self._queue(self.audio, samples):
                             return
@@ -182,6 +185,10 @@ class Playback:
                 self.fade.set_enabled(enabled, time.monotonic())
 
     def scale_output(self, samples):
+        # A visible Qt overlay alone doesn't prove the movie beneath it moved.
+        if (self.overlay and self.yard_start is not None and self.playhead >= self.yard_start
+                and not self.plane_moving):
+            return bytes(len(samples))
         # Apply the ramp after dequeue, so prebuffered frames also fade on Back.
         now = time.monotonic()
         with self.sound_lock:

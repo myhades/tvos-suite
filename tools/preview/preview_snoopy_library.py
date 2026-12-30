@@ -28,6 +28,7 @@ def writer(cache,stop,name="writer"):
 
 
 class SnoopyPreview(QObject):
+    stillReady = pyqtSignal(str, str)
     progressChanged = pyqtSignal()
     libraryChanged = pyqtSignal()
     removalFinished = pyqtSignal(str,str)
@@ -41,6 +42,8 @@ class SnoopyPreview(QObject):
         self.percents = {}
         self.removing = set()
         self.scene_history = SelectionHistory()
+        self.planned = None
+        self.still_id = ""
         for key in PACKAGE_KEYS:
             discard_render_cache(self.cache, key)
         self.removalFinished.connect(self._removal_finished)
@@ -59,6 +62,56 @@ class SnoopyPreview(QObject):
         if key not in PACKAGE_KEYS:
             return {}
         return package_state(self.cache, key, key in self.jobs, key in self.removing or "base" in self.removing)
+
+    @pyqtSlot(str, str, str)
+    def requestStill(self, key, aerial, environment):
+        self.still_id = key
+        self.planned = None
+
+        def prepare():
+            from PyQt5.QtCore import QBuffer, QIODevice, QUrl
+            from PyQt5.QtGui import QImage, QPainter
+            from contextlib import closing
+            from snoopy.renderer import YardPlayback, pictures
+            import preview_snoopy_raster
+            import av
+            import json
+            try:
+                if aerial:
+                    with av.open(QUrl(aerial).toLocalFile()) as video:
+                        frame = next(video.decode(video=0)).reformat(320,180,format="rgb24")
+                        data = frame.to_ndarray()
+                        image = QImage(data.data,320,180,int(data.strides[0]),QImage.Format_RGB888)
+                else:
+                    plan = self.schedule()
+                    plan.environment = json.loads(environment)
+                    scene = plan.reserve()
+                    if self.still_id != key:
+                        return
+                    self.planned = (key, plan)
+                    yard = YardPlayback(scene.base,320,180,preview_snoopy_raster)
+                    image = QImage(320,180,QImage.Format_RGB32)
+                    with closing(pictures(scene,yard)) as frames:
+                        first = next(frames)
+                        painter = QPainter(image)
+                        try:
+                            first.paint(painter)
+                        finally:
+                            painter.end()
+                buf = QBuffer()
+                buf.open(QIODevice.WriteOnly)
+                if image.save(buf,"JPEG",86) and self.still_id == key:
+                    self.stillReady.emit(key,"data:image/jpeg;base64,"+bytes(buf.data().toBase64()).decode())
+            except Exception:
+                logging.exception("Could not prepare screen saver still")
+        threading.Thread(target=prepare,daemon=True).start()
+
+    def take_schedule(self, key):
+        self.still_id = ""
+        planned, self.planned = self.planned, None
+        if planned and planned[0] == key:
+            return planned[1]
+        return self.schedule()
 
     def schedule(self, clock=None, rng=None):
         # Both renderer workers use the same decisions, including transitions.
@@ -122,6 +175,8 @@ class SnoopyPreview(QObject):
 
     @pyqtSlot(str)
     def deletePackage(self,key):
+        self.still_id = ""
+        self.planned = None
         if key not in PACKAGE_KEYS or key in self.removing or key in self.jobs or "base" in self.removing:
             return
         self.removing.add(key)

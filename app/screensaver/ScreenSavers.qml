@@ -62,7 +62,9 @@ Item {
     readonly property string snoopySound: host.prefs.snoopySound || 'On'
     readonly property real sceneVolume: snoopySound === 'Off' ? 0 : snoopySound === 'Reduced' ? 0.25 : 1
     property bool silentSession: false
+    readonly property bool onOverlay: external && host.onTv && !host.previewReturn
     readonly property bool soundEnabled: voiced && sceneVolume > 0 && !silentSession && !preparingExit &&
+        (!onOverlay || (!!host.shellWindow && host.shellWindow.saverPresented)) &&
         !(host.media && host.media.playing) && (entering || phase === 'playing')
     property var snoopy: host.snoopySource
     readonly property var snoopyPackages: ({base:'Base Scenes',theater:'Voiced Theater',extra:'Additional Scenes'})
@@ -71,7 +73,13 @@ Item {
     signal snoopyRemovalFinished(string key, string error)
     Connections {
         target: saver.snoopy
-        onRemovalFinished: saver.snoopyRemovalFinished(arguments[0],arguments[1])
+        onRemovalFinished: {
+            if (saver.plannedMode==="Snoopy") {
+                saver.plannedMode="";
+                Qt.callLater(saver.reserve);
+            }
+            saver.snoopyRemovalFinished(arguments[0],arguments[1]);
+        }
         onLibraryChanged: saver.changed()
         onFailed: saver.snoopyFailed(arguments[0],arguments[1])
     }
@@ -84,6 +92,80 @@ Item {
         return !missingContent(mode);
     })
     signal changed()
+    property string opening: ""
+    property string plannedMode: ""
+    property string plannedFile: ""
+    property string reservation: ""
+    property string plannedSelection: ""
+    // A settings change affects playback, never a wallpaper already on screen.
+    property url still
+    property bool wallpaperVisible: false
+    // Pin the original choice, not a placeholder shown while its first frame loads.
+    property string wallpaperChoice: ""
+    onWallpaperVisibleChanged: if (wallpaperVisible && !wallpaperChoice) {
+        wallpaperChoice = minutes > 0 ? selection : "Off";
+        Qt.callLater(reserve);
+    }
+    property int playbackNumber: 0
+    property bool planEnabled: false
+    function candidates(mode) {
+        if (mode === "Aerials") return aerials.playable.slice();
+        var list = [];
+        if (mode === "Memories & Slideshows")
+            for (var i=0;i<photos.count;++i) list.push(String(photos.get(i,"fileURL")));
+        return list;
+    }
+    function randomItem(list) { return list[Math.floor(Math.random()*list.length)] || ""; }
+    function reserve() {
+        if (!planEnabled || playing || playbackNumber>0 || String(still)) return;
+        var choice = wallpaperChoice || (minutes > 0 ? selection : "Off");
+        if (choice === "Off") return;
+        if (choice === plannedSelection && plannedMode && !missingContent(plannedMode) &&
+                (!plannedFile || candidates(plannedMode).indexOf(plannedFile)>=0)) return;
+        reservation = "";
+        plannedSelection = choice;
+        plannedMode = choice === "Shuffle" ? randomItem(shuffleModes) : choice;
+        if (!plannedMode || missingContent(plannedMode)) { plannedMode=""; return; }
+        plannedFile = randomItem(candidates(plannedMode));
+        if (plannedMode === "Memories & Slideshows") { still=plannedFile; return; }
+        var id = plannedFile.split("/").pop().replace(/\.mov$/i,"");
+        if (id) still=aerials.thumbnail(id);
+        if (!snoopy) { plannedMode=""; return; }
+        reservation = String(Date.now())+"-"+String(Math.random());
+        snoopy.requestStill(reservation,plannedFile,environment);
+    }
+    onPlanEnabledChanged: if (planEnabled) Qt.callLater(reserve)
+    onMinutesChanged: if (planEnabled) Qt.callLater(reserve)
+    onSelectionChanged: if (planEnabled) Qt.callLater(reserve)
+    onSnoopyChanged: if (planEnabled) Qt.callLater(reserve)
+    Connections {
+        target: saver
+        onChanged: if (saver.planEnabled) Qt.callLater(saver.reserve)
+    }
+    Connections {
+        target: aerialLibrary
+        onPlayableChanged: if (saver.planEnabled) Qt.callLater(saver.reserve)
+    }
+    Connections {
+        target: saver.snoopy
+        onStillReady: if (saver.reservation && arguments[0]===saver.reservation && !String(saver.still) && !saver.playbackNumber && !saver.playing)
+                          saver.still=arguments[1]
+    }
+    function rememberFrame() {
+        if (phase==="loading" || (!entering && phase!=="playing")) return;
+        var number=playbackNumber;
+        // Native aerial video is on the TV's own plane, outside the Qt scene.
+        if (video && !voiced && host.onTv && !host.previewReturn) {
+            if (snoopy) snoopy.request("/aerial-exit", {}, function(reply) {
+                if (number===playbackNumber && reply && reply.image) still=reply.image;
+            });
+            return;
+        }
+        content.grabToImage(function(frame) {
+            if (number!==playbackNumber || !frame || !frame.url) return;
+            still=frame.url;
+        },Qt.size(320,180));
+    }
 
     AerialLibrary {
         id: aerialLibrary
@@ -110,7 +192,7 @@ Item {
         var mode = only || selection;
         if (mode === 'Shuffle') {
             if (!shuffleModes.length) return false;
-            mode = shuffleModes[Math.floor(Math.random() * shuffleModes.length)];
+            mode = plannedSelection===mode && plannedMode && !missingContent(plannedMode) ? plannedMode : randomItem(shuffleModes);
         }
         if (missingContent(mode)) return false;
         voiced = mode === 'Snoopy';
@@ -118,16 +200,19 @@ Item {
         silentSession = !!mediaPlaying || !!(host.media && host.media.playing);
         if (voiced && host.onTv && !host.previewReturn) host.refreshMedia();
         video = mode !== 'Memories & Slideshows';
-        var list = [];
-        if (mode === 'Aerials') list = aerials.playable.slice();
-        else if (!video) {
-            for (var p = 0; p < photos.count; ++p) list.push(String(photos.get(p, 'fileURL')));
-        }
+        var list = candidates(mode);
+        var usePlan = mode===plannedMode && plannedSelection===selection;
+        opening = voiced && usePlan ? reservation : "";
+        var first = usePlan ? list.indexOf(plannedFile) : -1;
+        if (first>=0) list.splice(first,1);
         for (var n = list.length - 1; n > 0; --n) {
             var j = Math.floor(Math.random() * (n + 1)), tmp = list[n];
             list[n] = list[j]; list[j] = tmp;
         }
+        if (first>=0) list.unshift(plannedFile);
         queue = list;
+        ++playbackNumber;
+        plannedMode = plannedFile = reservation = "";
         current = 0;
         prepare(from, drawerInGrid);
         return true;
@@ -157,9 +242,11 @@ Item {
         }
         beginExit();
     }
+    signal waking()
     function beginExit() {
         preparingExit = false;
         if (!playing || leaving) return;
+        rememberFrame();
         if (!entering) showBackdropSnapshot = sourceFrame.status === Image.Ready;
         interruptedEntry = appEffect.opening ? appEffect.currentPose() : null;
         wakeWallInk = wallInk;
@@ -171,11 +258,14 @@ Item {
         wakeSaverZoom = saverZoom;
         clock.play(origin === 'home' ? Motion.drawerRise.duration : appEffect.closingDuration);
         phase = 'leaving';
+        if (origin === 'home' && ['key','pointer','wheel','input','relaunch'].indexOf(exitReason)>=0) waking();
     }
     function finish(reason) {
         if (!playing) return;
         preparingExit = false;
+        if (!leaving) rememberFrame();
         var wasExternal = external;
+        if (host && host.observer) host.observer.saverEnded(reason || exitReason);
         if (voiced && player.item && player.item.endSession)
             player.item.endSession(reason || exitReason || 'finished');
         exitReason = '';

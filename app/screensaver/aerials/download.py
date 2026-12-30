@@ -50,7 +50,7 @@ def open_asset(url, catalog):
 def aerials(catalog):
     try:
         doc = json.loads((catalog.parent.parent / "screensaver/resources.json").read_bytes())
-        if doc["format"] == 1 and doc["id"] == "com.myhades.tvossuite.screensavers" and doc["aerials"]:
+        if doc["format"] == 1 and doc["id"] == "io.github.myhades.tvossuite.screensavers" and doc["aerials"]:
             return doc["aerials"]
     except (OSError, ValueError, TypeError, KeyError):
         pass

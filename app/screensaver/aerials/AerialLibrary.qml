@@ -67,7 +67,23 @@ Item {
     function entry(id) {
         return catalog.find(function(item) { return item.id === id; }) || {id: id, title: id, names: {}};
     }
-    function title(item) { return Ui.spaced(item.names[Ui.language] || item.title); }
+    function title(item) {
+        var names = item.names || {};
+        return Ui.spaced(names[Ui.language] || names.en || item.title);
+    }
+    // A signed catalog owns the playlist and URLs. Fill missing translations by asset ID only.
+    function supplementNames(items, bundled) {
+        var byId = {};
+        (bundled || []).forEach(function(item) { byId[item.id] = item.names; });
+        items.forEach(function(item) {
+            var defaults = byId[item.id];
+            if (!defaults) return;
+            var names = item.names || {};
+            for (var tag in defaults)
+                if (!names[tag]) names[tag] = defaults[tag];
+            item.names = names;
+        });
+    }
     function thumbnail(id) { return thumbnailFiles[id] || ''; }
     function isIncluded(id) { return !!installed[id] && hidden.indexOf(id) < 0; }
     function toggleIncluded(id) {
@@ -103,14 +119,16 @@ Item {
         }
         if (!directory || !host || !host.onTv || host.previewReturn) { bundled(); return; }
         read(String(directory) + '/resources.json?rev=' + Date.now(), function(doc) {
-            if (!doc || doc.format !== 1 || doc.id !== "com.myhades.tvossuite.screensavers" ||
+            if (!doc || doc.format !== 1 || doc.id !== "io.github.myhades.tvossuite.screensavers" ||
                     !Array.isArray(doc.aerials) || !doc.aerials.length) { bundled(); return; }
-            catalogLoading = false;
-            if (doc.revision > catalogRevision) {
+            if (doc.revision <= catalogRevision) { catalogLoading = false; return; }
+            read(Qt.resolvedUrl('catalog.json'), function(data) {
+                supplementNames(doc.aerials, data);
                 catalogRevision = doc.revision;
                 requestedGroups = {};
                 catalog = doc.aerials;
-            }
+                catalogLoading = false;
+            });
         });
     }
     function refreshAutomatic() {
@@ -140,7 +158,7 @@ Item {
     function send(id, token, failed) {
         if (download) download(id, token);
         else host.call('luna://com.webos.settingsservice/setSystemSettings', {
-            app_id: 'com.myhades.tvossuite', category: 'tvos-suite',
+            app_id: 'io.github.myhades.tvossuite', category: 'tvos-suite',
             settings: id === 'cancel' ? {aerialCancel: token} : {aerial: id + ':' + token}
         }, function(result) {
             if (failed && (!result || !result.returnValue)) failed();
@@ -189,6 +207,8 @@ Item {
         if (!pending || requestId !== token) return;
         var job = pending;
         var cancelled = cancelling === token;
+        if (host && host.observer && /^(stage-)?[0-9a-f-]{36}$/i.test(job))
+            host.observer.transferEnded("aerialDownload", {cancelled:cancelled,error:state==="failed" ? "other" : ""}, Number(token));
         cancelling = '';
         if (nextAutomatic) automatic = nextAutomatic;
         pending = '';

@@ -28,7 +28,7 @@ def current():
     # Keep one immutable snapshot for the entire transfer, even across a refresh.
     try:
         doc = json.loads(CATALOG.read_bytes())
-        if doc["format"] == 1 and doc["id"] == "com.myhades.tvossuite.screensavers":
+        if doc["format"] == 1 and doc["id"] == "io.github.myhades.tvossuite.screensavers":
             index = doc["snoopy"]
             if (all(isinstance(index[k], dict) and index[k] for k in BUNDLED)
                     and index["source"].get("sha256")):

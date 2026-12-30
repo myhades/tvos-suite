@@ -19,10 +19,12 @@ ALPHA_WORKERS = ThreadPoolExecutor(max_workers=3, thread_name_prefix="snoopy-alp
 
 @lru_cache
 def library():
-    # Resolve the adapter's FFmpeg references against the installed firmware.
-    for name in ("avutil.so.58", "swscale.so.7", "swresample.so.4", "avcodec.so.60", "avformat.so.60"):
-        c.CDLL("lib" + name, mode=c.RTLD_GLOBAL)
-    lib = c.CDLL(str(Path(__file__).with_name("libsnoopymedia.so")))
+    # Select a single ABI before exporting any symbols to the adapter.
+    from .firmware import media_abi
+    adapter, libraries = media_abi()
+    for name in libraries:
+        c.CDLL(name, mode=c.RTLD_GLOBAL)
+    lib = c.CDLL(str(Path(__file__).with_name(adapter)))
     pointer, integer, string = c.c_void_p, c.c_int, c.c_char_p
     out = c.POINTER(pointer)
     number = c.POINTER(integer)

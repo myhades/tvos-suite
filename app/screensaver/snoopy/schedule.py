@@ -3,7 +3,7 @@
 
 from collections import Counter
 from datetime import datetime, timedelta
-from itertools import cycle
+from itertools import chain, cycle
 import json
 from math import ceil, floor
 from pathlib import Path
@@ -181,6 +181,7 @@ class SnoopySchedule:
         self.visitor_jitter = draws(self.rng, VISITOR_JITTER)
         self.visitor_holds = draws(self.rng, *VISITOR_HOLDS)
         self.last_visitor = None
+        self.opening = None
         self.same_room_films = 0
 
     def context(self, now):
@@ -372,7 +373,19 @@ class SnoopySchedule:
             yield scene
         return BASE if returning else pose
 
+    def reserve(self):
+        # Keep the actual timeline, including the wipe and the incoming yard.
+        # No decoder or audio device remains open between planning and playback.
+        stream = self.scenes()
+        first = next(stream)
+        self.opening = chain((first,), stream)
+        return first
+
     def scenes(self):
+        if self.opening is not None:
+            stream, self.opening = self.opening, None
+            yield from stream
+            return
         room_context = self.context(self.clock())
         yard = self.pick_yard(room_context)
         intro = self.movie(yard, opening=True)
