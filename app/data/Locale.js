@@ -24,7 +24,7 @@ function options(prefs, tvRegion, tvLanguage) {
     } else if (ui === 'zh-Hans') {
         lang = tvTag === 'zh-SG' ? 'zh-SG' : 'zh-CN';
     } else {
-        lang = tvTag.indexOf(ui + '-') === 0 ? tvTag : (ui === 'de' ? 'de-DE' : 'en-US');
+        lang = tvTag.indexOf(ui + '-') === 0 ? tvTag : ({de:'de-DE', es:'es-ES', fr:'fr-FR', ja:'ja-JP'}[ui] || 'en-US');
     }
     return { posterNumber: 10,
              region: market, language: lang };
@@ -32,5 +32,6 @@ function options(prefs, tvRegion, tvLanguage) {
 function context(options) { return options.region + '|' + options.language + '|' + (options.posterNumber || 10); }
 function use12Hour(prefs, tvTimeFormat) {
     if (prefs.clockMode === '12' || prefs.clockMode === '24') return prefs.clockMode === '12';
-    return tvTimeFormat === 'HH12';
+    var region = Regions.code(prefs.tmdbRegion);
+    return region ? Regions.usesTwelveHour(region) : tvTimeFormat === 'HH12';
 }

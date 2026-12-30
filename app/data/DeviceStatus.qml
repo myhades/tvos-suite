@@ -40,7 +40,7 @@ QtObject {
         outputVolumes=copy;
         if (!previewAudio && transport) {
             var token=Date.now()+':'+(delta>0?'up_':'down_')+id+':'+Math.floor(Math.random()*1000000);
-            transport.call(settingsUri+'setSystemSettings',{app_id:'com.myhades.tvossuite',category:'tvos-suite',
+            transport.call(settingsUri+'setSystemSettings',{app_id:'io.github.myhades.tvossuite',category:'tvos-suite',
                            settings:{audioRequest:token}},function(){});
             levelRefresh.restart();
         }
@@ -109,6 +109,7 @@ QtObject {
     property bool switchingAudio: false
     property bool watchingAudio: false
     property bool audioPickerOpen: false
+    property double audioReadAt: 0
     signal audioFailed(var result)
     property string audioRequest: ''
     property bool previewAudio: false
@@ -164,7 +165,7 @@ QtObject {
         var token=Date.now()+':'+route+':'+Math.floor(Math.random()*1000000);
         audioRequest=token; switchingAudio=route!=='read' && route!=='discover'; readingAudio=true;
         audioResult.stop();
-        transport.call(settingsUri+'setSystemSettings',{app_id:'com.myhades.tvossuite',category:'tvos-suite',settings:{audioRequest:token}},function(r){
+        transport.call(settingsUri+'setSystemSettings',{app_id:'io.github.myhades.tvossuite',category:'tvos-suite',settings:{audioRequest:token}},function(r){
             if (device.audioRequest!==token) return;
             if (!r || !r.returnValue) { device.endAudio(null); return; }
             audioResult.deadline=Date.now()+12000; audioResult.restart();
@@ -175,6 +176,7 @@ QtObject {
         var waiting=connectingOutputs;
         audioResult.stop(); readingAudio=false; switchingAudio=false; audioRequest='';
         if (data) {
+            audioReadAt=Date.now();
             if (!levelRefresh.running) outputVolumes=data.volumes || {};
             var pending=data.connecting || [];
             if (JSON.stringify(pending)!==JSON.stringify(waiting)) connectingOutputs=pending;
@@ -210,7 +212,9 @@ QtObject {
             req.open('GET','file:///var/lib/tvos-suite/audio-outputs.json'); req.send();
         }
     }
-    onAudioPickerOpenChanged: if (audioPickerOpen) refreshAudio()
+    // Opening Control Center already requests a snapshot. Reuse that result
+    // on a quick drill-down without sending a second round of webOS calls.
+    onAudioPickerOpenChanged: if (audioPickerOpen && (!outputs.length || Math.abs(Date.now()-audioReadAt)>=1000)) refreshAudio()
     onWatchingAudioChanged: if (watchingAudio) refreshAudio()
     property var network: ({ known:false })
     property int networkRequest: 0
