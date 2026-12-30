@@ -94,3 +94,12 @@ h.prefs.uiLanguage = 'de';
 h.tmdbItems = {};
 assert.equal(h.loadCache(), false);
 assert.equal(h.tmdbItems.amazon, undefined);
+
+// Home clock formatting uses the same regional defaults.
+const context = {Ui: {text: (key,t) => key.replace('%1',t)}, prefs: {}, Locale: locale, tvTimeFormat: 'HH24'};
+vm.createContext(context); vm.runInContext(read('home/HomeLocale.js'), context);
+for (const [h, m, expected24, expected12] of [[0,0,'00:00','12:00 AM'],[9,5,'09:05','9:05 AM'],[12,0,'12:00','12:00 PM'],[19,7,'19:07','7:07 PM'],[23,59,'23:59','11:59 PM']]) {
+    const date = {getHours:()=>h, getMinutes:()=>m};
+    context.prefs.clockMode = '24'; assert.equal(context.formatClock(date),expected24);
+    context.prefs.clockMode = '12'; assert.equal(context.formatClock(date),expected12);
+}
