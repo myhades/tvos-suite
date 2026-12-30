@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import lifecycle as tv
+import native_abi
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app"
@@ -13,9 +14,14 @@ APP = ROOT / "app"
 
 def check_native():
     lock = json.loads((ROOT / "native/artifacts.json").read_text())
+    binaries = {name for name in paths() if name.endswith((".so", "/snoopy/alpha64"))}
+    if binaries - lock.keys():
+        raise RuntimeError("Untracked native artifacts: " + str(sorted(binaries - lock.keys())))
     for name, expected in lock.items():
         data = (ROOT / name).read_bytes()
-        if not name.endswith((".so", "/snoopy/alpha64")):
+        if name.endswith((".so", "/snoopy/alpha64")):
+            native_abi.check(name, data)
+        else:
             data = data.replace(b"\r\n", b"\n")
         if tv.digest(data) != expected:
             raise RuntimeError(
@@ -71,6 +77,7 @@ def hooks():
             "#!/bin/sh",
             "data=/var/lib/tvos-suite",
             "app=/media/developer/apps/usr/palm/applications/" + tv.ID + "/app",
+            '[ ! -e "$data/lifecycle/uninstall.json" ] || exit 0',
             '[ "$1" = transaction ] || [ ! -e "$data/lifecycle/transaction.json" ] || exit 0',
             '[ -f "$app/main.qml" ] || exit 0',
         ]

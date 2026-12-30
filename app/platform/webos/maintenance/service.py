@@ -3,13 +3,13 @@
 import datetime
 import fcntl
 import json
-import re
 import shutil
 import socket
 import sqlite3
 import subprocess
 import sys
-from contextlib import closing, suppress
+import time
+from contextlib import suppress
 from pathlib import Path
 
 import backup_archive as archive
@@ -19,22 +19,12 @@ import setup
 import user_data
 import updates
 
-BACKUPS = Path("/media/internal/Backups")
+BACKUPS = archive.BACKUPS
 COMPONENT = airplay_state.ROOT
-NAME = re.compile(r"[\w .()-]{1,140}\.tvossuite")
 
 
 def backups():
-    if BACKUPS.resolve() != BACKUPS:
-        return []
-    return sorted(
-        (
-            p.name
-            for p in BACKUPS.glob("*.tvossuite")
-            if NAME.fullmatch(p.name) and not p.is_symlink() and p.is_file()
-        ),
-        reverse=True,
-    )
+    return archive.backups(BACKUPS)
 
 
 def info(tv, page):
@@ -54,6 +44,7 @@ def info(tv, page):
     if page == "updates":
         result["lastCheck"] = updates.last_check(tv)
         result["automatic"] = (tv.DATA / "automatic-updates").exists()
+        result["beta"] = (tv.DATA / "beta-updates").is_file()
         return result
     if page == "about":
         with suppress(Exception):
@@ -78,12 +69,20 @@ def info(tv, page):
             )
             result["name"] = prefs.get("deviceName") or result["name"]
         return result
-    result.update(backups=backups(), bytes=None)
-    if page == "backups":
-        return result
-    with suppress(OSError, sqlite3.Error):
-        result["cache"] = media_cache.size(tv.DATA, user_data.DB)
-    result.update(airplay_state.status(COMPONENT, tv.STATE))
+    if page == "maintenance":
+        with suppress(OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            result["defaultHome"] = tv.default_home()
+    result.update(bytes=None, managed=False, component=None, latestComponent=False)
+    if page not in ("airplay-home", "speaker-component"):
+        result["backups"] = []
+        with suppress(OSError, ValueError):
+            result["backups"] = backups()
+        if page == "backups":
+            return result
+        with suppress(OSError, sqlite3.Error):
+            result["cache"] = media_cache.size(tv, user_data.DB)
+    with suppress(OSError, ValueError):
+        result.update(airplay_state.status(COMPONENT, tv.STATE))
     if result["managed"]:
         with suppress(OSError):
             result["bytes"] = sum(
@@ -101,17 +100,45 @@ def perform(tv, req):
         return info(tv, req.get("page"))
     tv.require(not tv.JOURNAL.exists(), "Pending update")
     tv.require(op == "uninstall" or not (tv.DATA / "lifecycle/uninstall.json").exists(), "Removal pending")
-    if op == "setup-save":
-        tv.save(tv.DATA / "setup.json", setup.checkpoint(tv, req))
-        return setup.state(tv)
     if op == "setup-finish":
-        return setup.finish(tv, req.get("useHome"))
-    if op in ("restart-launcher", "restart-device", "power-off"):
-        tv.require(not tv.SELECTION.exists(), "Use the active Home service")
-        if op == "restart-launcher":
+        return setup.finish(tv, req)
+    if op == "restore":
+        tv.require(not tv.home_managed(), "Use Home Chooser to change Home")
+    if op == "set-home" and tv.home_managed():
+        return {"error": "home-chooser"}
+    if op in ("repair-services", "set-home"):
+        tv.require(setup.state(tv)["complete"], "Finish setup first")
+        if op == "repair-services":
+            tv.repair_services()
+        else:
+            selected = tv.SELECTION.exists()
+            try:
+                setup.select_home(tv, True)
+            except Exception:
+                if not selected and tv.SELECTION.exists():
+                    tv.restore_home()
+                if tv.home_managed():
+                    return {"error": "home-chooser"}
+                raise
+        # The chooser can arrive while the system applies the selection.
+        active = tv.default_home()
+        if op == "set-home" and not active:
+            return {"error": "home-chooser" if tv.home_managed() else "failed"}
+        return {"defaultHome": active}
+    if op == "restart-launcher":
+        cover = tv.MaintenanceCover()
+        try:
+            tv.finish_progress(time.monotonic())
+            tv.require(tv.foreground() == tv.ID, "Launcher no longer active")
+            cover.start()
             tv.stop_launcher()
-            tv.present()
-        elif op == "restart-device":
+            tv.present(after_update=True, **cover.launch_args())
+        finally:
+            cover.close()
+        return {"returnValue": True}
+    if op in ("restart-device", "power-off"):
+        tv.require(not tv.SELECTION.exists(), "Use the active Home service")
+        if op == "restart-device":
             tv.run("systemctl", "--no-block", "reboot", timeout=4)
         else:
             tv.luna("com.webos.service.tvpower/power/powerOff", reason="remoteKey")
@@ -130,25 +157,63 @@ def perform(tv, req):
         tv.require(len(data) <= 64 * 1024**2, "Oversized backup")
         tv.atomic(path, data)
         return {"path": str(path), "backups": backups()}
-    if op == "import":
+    if op in ("import", "setup-verify"):
         tv.require(req["file"] in backups(), "Unknown backup")
         path = BACKUPS / req["file"]
         tv.require(path.stat().st_size <= 64 * 1024 * 1024, "Oversized backup")
-        doc = archive.unseal(path.read_bytes(), req["password"])
+        try:
+            doc = archive.unseal(path.read_bytes(), req["password"])
+        except archive.AuthenticationError:
+            if op == "setup-verify":
+                return {"verification": "password"}
+            raise
+        if op == "setup-verify":
+            user_data.validate(tv, doc)
+            return {"verification": "ready"}
         request = {"operation": "import", "archive": doc}
-        if "resumeStep" not in req:
+        if req.get("finishSetup") is not True:
             return user_data.perform(tv, request)
-        progress = setup.checkpoint(tv, {"step": req["resumeStep"]})
+        current = setup.state(tv)
+        tv.require(current["ready"] and not current["complete"], "Setup not pending")
+        use_home = doc.get("useHome", False)
+        tv.require(type(use_home) is bool, "Invalid Home choice")
+        privacy = (tv.DATA / "privacy/enabled").exists()
 
-        def resume():
-            tv.save(tv.DATA / "setup.json", dict(progress, imported=True))
+        marker = tv.DATA / "setup.json"
+        previous_marker = marker.read_bytes() if marker.is_file() else None
+        privacy_changed = False
 
-        return user_data.perform(tv, request, after_import=resume)
+        def complete():
+            nonlocal privacy_changed
+            setup.select_home(tv, use_home)
+            if privacy != (tv.DATA / "privacy/enabled").exists():
+                privacy_changed = setup.apply_privacy(tv, not privacy)
+            tv.save(marker, {"complete": True})
+
+        def rollback():
+            # restore() already put the files and DB back. Reconcile system effects
+            # before restarting any service that consumes the restored settings.
+            if previous_marker is None:
+                marker.unlink(missing_ok=True)
+            else:
+                tv.atomic(marker, previous_marker)
+            try:
+                if current["selected"] != tv.SELECTION.exists():
+                    setup.select_home(tv, current["selected"])
+            finally:
+                if privacy_changed:
+                    setup.set_privacy(tv, privacy)
+
+        return user_data.perform(tv, request, before_commit=complete, on_rollback=rollback)
     if op == "restore":
+        started = time.monotonic()
         status = tv.restore_home()
         prior = status["selection"] or status["home"]
         tv.require(prior and prior != tv.ID, "Missing Home")
+        tv.finish_progress(started)
         tv.luna(tv.SAM + "launch", id=prior)
+        tv.wait_for(lambda: tv.foreground() == prior, 15, "System Home did not open")
+        tv.stop_launcher()
         return {"home": prior}
     if op == "uninstall":
         return tv.uninstall()
@@ -156,24 +221,8 @@ def perform(tv, req):
         import airplay_manager
 
         return airplay_manager.perform(tv, {"operation": "remove-package"})
-    tv.require(
-        op == "reset" and user_data.DB.is_file() and not tv.active("privacy"),
-        "Cannot reset",
-    )
-    if (tv.DATA / "privacy/enabled").exists():
-        tv.run(sys.executable, "-B", tv.DATA / "privacy/device_privacy.py", "disable", timeout=45)
-    updates.perform(tv, {"action": "auto-setting", "enabled": False})
-    services = [name for name in tv.SERVICES if tv.active(name)]
-    try:
-        tv.stop_services()
-        tv.stop_launcher()
-        with closing(sqlite3.connect(user_data.DB)) as db, db:
-            db.executemany("DELETE FROM kv WHERE k=?", [(k,) for k in user_data.KEYS])
-        (tv.DATA / "setup.json").unlink(missing_ok=True)
-    finally:
-        tv.start_services(services)
-    tv.present()
-    return {"reset": True}
+    tv.require(op == "reset", "Unknown maintenance action")
+    return tv.reset()
 
 
 def main():
@@ -184,6 +233,8 @@ def main():
     req = {"action": "automatic"} if automatic else json.load(sys.stdin)
     if req["action"] == "info" and req.get("page") == "transfer":
         return tv.read(tv.STATE / "transfer.json")
+    if req["action"] == "info" and req.get("page") == "updates":
+        return info(tv, "updates")
     if not automatic and req["action"] != "info":
         scope = tv.luna(
             "com.webos.settingsservice/getSystemSettings",
@@ -196,10 +247,17 @@ def main():
             and tv.foreground() == tv.ID,
             "Inactive request",
         )
+        # An atomic preference change must not contend with a running download.
+        if req["action"] == "restrictions":
+            return user_data.passcode(req)
+        if req["action"] == "beta-setting":
+            return updates.set_beta(tv, req["enabled"])
         if req["action"] == "cancel-transfer":
             state = tv.read(tv.STATE / "transfer.json")
+            if state.get("token") != req.get("transferToken"):
+                state = tv.read(tv.STATE / "software.json")
             tv.require(
-                state.get("token") == req["transferToken"] and state["progress"] < 100,
+                state.get("token") and state["token"] == req["transferToken"] and state["progress"] < 100,
                 "Transfer ended",
             )
             tv.save(tv.STATE / "cancel.json", {"token": state["token"]})
@@ -208,7 +266,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         result = perform(tv, req)
     # A nightly download may finish after the TV entered standby.
-    if automatic and result.get("queued") and tv.in_standby():
+    if req["action"] in ("automatic", "update") and result.get("queued") and result.get("automatic") and tv.in_standby():
         subprocess.run([sys.executable, "-B", str(tv.STATE / "next.py"), "standby"], check=True)
     return result
 

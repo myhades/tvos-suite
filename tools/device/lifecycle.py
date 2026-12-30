@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -12,7 +13,7 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-ID = "com.myhades.tvossuite"
+ID = "io.github.myhades.tvossuite"
 APP = Path("/media/developer/apps/usr/palm/applications") / ID
 DATA = Path("/var/lib/tvos-suite")
 INIT = Path("/var/lib/webosbrew/init.d")
@@ -36,11 +37,11 @@ SERVICES = {
     "home": Service(60, "/usr/bin/python3 -Bu $data/shell/home.py", home=True, required=True),
     "apps": Service(61, "/bin/sh $data/inventory/start.sh", required=True),
     "audio": Service(61, "/usr/bin/python3 -Bu $data/audio/routes.py"),
-    "shell": Service(62, "/usr/bin/python3 -Bu $data/shell/service.py", home=True, required=True),
+    "shell": Service(62, "/usr/bin/python3 -Bu $data/shell/service.py", home=True),
     "snoopy": Service(63, "/usr/bin/python3 -B -m snoopy.webos_service", workdir="$app/screensaver"),
-    "companion": Service(64, "/usr/bin/python3 -B $app/platform/webos/launcher_service.py $data/companion"),
+    "companion": Service(64, "/usr/bin/python3 -B $app/platform/webos/launcher_service.py $data/companion", required=True),
     "resources": Service(65, "/bin/sh $data/inventory/resources.sh"),
-    "maintenance": Service(66, "/usr/bin/python3 -Bu $app/platform/webos/maintenance/scheduler.py", required=True),
+    "maintenance": Service(66, "/usr/bin/python3 -Bu $app/platform/webos/maintenance/scheduler.py"),
 }
 HOME_SERVICES = [name for name, spec in SERVICES.items() if spec.home]
 SERVICE_HOOKS = {name: f"{spec.order}-tvos-suite-{name}" for name, spec in SERVICES.items()}
@@ -48,7 +49,7 @@ HOOKS = (RECOVERY, *SERVICE_HOOKS.values(), "70-tvos-suite-privacy")
 COPIES = {"privacy/device_privacy.py": "platform/webos/device_privacy.py",
           "luna.py": "platform/webos/luna.py"}
 for directory, modules in {
-    "shell": ("home.py", "channel.py", "service.py", "selection.py", "cards.py", "remote.py",
+    "shell": ("home.py", "chooser.py", "channel.py", "service.py", "selection.py", "cards.py", "remote.py",
               "volume.py", "saver.py", "saver_policy.py",
               "app_frames.py", "center_frames.py"),
     "inventory": ("start.sh", "resources.sh", "store_icons.py"),
@@ -168,6 +169,7 @@ def cleanup():
         )
         shutil.rmtree(WORK)
     (STATE / "next.py").unlink(missing_ok=True)
+    (STATE / "software.json").unlink(missing_ok=True)
     (STATE / "transaction.py").unlink(missing_ok=True)
     (STATE / "presented").unlink(missing_ok=True)
 
@@ -205,6 +207,8 @@ def plan(m):
     for name in sorted(set(old) | set(m["files"])):
         actual = checksum(target(name, previous))
         desired = m["files"].get(name, {}).get("sha256")
+        if actual and name not in old and previous and not name.startswith("package/"):
+            require(actual == desired, "Unowned file at new destination: " + name)
         if actual != desired:
             require(desired or actual == old[name]["sha256"], "Modified obsolete file: " + name)
             changes[name] = actual
@@ -215,7 +219,7 @@ def blob(name):
     return WORK / "payload" / digest(name.encode())
 
 
-def stage(m, expected, stream, standby=False, repair=False):
+def stage(m, expected, stream, standby=False, repair=False, package=None):
     require(not JOURNAL.exists(), "Recover the interrupted transaction first")
     changes = plan(m)
     require(changes == expected, "TV changed while preparing, re-plan")
@@ -243,6 +247,8 @@ def stage(m, expected, stream, standby=False, repair=False):
             "Insufficient target space: " + str(parent),
         )
     for name in sorted(changes):
+        if package and name.startswith("package/"):
+            continue
         entry = m["files"].get(name)
         if not entry:
             continue
@@ -257,8 +263,22 @@ def stage(m, expected, stream, standby=False, repair=False):
         if name.endswith(".so"):
             require(data[:5] == b"\x7fELF\x01" and data[18:20] == b"\x28\x00", "Expected ARM ELF: " + name)
         atomic(blob(name), data)
-    m = {**m, "baseVersion": read(APP / "appinfo.json")["version"], "supportSources": dict(COPIES)}
-    save(PENDING, {"manifest": m, "changes": changes, "standby": standby, "repair": repair})
+    m = {**m, "baseVersion": read(APP / "appinfo.json")["version"],
+         "supportSources": dict(COPIES), "serviceHooks": dict(SERVICE_HOOKS)}
+    pending = {"manifest": m, "changes": changes, "standby": standby, "repair": repair}
+    if package:
+        # Homebrew owns the application tree. The transaction owns hooks, helper
+        # copies, and the short-lived installer needed even if SAM replaces us.
+        path, expected_hash, helper, manager = package
+        m["baseVersion"] = m["version"]
+        atomic(WORK / "ipk.py", helper)
+        os.replace(path, WORK / "next.ipk")
+        sync_dir(WORK)
+        pending["ipk"] = {"sha256": expected_hash, "helper": digest(helper)}
+        if standby:
+            pending["automatic"] = True
+            atomic(STATE / "next.py", manager)
+    save(PENDING, pending)
     return {"staged": m["build"], "changed": len(changes)}
 
 
@@ -271,14 +291,47 @@ def backup(name):
     return WORK / "undo" / digest(name.encode())
 
 
+def package_tools(tx):
+    import types
+    data = (WORK / "ipk.py").read_bytes()
+    require(digest(data) == tx["ipk"]["helper"], "Damaged package helper")
+    module = types.ModuleType("transaction_ipk")
+    exec(compile(data, "ipk.py", "exec"), module.__dict__)
+    return module
+
+
+def register_package(tx, undo=False):
+    name = "previous.ipk" if undo else "next.ipk"
+    expected = tx["ipk"]["previous" if undo else "sha256"]
+    version = (tx["previous"] if undo else tx["manifest"])["baseVersion"]
+    package_tools(tx).register(WORK / name, expected, ID)
+    require(read(APP / "appinfo.json").get("version") == version
+            and luna(SAM + "getAppInfo", id=ID)["appInfo"].get("version") == version,
+            "Package registration differs")
+    ensure_qml_permissions()
+
+
 def prepare():
     pending = read(PENDING)
     require(pending, "No staged deployment")
     m, changes = pending["manifest"], pending["changes"]
     require(plan(m) == changes, "Live files changed since staging")
     previous = read(ACTIVE)
+    if pending.get("ipk"):
+        helper = package_tools(pending)
+        require(helper.file_hash(WORK / "next.ipk") == pending["ipk"]["sha256"], "Damaged IPK")
+        require(previous.get("baseVersion") == read(APP / "appinfo.json")["version"],
+                "Registered version changed")
+        pending["ipk"]["previous"] = helper.preserve(APP, ID, previous, WORK)
+        installed_size = sum(e["size"] for n, e in m["files"].items() if n.startswith("package/"))
+        require(shutil.disk_usage(WORK).free > installed_size + 64 * 1024**2,
+                "Insufficient package installation space")
+        require(shutil.disk_usage("/tmp").free > max((WORK / n).stat().st_size
+                for n in ("next.ipk", "previous.ipk")) + 32 * 1024**2, "Insufficient Homebrew space")
     modes = {}
     for name, old in changes.items():
+        if pending.get("ipk") and name.startswith("package/"):
+            continue
         if name in m["files"]:
             require(checksum(blob(name)) == m["files"][name]["sha256"], "Corrupt stage: " + name)
         if old:
@@ -289,14 +342,47 @@ def prepare():
     return dict(pending, modes=modes, previous=previous)
 
 
+def install_file(name, data):
+    mode = 0o755 if name.endswith((".sh", "/snoopy/alpha64")) or name.startswith("hooks/") else 0o644
+    if name.startswith("support/"):
+        mode &= 0o700
+    atomic(target(name), data, mode)
+
+
+def qml_cache_files():
+    # Qt uses XDG_CACHE_HOME/<application>/qmlcache, alongside non-QML data.
+    folder = DATA / "cache" / ID / "qmlcache"
+    if folder.resolve() != folder or not folder.is_dir() or folder.is_mount():
+        return
+    for path in folder.iterdir():
+        if path.suffix in (".qmlc", ".jsc") and not path.is_symlink() and path.is_file():
+            yield path
+
+
+def invalidate_qml_cache():
+    # A rollback can restore a different source with the same package mtime.
+    # Cache maintenance must never prevent recovery or activating a valid IPK.
+    try:
+        for path in qml_cache_files():
+            path.unlink(missing_ok=True)
+    except OSError as exc:
+        print("Could not clear QML cache:", exc, file=sys.stderr)
+
+
 def apply(tx):
     for name in tx["changes"]:
         entry = tx["manifest"]["files"].get(name)
+        if tx.get("ipk") and name.startswith("package/"):
+            # SAM removes files from its old package, but developer deployments
+            # can also have owned files which SAM has never seen.
+            if not entry:
+                path = target(name, tx["previous"])
+                if path.exists():
+                    require(checksum(path) == tx["changes"][name], "Obsolete file changed")
+                    remove(path)
+            continue
         if entry:
-            mode = 0o755 if name.endswith((".sh", "/snoopy/alpha64")) or name.startswith("hooks/") else 0o644
-            if name.startswith("support/"):
-                mode &= 0o700
-            atomic(target(name), blob(name).read_bytes(), mode)
+            install_file(name, blob(name).read_bytes())
         else:
             remove(target(name, tx["previous"]))
     verify(tx["manifest"])
@@ -332,10 +418,14 @@ def commit(tx):
 def rollback(tx):
     if tx.get("managerBefore"):
         require(checksum(backup("manager")) == tx["managerBefore"], "Missing manager undo data")
-    for name, old in tx["changes"].items():
+    changes = {name: old for name, old in tx["changes"].items()
+               if not (tx.get("ipk") and name.startswith("package/"))}
+    for name, old in changes.items():
         if old:
             require(checksum(backup(name)) == old, "Missing undo data: " + name)
-    for name, old in tx["changes"].items():
+    if tx.get("registrationStarted"):
+        register_package(tx, undo=True)
+    for name, old in changes.items():
         path = target(name, tx["previous"])
         if old:
             atomic(path, backup(name).read_bytes(), tx["modes"][name])
@@ -364,12 +454,13 @@ def run(*args, check=True, timeout=20, stdin=subprocess.DEVNULL):
     return subprocess.run(args, stdin=stdin, capture_output=True, text=True, timeout=timeout, check=check)
 
 
-def luna(method, **params):
+def luna(method, *, timeout=5, **params):
     # Keep stdin open until the bus reply arrives. Some builds exit on EOF.
     rd, wr = os.pipe()
     try:
         result = run(
-            "luna-send", "-w", "5000", "-n", "1", "luna://" + method, json.dumps(params), timeout=7, stdin=rd
+            "luna-send", "-w", str(timeout * 1000), "-n", "1", "luna://" + method, json.dumps(params),
+            timeout=timeout + 2, stdin=rd
         )
     finally:
         os.close(rd)
@@ -401,6 +492,13 @@ def running():
     return any(p.get("id") == ID for p in luna(SAM + "running").get("running", []))
 
 
+def finish_progress(started):
+    # Keep the spinner visible for at least two seconds, including preparation.
+    remaining = 2 - (time.monotonic() - started)
+    if remaining > 0:
+        time.sleep(remaining)
+
+
 def stop_launcher():
     if running():
         luna(SAM + "closeByAppId", id=ID)
@@ -414,6 +512,36 @@ def stop_services(names=SERVICES):
             require(not active(name), name + " did not stop")
 
 
+def installed_hooks(manifest):
+    hooks = manifest.get("serviceHooks", SERVICE_HOOKS)
+    for name, hook in hooks.items():
+        require(re.fullmatch(r"[a-z][a-z0-9-]*", name)
+                and re.fullmatch(r"[0-9]{2}-tvos-suite-" + name, hook)
+                and (not manifest or "hooks/" + hook in manifest["files"]),
+                "Invalid installed service hook")
+    return hooks
+
+
+def resume_previous(tx):
+    hooks = installed_hooks(tx["previous"])
+    if hooks == SERVICE_HOOKS:
+        start_services(tx["services"])
+    else:
+        # A renamed service may no longer exist in this manager. Only restart
+        # previously running services from their restored, owned scripts.
+        for name in tx["services"]:
+            key = "hooks/" + hooks[name]
+            path = target(key, tx["previous"])
+            require(checksum(path) == tx["previous"]["files"][key]["sha256"],
+                    "Previous hook changed: " + name)
+            if not active(name):
+                run("sh", path, "transaction")
+        for name in tx["services"]:
+            wait_for(lambda: active(name), 10, name + " unavailable after rollback")
+    if tx["selected"]:
+        healthy([n for n in tx["services"] if n in SERVICES])
+
+
 def start_services(names):
     for name in names:
         spec = SERVICES[name]
@@ -422,7 +550,7 @@ def start_services(names):
         try:
             if not active(name):
                 run("sh", INIT / SERVICE_HOOKS[name], "transaction")
-        except (OSError, subprocess.SubprocessError) as exc:
+        except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
             if spec.required:
                 raise
             print(f"Optional service {name} failed: {exc}", file=sys.stderr)
@@ -437,14 +565,84 @@ def profile(action):
     return json.loads(res.stdout)
 
 
+def home_managed():
+    # Standalone transaction and recovery run without the package on sys.path.
+    return ((APP.parent / "org.webosbrew.homechooser").is_dir()
+            or Path("/var/webos-profile/override/org.webosbrew.homechooser.json").exists())
+
+
+def default_home():
+    if home_managed():
+        return False
+    status = profile("status")
+    return (status["selection"] or status["home"]) == ID
+
+
 def restore_home():
     stop_services(HOME_SERVICES)
     status = profile("disable")
+    if status.get("homeChooser") is True:
+        # Uninstall can return to stock Home without changing the chooser's selection.
+        require(not SELECTION.exists() and not status.get("owned"), "Profile still owned")
+        return {"home": "com.webos.app.home", "selection": None, "idle": None}
     require(all(status[k] != ID for k in ("selection", "home", "idle")), "Home still points to suite")
     return status
 
 
-def present():
+class MaintenanceCover:
+    """Optional, transaction-owned window. Never block recovery on the renderer."""
+    process = directory = None
+
+    def start(self):
+        if not Path("/usr/bin/qml-runner").is_file():
+            return
+        try:
+            self.directory = tempfile.TemporaryDirectory(prefix="suite-cover-", dir="/tmp")
+            root = Path(self.directory.name)
+            main = "app/platform/webos/MaintenanceCover.qml"
+            for name in (main, "app/setup/SetupMark.qml", "app/setup/greeting/SetupMark.js",
+                         "assets/ui/settings-device-mark.png"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(APP / name, root / name)
+            env = dict(os.environ, XDG_RUNTIME_DIR="/tmp/xdg", QT_QPA_PLATFORM="wayland-egl",
+                       WAYLAND_DISPLAY="wayland-0", QML_XHR_ALLOW_FILE_WRITE="1",
+                       QML_DISABLE_DISK_CACHE="1", XDG_CACHE_HOME=str(root))
+            self.process = subprocess.Popen(
+                ["/usr/bin/qml-runner", "--main", str(root / main)], cwd=root, env=env,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True)
+            if not self.wait("black", 3):
+                self.close()
+        except (OSError, subprocess.SubprocessError):
+            self.close()
+
+    def wait(self, name, timeout):
+        until = time.monotonic() + timeout
+        while self.process and self.process.poll() is None and time.monotonic() < until:
+            if (Path(self.directory.name) / "app/platform/webos" / name).is_file():
+                return True
+            time.sleep(.04)
+        return False
+
+    def close(self):
+        if self.process:
+            if self.process.poll() is None:
+                self.process.terminate()
+                try:
+                    self.process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    self.process.kill()
+                    self.process.wait()
+            self.process = None
+        if self.directory:
+            self.directory.cleanup()
+            self.directory = None
+
+    def launch_args(self):
+        return {"cover": self} if self.process and self.process.poll() is None else {}
+
+
+def present(after_reset=False, after_update=False, cover=None):
     # The QML root acknowledges only after a frame swap and another event loop turn.
     import secrets
     from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -455,6 +653,14 @@ def present():
         timeout = 1
 
         def do_GET(self):
+            if cover and self.path == "/mark/" + nonce:
+                # The replacement has submitted the same opaque white mark.
+                # Hold the animation until the shared minimum has elapsed.
+                cover.wait("ready", 8)
+                cover.close()
+                self.send_response(204)
+                self.end_headers()
+                return
             if self.path != "/presented/" + nonce:
                 self.send_error(404)
                 return
@@ -469,8 +675,16 @@ def present():
         server.presented = False
         server.timeout = 0.5
         server.socket.settimeout(0.5)
-        luna(SAM + "launch", id=ID, params={"suiteProbe": nonce})
-        deadline = time.monotonic() + 18
+        params = {"suiteProbe": nonce}
+        if cover:
+            params["coverProbe"] = nonce
+        if after_reset:
+            params["afterReset"] = True
+        if after_update:
+            params["afterUpdate"] = True
+        luna(SAM + "launch", id=ID, params=params)
+        # Reset and update acknowledge after the black pause and white mark.
+        deadline = time.monotonic() + (25 if after_reset or after_update else 18)
         while not server.presented:
             require(time.monotonic() < deadline, "No first-frame confirmation")
             server.handle_request()
@@ -478,17 +692,20 @@ def present():
     require(running() and foreground() == ID, "Home did not stay visible")
 
 
-def home_ready():
+def home_ready(channel="home"):
     import socket
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as probe:
-            probe.connect(str(CACHE / "home.sock"))
+            probe.connect(str(CACHE / (channel + ".sock")))
         return True
     except OSError:
         return False
 
 
-def healthy(names):
+def healthy(names, *, standby=False):
+    if standby:
+        # Only the scheduler can confirm this trial after the next natural wake.
+        wait_for(lambda: active("maintenance"), 10, "Standby confirmation unavailable")
     for name in names:
         if SERVICES[name].required:
             require(active(name), "Failed service: " + name)
@@ -499,19 +716,20 @@ def healthy(names):
         require(all(status[k] == ID for k in ("home", "idle", "selection")), "Home not selected")
 
 
-def recover():
+def recover(keep_card=False):
     tx = read(JOURNAL)
     if not tx:
         return
-    stop_services()
-    stop_launcher()
+    stop_services(installed_hooks(tx["previous"]) | SERVICE_HOOKS)
+    if not keep_card:
+        stop_launcher()
     if not tx["selected"] and SELECTION.exists():
         restore_home()
     try:
         rollback(tx)
-        start_services(tx["services"])
-        if tx["selected"]:
-            healthy(tx["services"])
+        if not keep_card:
+            invalidate_qml_cache()
+        resume_previous(tx)
     except Exception:
         if SELECTION.exists():
             restore_home()
@@ -537,18 +755,30 @@ def ensure_qml_permissions():
                                       for p in registration_files() if p.is_file()})
 
 
-def activate(bootstrap, install=False, standby=False):
+def prepare_media_folders():
+    (DATA / "custom/profiles").mkdir(parents=True, exist_ok=True)
+    for directory in ("photos", "aerials", "thumbnails"):
+        (DATA / "screensaver" / directory).mkdir(parents=True, exist_ok=True)
+
+
+def activate(bootstrap, install=False, standby=False, first_launch=False):
+    started = time.monotonic()
     require(not JOURNAL.exists(), "Recovery pending")
     require(not (STATE / "uninstall.json").exists(), "Resume uninstall first")
     if standby and (not read(PENDING).get("standby") or not standby_ready()):
         return {"deferred": True}
     tx = prepare()
-    tx["services"] = [name for name in SERVICES if active(name)]
+    if first_launch:
+        require(install and not standby and not tx["previous"] and not SELECTION.exists()
+                and not tx.get("ipk"), "First launch requires a fresh package")
+    previous_hooks = installed_hooks(tx["previous"])
+    tx["services"] = [name for name in previous_hooks if active(name)]
+    if SELECTION.exists() and home_managed():
+        restore_home()
     tx["selected"] = SELECTION.exists()
     require(install or tx["selected"] or ACTIVE.exists(), "Use install for first setup")
     # A fresh installation presents setup without changing SAM or the idle app.
-    reenable = install and ACTIVE.exists() and read(DATA / "setup.json").get("complete") is True
-    names = [name for name in SERVICES if name not in HOME_SERVICES or reenable or tx["selected"]]
+    names = [name for name in SERVICES if name not in HOME_SERVICES or tx["selected"]]
     require(not active("privacy"), "Wait for privacy configuration to finish")
     if standby and not standby_ready():
         return {"deferred": True}
@@ -556,32 +786,53 @@ def activate(bootstrap, install=False, standby=False):
     stage_manager(tx, bootstrap)
     (STATE / "presented").unlink(missing_ok=True)
     recovery = "hooks/" + RECOVERY
-    if recovery in tx["changes"]:
-        atomic(target(recovery), blob(recovery).read_bytes(), 0o755)
     save(JOURNAL, tx)
+    cover = MaintenanceCover()
     try:
-        stop_services()
+        if recovery in tx["changes"]:
+            atomic(target(recovery), blob(recovery).read_bytes(), 0o755)
+        # A foreground software update is requested over the companion
+        # connection. Keep that connection alive until its card has closed.
+        stopping = previous_hooks | SERVICE_HOOKS
+        keep_request = tx.get("software") and not standby
+        if keep_request:
+            stopping.pop("companion", None)
+        stop_services(stopping)
         if standby:
             require(standby_ready(), "Power state changed before activation")
-        else:
+        elif not first_launch:
+            if keep_request:
+                finish_progress(started)
+                cover.start()
             stop_launcher()
+            if keep_request:
+                stop_services(["companion"])
+        if tx.get("ipk"):
+            tx["registrationStarted"] = True
+            save(JOURNAL, tx)
+            register_package(tx)
         apply(tx)
-        if install or tx["repair"]:
+        if not first_launch:
+            invalidate_qml_cache()
+        if not tx.get("ipk") and (install or tx["repair"]):
             ensure_qml_permissions()
-        for directory in ("photos", "aerials", "thumbnails"):
-            (DATA / "screensaver" / directory).mkdir(parents=True, exist_ok=True)
+        prepare_media_folders()
         start_services([name for name in names if name not in HOME_SERVICES])
-        if not standby:
+        if first_launch:
+            # Keep the card the user just opened. Its ordinary first-frame
+            # acknowledgement arrives through the loopback companion service.
+            wait_for(lambda: (STATE / "presented").is_file(), 30, "Setup did not become interactive")
+            require(running(), "Setup exited during initialization")
+        elif not standby:
+            launch = {"after_update": True} if tx.get("software") else {}
             try:
-                present()
+                present(**launch, **cover.launch_args())
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                 stop_launcher()
-                present()
-        if reenable and not tx["selected"]:
-            profile("enable")
+                present(**launch, **cover.launch_args())
         if "home" in names:
             start_services(HOME_SERVICES)
-        healthy(names)
+        healthy(names, standby=standby)
         if standby:
             # Keep undo files until the first natural presentation of Home.
             tx["trial"] = True
@@ -589,8 +840,11 @@ def activate(bootstrap, install=False, standby=False):
             return {"trial": tx["manifest"]["build"]}
         commit(tx)
     except BaseException:
-        recover()
+        cover.close()
+        recover(keep_card=first_launch)
         raise
+    finally:
+        cover.close()
     cleanup()
     return {"installed": tx["manifest"]["build"], "services": names}
 
@@ -619,6 +873,59 @@ def clear_owned(path, keep=()):
         clear_owned(child, keep)
     if not any(path.iterdir()):
         path.rmdir()
+
+
+def clear_user_data(keep):
+    # External exports and the user's own photos are never launcher-owned.
+    for path in (*PRIVATE_TREES, CACHE):
+        clear_owned(path)
+    clear_owned(DATA, {*keep, DATA / "screensaver/photos", DATA / "backups",
+                       DATA / ".lifecycle.lock"})
+
+
+def reset():
+    cover = MaintenanceCover()
+    try:
+        return _reset(cover)
+    finally:
+        cover.close()
+
+
+def _reset(cover):
+    started = time.monotonic()
+    require(not JOURNAL.exists() and not (STATE / "uninstall.json").exists()
+            and not (STATE / "removed.json").exists(), "Installation pending")
+    require(not active("privacy"), "Wait for privacy configuration to finish")
+    require(not (DATA / "screensaver").is_symlink(), "Unexpected screen saver link")
+    manifest = read(ACTIVE)
+    check_manifest(manifest)
+    keep = {ACTIVE, STATE / "recover.py", STATE / "registration.json"}
+    keep.update(target("support/" + name) for name in COPIES)
+    if SELECTION.exists():
+        restore_home()
+    try:
+        # Keep the foreground progress screen and its request channel alive
+        # while restoring the device and removing the large optional media.
+        stop_services([name for name in SERVICES if name != "companion"])
+        restore_airplay(AIRPLAY)
+        run("python3", "-B", DATA / "privacy/device_privacy.py", "disable", timeout=45)
+        cleanup()
+        clear_owned(AIRPLAY)
+        clear_owned(DATA / "screensaver/aerials")
+        # Qt retains the SQLite connection even after the last JS reference
+        # is gone. Close the card before deleting the entire database tree.
+        finish_progress(started)
+        cover.start()
+        stop_launcher()
+        stop_services(["companion"])
+        # A fresh install has no completion marker, credentials or optional packages.
+        remove(DATA / "setup.json")
+        clear_user_data(keep)
+        prepare_media_folders()
+    finally:
+        start_services([name for name in SERVICES if name not in HOME_SERVICES])
+    present(after_reset=True, **cover.launch_args())
+    return {"reset": True}
 
 
 def registration_files():
@@ -653,7 +960,44 @@ def restore_airplay(root):
     require(not journal.exists(), "AirPlay restoration pending")
 
 
-def uninstall():
+def package_absent():
+    # Do not mistake an unmounted developer volume or an incomplete rescan for removal.
+    hbc = "org.webosbrew.hbchannel"
+    if not (APP.parent / hbc / "appinfo.json").is_file() or os.path.lexists(APP) or (
+        APP.parent.parent / "packages" / ID / "packageinfo.json"
+    ).exists():
+        return False
+    try:
+        apps = luna(SAM + "listApps").get("apps") or []
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return False  # SAM may still be starting during boot recovery.
+    ids = {app.get("id") for app in apps if isinstance(app, dict)}
+    return hbc in ids and ID not in ids
+
+
+def external_remove():
+    marker = STATE / "removed.json"
+    tx = read(JOURNAL)
+    require(not tx or tx.get("trial"), "Deployment in progress")
+    manifest = tx["manifest"] if tx else read(ACTIVE)
+    if not (STATE / "uninstall.json").exists():
+        require(manifest.get("id") == ID, "Missing ownership manifest")
+    # Only an explicit SAM uninstall event can start this path. An ordinary
+    # boot with a missing IPK can restore Home but never initiates erasure.
+    wait_for(package_absent, 30, "Package removal not confirmed")
+    if not marker.exists():
+        save(marker, {"id": ID})
+    require(read(marker).get("id") == ID, "Invalid removal record")
+    if tx:
+        # The user removed the trial package. Retire its undo transaction
+        # using the hashes of the currently installed hooks, never reinstall it.
+        commit(tx)
+    wait_for(lambda: not active("privacy"), 190, "Privacy task still running")
+    require(package_absent(), "Package reinstalled during removal")
+    return uninstall(external=True)
+
+
+def uninstall(homebrew=False, external=False):
     require(not JOURNAL.exists(), "Recover before uninstall")
     marker = STATE / "uninstall.json"
     pending = read(marker)
@@ -663,43 +1007,74 @@ def uninstall():
         require(manifest.get("id") == ID, "Missing ownership manifest")
         owned = [name for name in manifest["files"] if name.startswith(("support/", "hooks/"))]
         for name in owned:
-            target(name)
+            path = target(name, manifest)
+            if name.startswith("hooks/"):
+                require(checksum(path) in (None, manifest["files"][name]["sha256"]),
+                        "Modified startup hook: " + name)
         status = restore_home()
         prior = status["selection"] or status["home"]
         require(prior and prior != ID, "No replacement Home")
-        luna(SAM + "launch", id=prior)
-        wait_for(lambda: foreground() == prior, 15, "Replacement Home did not open")
-        services = [name for name in SERVICES if active(name)]
-        stop_services()
+        if not external:
+            luna(SAM + "launch", id=prior)
+            wait_for(lambda: foreground() == prior, 15, "Replacement Home did not open")
+        services = [name for name in installed_hooks(manifest) if active(name)]
         try:
-            stop_launcher()
+            stop_services(services)
+            if not external:
+                stop_launcher()
             restore_airplay(AIRPLAY)
             privacy = DATA / "privacy/device_privacy.py"
             if privacy.is_file():
                 run("python3", "-B", privacy, "disable", timeout=45)
             cleanup()
-            pending = {"id": ID, "home": prior, "files": owned}
+            pending = {"id": ID, "home": prior, "files": owned,
+                       "hooks": {k: manifest["files"][k]["sha256"] for k in owned if k.startswith("hooks/")}}
             save(marker, pending)
         except BaseException:
-            start_services(services)
+            if not external:
+                resume_previous({"services": services, "previous": manifest, "selected": False})
             raise
     else:
         require(pending.get("id") == ID and not SELECTION.exists(), "Invalid uninstall state")
         stop_services()
-        stop_launcher()
+        if not external:
+            stop_launcher()
         restore_airplay(AIRPLAY)
-    if (APP / "appinfo.json").is_file():
+    if external:
+        require(package_absent(), "Package reinstalled during removal")
+    elif (APP / "appinfo.json").is_file():
         require(read(APP / "appinfo.json").get("id") == ID, "Unexpected package")
-        luna("com.webos.appInstallService/dev/remove", id=ID)
+        if homebrew:
+            luna("org.webosbrew.hbchannel.service/uninstall", id=ID, timeout=45)
+        else:
+            luna("com.webos.appInstallService/dev/remove", id=ID)
     wait_for(lambda: not (APP / "appinfo.json").exists(), 30, "IPK removal incomplete")
+    # C5 leaves an empty package metadata directory after dev/remove.
+    # Never traverse or delete entries managed by the package installer.
+    registration = APP.parent.parent / "packages" / ID
+    if APP.name == ID and registration.resolve() == registration and registration.is_dir():
+        try:
+            registration.rmdir()  # succeeds only while empty
+        except OSError:
+            pass
     clear_registration()
-    for name in pending["files"]:
-        require(name.startswith(("support/", "hooks/")), "Invalid uninstall path")
-        target(name).unlink(missing_ok=True)
-    for path in (*PRIVATE_TREES, CACHE):
-        clear_owned(path)
-    # Keep the retry marker until every destructive operation has succeeded.
-    clear_owned(DATA, (DATA / "screensaver/photos", DATA / "backups", marker, DATA / ".lifecycle.lock"))
+    # Private support files are removed with DATA. Shared init.d is never swept.
+    recovery_hook = None
+    for name, expected in pending["hooks"].items():
+        require(name.startswith("hooks/"), "Invalid uninstall path")
+        path = target(name, {"id": ID, "files": pending["hooks"]})
+        require(checksum(path) in (None, expected), "Modified startup hook: " + name)
+        if name == "hooks/" + RECOVERY:
+            recovery_hook = path
+        else:
+            path.unlink(missing_ok=True)
+    # Keep boot recovery available while erasing potentially large cache trees.
+    manager, removal = STATE / "recover.py", STATE / "removed.json"
+    clear_user_data((marker, manager, removal))
+    if recovery_hook:
+        recovery_hook.unlink(missing_ok=True)
+    manager.unlink(missing_ok=True)
+    removal.unlink(missing_ok=True)
     remove(marker)
     STATE.rmdir()
     (DATA / ".lifecycle.lock").unlink(missing_ok=True)
@@ -724,7 +1099,47 @@ def confirm_trial():
     cleanup()
 
 
-def install_local():
+def bundled_service(name):
+    group, sub = name.split("/", 1)
+    require(group in ("hooks", "support"), "Base package mismatch: " + name)
+    source = APP / "bootstrap" / name if group == "hooks" else APP / "app" / COPIES[sub]
+    return source.read_bytes()
+
+
+def repair_services():
+    check_platform()
+    manifest = read(ACTIVE)
+    check_manifest(manifest)
+    replacements = {}
+    for name, entry in manifest["files"].items():
+        if not name.startswith(("hooks/", "support/")):
+            continue
+        path = target(name)
+        if checksum(path) == entry["sha256"] and (not name.startswith("hooks/") or os.access(path, os.X_OK)):
+            continue
+        data = bundled_service(name)
+        require(digest(data) == entry["sha256"], "Bundled service differs: " + name)
+        replacements[name] = data
+    for name, data in replacements.items():
+        install_file(name, data)
+    # Keep the companion connection that owns this request. Restart the
+    # input and overlay workers together, even if a hung process looks active.
+    # The saved opt-in survives a lost system profile. Restore System Home
+    # removes it, so repair must never select Home without this record.
+    if SELECTION.is_file() and home_managed():
+        restore_home()
+    selected = SELECTION.is_file()
+    if selected:
+        profile("enable")
+    names = [name for name in SERVICES if selected or name not in HOME_SERVICES]
+    stop_services(HOME_SERVICES)
+    start_services(names)
+    healthy(names)
+    if selected:
+        wait_for(lambda: home_ready("shell"), 10, "Overlay did not initialize")
+
+
+def install_local(first_launch=False):
     # The package manager has registered the base IPK. Verify bundled content
     # before writing anything outside the app directory or selecting Home.
     import io
@@ -735,19 +1150,63 @@ def install_local():
     changes = plan(manifest)
     payload = io.BytesIO()
     for name in sorted(changes):
-        group, sub = name.split("/", 1)
-        require(group in ("hooks", "support"), "Base package mismatch: " + name)
-        source = bundle / name if group == "hooks" else APP / "app" / COPIES[sub]
-        payload.write(source.read_bytes())
+        payload.write(bundled_service(name))
     payload.seek(0)
     stage(manifest, changes, payload)
-    return activate((bundle / "lifecycle.py").read_bytes(), install=True)
+    return activate((bundle / "lifecycle.py").read_bytes(), install=True, first_launch=first_launch)
+
+
+def compatible_release(info):
+    version = info.get("VERSION_ID", "")
+    return (info.get("ID") == "starfish" and isinstance(version, str)
+            and bool(re.fullmatch(r"[0-9]+(?:[.][0-9]+)*", version))
+            and int(version.split(".")[0]) >= 10)
+
+
+def check_platform():
+    # Also used by the standalone bootstrap before the package is installed.
+    import platform
+    if hasattr(platform, "freedesktop_os_release"):
+        info = platform.freedesktop_os_release()
+    else:
+        info = {k: v.strip('"').strip("'") for k, v in
+                (line.split("=", 1) for line in Path("/etc/os-release").read_text().splitlines()
+                 if "=" in line and not line.startswith("#"))}
+    require(compatible_release(info), "Requires webOS TV 25 or later")
+    require(os.access("/usr/bin/qml-runner", os.X_OK), "System QML runtime unavailable")
+    require(os.geteuid() == 0 and INIT.is_dir() and os.access(INIT, os.W_OK | os.X_OK),
+            "Writable Homebrew startup hooks and root access required")
+    require(all(shutil.which(name) for name in ("luna-send", "systemctl", "/usr/bin/python3", "/usr/bin/systemd-run")),
+            "Missing system service tools")
+    options = run("/usr/bin/systemd-run", "--help", timeout=4).stdout
+    require(all(flag in options for flag in ("--collect", "--wait", "--no-block", "--property", "--pipe")),
+            "Incompatible systemd-run")
+    require(sys.version_info >= (3, 9), "Requires Python 3.9 or later")
+    # These are mandatory for setup, settings and the signed update channel.
+    import ctypes
+    import sqlite3
+    import ssl
+    require(sqlite3.sqlite_version and ctypes.sizeof(ctypes.c_int) and ssl.OPENSSL_VERSION,
+            "Incomplete Python runtime")
+
+
+def first_launch():
+    check_platform()
+    require(read(APP.parent / "org.webosbrew.hbchannel/appinfo.json").get("id")
+            == "org.webosbrew.hbchannel", "Rooted Homebrew Channel required")
+    require(not any(p.exists() for p in (ACTIVE, JOURNAL, PENDING, SELECTION, STATE / "removed.json")),
+            "Installation or maintenance already in progress")
+    require(running() and read(APP / "appinfo.json").get("id") == ID, "Launcher unavailable")
+    return install_local(first_launch=True)
 
 
 def status():
+    installed = read(ACTIVE)
     return {
-        "installed": read(ACTIVE).get("build"),
-        "uninstallPending": (STATE / "uninstall.json").exists(),
+        "installed": installed.get("build"),
+        "baseVersion": read(APP / "appinfo.json").get("version"),
+        "runtimeVersion": installed.get("version"),
+        "uninstallPending": (STATE / "uninstall.json").exists() or (STATE / "removed.json").exists(),
         "pending": read(PENDING).get("manifest", {}).get("build"),
         "queued": read(PENDING).get("standby", False),
         "trial": read(JOURNAL).get("trial", False),
@@ -762,6 +1221,8 @@ def status():
 
 def dispatch(request, stream, bootstrap):
     action = request["action"]
+    if action == "external-remove" or (action == "boot" and (STATE / "removed.json").exists()):
+        return external_remove()
     if (STATE / "uninstall.json").exists():
         require(action in ("status", "uninstall"), "Resume uninstall first")
     if action == "status":
@@ -801,6 +1262,8 @@ def dispatch(request, stream, bootstrap):
         return activate(bootstrap, standby=True)
     if action == "install-local":
         return install_local()
+    if action == "first-launch":
+        return first_launch()
     if action == "stage":
         standby = request.get("standby", False)
         if standby:
@@ -829,7 +1292,7 @@ def dispatch(request, stream, bootstrap):
         return restore_home()
     if action == "uninstall":
         require(request.get("erase_data") is True, "Confirm removal of all suite data")
-        return uninstall()
+        return uninstall(homebrew=request.get("homebrew", False))
     if action == "reload":
         resume = [name for name in HOME_SERVICES if active(name)]
         stop_services(resume)
@@ -847,10 +1310,14 @@ def main(request, stream, bootstrap):
         return dispatch(request, stream, bootstrap)
     import fcntl
 
+    if request["action"] in ("stage", "install", "install-local", "activate", "standby"):
+        check_platform()
     private(DATA)
     private(STATE)
     with (DATA / ".lifecycle.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # A removal event is delivered once, even if a maintenance task holds the lock.
+        blocking = request["action"] == "external-remove"
+        fcntl.flock(lock, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
         return dispatch(request, stream, bootstrap)
 
 
@@ -862,6 +1329,8 @@ if __name__ == "__main__":
         "status",
         "verify",
         "install-local",
+        "first-launch",
+        "external-remove",
         "disable",
         "activate",
         "cancel",

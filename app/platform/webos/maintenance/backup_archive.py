@@ -3,8 +3,29 @@
 import getpass
 import json
 import os
+import re
+from pathlib import Path
 
+BACKUPS = Path("/media/internal/Backups")
 MAGIC = b"TVOSSUITE\x01"
+NAME = re.compile(r"[\w .()-]{1,140}\.tvossuite")
+
+
+class AuthenticationError(ValueError):
+    """The supplied password could not authenticate the archive."""
+
+
+def backups(directory):
+    if directory.resolve() != directory:
+        return []
+    return sorted(
+        (
+            p.name
+            for p in directory.glob("*.tvossuite")
+            if NAME.fullmatch(p.name) and not p.is_symlink() and p.is_file()
+        ),
+        reverse=True,
+    )
 
 
 def cipher(password, salt):
@@ -43,7 +64,7 @@ def unseal(data, password):
             header[-12:], data[len(header) :], header
         )
     except InvalidTag:
-        raise ValueError("Wrong password or damaged archive") from None
+        raise AuthenticationError("Wrong password or damaged archive") from None
     return json.loads(raw)
 
 

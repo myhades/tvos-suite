@@ -12,7 +12,7 @@ ASSET = "resources-v2.json"
 URL = "https://github.com/myhades/tvos-suite/releases/download/screensaver-catalog/" + ASSET
 DIRECTORY = Path("/var/lib/tvos-suite/screensaver")
 LIMIT = 2 * 1024 * 1024
-KIND = "com.myhades.tvossuite.screensavers"
+KIND = "io.github.myhades.tvossuite.screensavers"
 
 
 def require(condition):

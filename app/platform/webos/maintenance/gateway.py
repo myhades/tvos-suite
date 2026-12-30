@@ -8,7 +8,8 @@ import time
 from pathlib import Path
 
 ACTIONS = {
-    "setup-save",
+    "restrictions",
+    "setup-verify",
     "setup-finish",
     "clear",
     "restart-device",
@@ -16,15 +17,19 @@ ACTIONS = {
     "reset",
     "restart-launcher",
     "restore",
+    "repair-services",
+    "set-home",
     "uninstall",
     "export",
     "import",
     "remove",
     "check",
     "update",
+    "install-update",
     "download",
     "icons",
     "auto-setting",
+    "beta-setting",
     "cancel-transfer",
 }
 
@@ -43,6 +48,8 @@ def dispatch(bridge, path, data):
             if action != op or token != data.get("token") or time.monotonic() > until:
                 return 403, {"error": "expired"}
             bridge.pendingMaintenance = (None, None, 0)
+    if action == "setup-finish":
+        bridge.end_pairing()
     cmd = [sys.executable, "-B", str(Path(__file__).with_name("service.py"))]
     if action in (
         "reset",
@@ -50,8 +57,11 @@ def dispatch(bridge, path, data):
         "import",
         "uninstall",
         "restore",
+        "repair-services",
+        "set-home",
         "remove",
         "update",
+        "install-update",
         "download",
         "icons",
     ):

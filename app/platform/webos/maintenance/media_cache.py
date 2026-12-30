@@ -1,4 +1,4 @@
-"""Only disposable media. Never walk manual downloads, photos, icons or optional components."""
+"""Disposable media and compiled UI files. Never walk manual downloads, photos, icons or optional components."""
 
 import fcntl
 import re
@@ -7,6 +7,7 @@ from contextlib import ExitStack, closing
 
 # Keep cache ownership separate from the provider configuration and credentials.
 MEDIA_DIRS = (
+    "cache/tiles",
     "shelf-tmdb",
     "shelf-covers",
     "spotify-covers",
@@ -25,7 +26,9 @@ def owned(root, path):
     )
 
 
-def inventory(root):
+def inventory(tv):
+    root = tv.DATA
+    yield from tv.qml_cache_files()
     for name in INDEXES:
         path = root / name
         if owned(root, path) and path.is_file():
@@ -57,9 +60,9 @@ def inventory(root):
             yield path
 
 
-def size(root, db_path):
+def size(tv, db_path):
     total = 0
-    for path in inventory(root):
+    for path in inventory(tv):
         try:
             total += path.stat().st_size
         except FileNotFoundError:
@@ -90,6 +93,6 @@ def clear(tv, db_path):
                 db.execute("DELETE FROM kv WHERE " + PREDICATE)
         if aerial.is_dir():
             tv.atomic(aerial / "rotation.json", b"{}", 0o644)
-        for path in inventory(root):
+        for path in inventory(tv):
             path.unlink(missing_ok=True)
-    return size(root, db_path)
+    return size(tv, db_path)
