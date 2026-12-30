@@ -10,6 +10,7 @@ QtObject {
     property var discovery: ({})
     property var feeds: ({})
     property url feedFile: ''
+    property bool tracking: true
     property int limit: 10
     property string language: 'en-US'
     property string apiKey: ''
@@ -23,6 +24,7 @@ QtObject {
     property string lastDocument: ''
     property string lastFeeds: ''
     property bool reading: false
+    property bool readingImages: false
     property double retention: 7 * 86400000
     property bool diskCache: false
     property var localImages: ({})
@@ -110,33 +112,54 @@ QtObject {
         failedCards = failed;
     }
     property Timer poll: Timer {
-        interval: 12000; running: !!String(library.feedFile); repeat: true; triggeredOnStart: true
-        onTriggered: {
-            library.readFeed();
-            if (library.diskCache) {
-                library.readImages();
-                if (!library.lastRequest) library.requestTimer.restart();
-            }
+        interval: 12000; running: library.tracking && !!String(library.feedFile); repeat: true
+        onTriggered: library.refreshFeed()
+    }
+    function refreshFeed() {
+        if (!String(feedFile)) return;
+        readFeed();
+        if (diskCache) {
+            readImages();
+            if (!lastRequest) requestTimer.restart();
         }
     }
     property string lastImages: ''
     property int generation: 0
     function clearCachedMedia() {
         generation++;
-        busy = reading = false;
+        busy = reading = readingImages = false;
         lastDocument = lastFeeds = lastRequest = lastImages = '';
         feeds = {}; art = {}; checkedAt = {}; retriedAt = {};
         localImages = {}; failedCards = {}; lastMatches = {};
         saveMatches.stop(); requestTimer.stop();
     }
+    function acceptImages(text) {
+        if (!text || text === lastImages) return;
+        try { localImages = JSON.parse(text); lastImages = text; } catch (e) {}
+    }
     function readImages() {
+        if (readingImages) return;
+        readingImages = true;
         var epoch = generation, req = new XMLHttpRequest();
         req.onreadystatechange = function() {
-            if (epoch !== generation || req.readyState !== XMLHttpRequest.DONE || !req.responseText || req.responseText === lastImages) return;
-            try { localImages = JSON.parse(req.responseText); lastImages = req.responseText; } catch (e) {}
+            if (epoch !== generation || req.readyState !== XMLHttpRequest.DONE) return;
+            acceptImages(req.responseText);
+            readingImages = false;
         };
         req.open('GET', String(feedFile).replace(/shelf-content\.json$/, 'shelf-images.json'));
-        try { req.send(); } catch (e) {}
+        try { req.send(); } catch (e) { readingImages = false; }
+    }
+    function acceptFeed(text) {
+        if (!text || text === lastDocument) return;
+        var doc;
+        try { doc = JSON.parse(text); } catch (e) { return; }
+        if (!doc || doc.version !== 1 || !doc.apps || typeof doc.apps !== 'object') return;
+        lastDocument = text;
+        var content = JSON.stringify(doc.apps);
+        if (content === lastFeeds) return;
+        lastFeeds = content;
+        failedCards = {};
+        feeds = doc.apps;
     }
     function readFeed() {
         if (reading || !String(feedFile)) return;
@@ -144,26 +167,25 @@ QtObject {
         var epoch = generation, req = new XMLHttpRequest();
         req.onreadystatechange = function () {
             if (epoch !== generation || req.readyState !== XMLHttpRequest.DONE) return;
-            reading = false;
-            var text = req.responseText;
-            if (!text || text === lastDocument) return;
-            var doc;
-            try { doc = JSON.parse(text); } catch (e) { return; }
-            if (!doc || doc.version !== 1 || !doc.apps || typeof doc.apps !== 'object') return;
-            lastDocument = text;
-            var content = JSON.stringify(doc.apps);
-            if (content === lastFeeds) return;
-            lastFeeds = content;
-            failedCards = {};
-            feeds = doc.apps;
+            try { acceptFeed(req.responseText); }
+            finally { reading = false; }
         };
         req.open('GET', feedFile);
         try { req.send(); } catch (e) { reading = false; }
     }
     property Timer enrich: Timer { interval: 40; onTriggered: library.nextArtwork() }
     property Timer retry: Timer {
-        interval: 300000; running: !!library.apiKey && library.fetchArtwork; repeat: true
-        onTriggered: { library.cacheClock = Date.now(); library.enrich.restart(); }
+        interval: 300000; running: library.tracking && !!library.apiKey && library.fetchArtwork; repeat: true
+        onTriggered: {
+            library.cacheClock = Date.now();
+            library.expireRetries(library.cacheClock);
+            library.enrich.restart();
+        }
+    }
+    function expireRetries(now) {
+        Object.keys(retriedAt).forEach(function(key) {
+            if (now - retriedAt[key] >= retry.interval || now < retriedAt[key]) delete retriedAt[key];
+        });
     }
     onSelectedAppChanged: enrich.restart()
     onApiKeyChanged: enrich.restart()
@@ -173,7 +195,10 @@ QtObject {
     onLimitChanged: enrich.restart()
     readonly property string artStoreKey: 'nativeShelfMatch:v4:' + language + (apiKey ? ':tmdb' : ':public')
     onArtStoreKeyChanged: restoreArtwork()
-    Component.onCompleted: restoreArtwork()
+    Component.onCompleted: {
+        restoreArtwork();
+        refreshFeed();
+    }
     function restoreArtwork() {
         var cache = Store.get(artStoreKey, {});
         lastMatches = Store.get(artStoreKey + ':walls', {});
@@ -190,7 +215,7 @@ QtObject {
         for (var i = 0; i < view.candidates.length; i++) {
             var candidate = view.candidates[i], item = candidate.item, key = candidate.key;
             var ttl = Math.min(retention / 2, art[key] && art[key].tmdbId ? 7 * 86400000 : 86400000);
-            if (now - (checkedAt[key] || 0) < ttl || now - (retriedAt[key] || 0) < 300000) continue;
+            if (now - (checkedAt[key] || 0) < ttl || now - (retriedAt[key] || 0) < retry.interval) continue;
             var lang = language, storeKey = artStoreKey;
             busy = true;
             retriedAt[key] = now;

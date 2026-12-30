@@ -1,6 +1,6 @@
 import QtQuick 2.9
 import "../ui"
-// A show's title: its TMDB logo (fitted, bottom-left), or its name in large type when it has none (or it failed).
+// A show's title: its provider logo (fitted, bottom-left), or its name in large type when it has none (or it failed).
 // Home fetches the shelf's logos ahead at the same decode width, so they come from the image cache.
 Item {
     id: mark
@@ -62,7 +62,7 @@ Item {
         wrapMode: Text.WordWrap
         maximumLineCount: mark.twoLines ? 2 : 1
         elide: Text.ElideRight
-        font.weight: Font.Bold; font.pixelSize: 76
+        font: Style.face(76, Font.Bold)
         lineHeight: 88; lineHeightMode: Text.FixedHeight
         color: 'white'
     }

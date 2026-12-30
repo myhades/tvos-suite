@@ -308,7 +308,7 @@ def handle(request, data=DATA):
 
 def handle_foreground(data=DATA):
     settings = luna("com.webos.settingsservice/getSystemSettings",
-                    {"app_id": "com.myhades.tvossuite", "category": "tvos-suite", "keys": ["kodiPlay"]})
+                    {"app_id": "io.github.myhades.tvossuite", "category": "tvos-suite", "keys": ["kodiPlay"]})
     request = settings.get("settings", {}).get("kodiPlay")
     if isinstance(request, str):
         handle(request, data)

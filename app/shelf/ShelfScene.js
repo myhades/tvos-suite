@@ -26,7 +26,7 @@ function scene(app, slot, st, items, page, card, direction, showBrand) {
         result.key = 'brand|' + app.id;
         result.mark = app.brand.mark;
         result.flatMark = !!app.brand.flatMark;
-        result.darkSettingsShelf = app.id === Cat.SETTINGS_ID;
+        result.darkSystemShelf = app.id === Cat.SETTINGS_ID || app.id === Cat.SEARCH_ID;
         result.gradient = app.brand.colors;
     } else {
         var art = staticItem(app);

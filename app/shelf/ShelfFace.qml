@@ -13,9 +13,11 @@ PosterViewport {
     property real landingInk: 0
     function focusedPoster() {
         if (followedCard < 0) return null;
-        return cards.itemAt(followedCard + (loopBanners ? 1 : 0));
+        var slot = cards.itemAt(followedCard + (loopBanners ? 1 : 0));
+        return slot ? slot.item : null;
     }
     property var scene: null
+    readonly property bool brandLoaded: markImage.status===Image.Ready || markImage.status===Image.Error
     property bool active: false
     readonly property bool wall: !!scene && scene.style === 'row'
     readonly property bool heading: !!scene && scene.style === 'carousel'
@@ -32,10 +34,11 @@ PosterViewport {
     Behavior on faceOpacity { enabled: !face.immediateAppearance; NumberAnimation { duration: Motion.fadeMs; easing.type: Easing.Bezier; easing.bezierCurve: Motion.fadeCurve } }
     function cardAt(area, x, y) {
         for (var i = 0; i < cards.count; ++i) {
-            var card = cards.itemAt(i);
+            var slot = cards.itemAt(i);
+            var card = slot && slot.item;
             if (!card) continue;
             var point = card.mapFromItem(area, x, y);
-            if (card.contains(point)) return card.itemIndex;
+            if (card.contains(point)) return slot.itemIndex;
         }
         return -1;
     }
@@ -71,6 +74,25 @@ PosterViewport {
     onFollowedCardChanged: followCard()
     onOffsetsChanged: followCard()
     onWallViewportChanged: followCard()
+    // Spread the seven leading cards across the remaining dwell frames.
+    // Entering early immediately lifts the limit, including on a looping row.
+    property int stagedCards: 0
+    Timer {
+        interval: 12; repeat: true
+        running: !face.pictureLayer && face.stagedCards < Math.min(7, face.wallCount)
+        onTriggered: ++face.stagedCards
+    }
+    function prepare(next) {
+        if (!pictureLayer && scene && scene.appId === next.appId && scene.items === next.items) return;
+        scroll.stop();
+        // Construct the slots, shape the group headings, then start the
+        // first artwork on separate ticks. A live face bypasses staging.
+        stagedCards = -1;
+        pictureLayer = null;
+        scrollOffset = 0;
+        strip.x = 0;
+        scene = next;
+    }
     function enter(next, layer) {
         scroll.stop();
         scene = next;
@@ -139,7 +161,7 @@ PosterViewport {
     Loader {
         id: diffuseBrand
         width: branding.width; height: branding.height
-        active: face.hasBrand && face.visible
+        active: face.hasBrand && face.visible && face.brandFrost > 0
         visible: false
         sourceComponent: DrawerBlur { scene: branding; original: sharpBrand; amount: face.brandFrost }
     }
@@ -164,7 +186,7 @@ PosterViewport {
             }"
     }
     Repeater {
-        model: face.sections.length
+        model: face.pictureLayer || face.stagedCards >= 0 ? face.sections.length : 0
         UiText {
             id: headingLabel
             objectName: "wallHeading"
@@ -175,11 +197,10 @@ PosterViewport {
             readonly property bool portrait: placed && group.item.shape === 'poster'
             readonly property real start: placed ? face.offsets[group.start] : 0
             readonly property real end: placed ? face.offsets[group.end] + TopShelf.cardWidth(face.scene.items[group.end].shape) : 0
-            readonly property int baseSize: portrait ? 50 : 44
+            readonly property int baseSize: naturalTitle.font.pixelSize
             TextMetrics {
                 id: naturalTitle
-                font.family: headingLabel.font.family; font.weight: headingLabel.font.weight
-                font.pixelSize: headingLabel.baseSize
+                font: Style.face(headingLabel.portrait ? 50 : 44, Font.DemiBold)
                 text: headingLabel.text
             }
             TextMetrics { id: fittedTitle; font: headingLabel.font; text: headingLabel.text }
@@ -192,7 +213,7 @@ PosterViewport {
             maximumLineCount: 1
             text: !group ? '' : group.item.sectionTitleKey ? Ui.text(group.item.sectionTitleKey) :
                   group.item.sectionTitle === undefined ? Ui.text('Top Shows') : Ui.spaced(group.item.sectionTitle)
-            font.weight: Font.DemiBold
+            font.weight: naturalTitle.font.weight
             font.pixelSize: Math.max(Math.round(baseSize * 0.8),
                                      Math.floor(baseSize * Math.min(1, (end - start) / Math.max(1, naturalTitle.advanceWidth))))
             color: homeView.lightWall ? '#8c000000' : '#5cffffff'
@@ -223,22 +244,37 @@ PosterViewport {
         Repeater {
             id: cards
             model: face.wallCount + (face.loopBanners ? 2 : 0)
-            Card {
-                id: posterTile
-                opacity: face.hiddenPoster === posterTile ? face.landingInk : 1
+            Loader {
+                id: holder
+                // Neighbours outside the viewport needn't delay the first
+                // visible row. Crossing its margin promotes a pending card.
+                asynchronous: !face.pictureLayer || (itemIndex !== face.followedCard &&
+                    x + strip.x > homeView.width + homeView.marginX)
                 readonly property int slot: face.loopBanners ? index - 1 : index
                 readonly property int itemIndex: face.loopBanners ? (slot + face.wallCount) % face.wallCount : slot
-                x: homeView.marginX + (slot < 0 ? -face.offsets[1] : face.offsets[slot]); y: face.inset ? 105 : item.shape === 'poster' ? 192 : 176
-                width: TopShelf.cardWidth(item.shape)
-                height: face.inset ? 560 : item.shape === 'poster' ? 450 : 472
-                item: face.scene.items[itemIndex]
-                lightGround: !!homeView.lightWall
-                onArtworkFailed: face.homeView.shelfImageFailed(item, address)
-                loadArtwork: (face.active || face.opacity > 0) && (face.loopBanners && (itemIndex === 0 || itemIndex === face.wallCount - 1) ||
-                             slot >= face.firstVisibleCard - 2 && slot <= face.firstVisibleCard + 6)
-                readyTexture: !item.shape || item.shape === 'hdtv' ? face.homeView.wallTexture(face.scene.slot, itemIndex, item.card) : null
-                focused: homeView.mode === 'shelf' && itemIndex === face.followedCard
-                pressed: focused && homeView.pressTarget === 'card'
+                readonly property bool nearTarget: (face.loopBanners && (itemIndex === 0 || itemIndex === face.wallCount - 1)) ||
+                    (slot >= face.firstVisibleCard - 2 && slot <= face.firstVisibleCard + 6)
+                // The scroll target can outrun the visible strip during key repeats.
+                // Keep both the destination and the outgoing cards until they clear it.
+                x: homeView.marginX + (slot < 0 ? -face.offsets[1] : face.offsets[slot])
+                active: face.wall && (face.pictureLayer || slot < face.stagedCards) &&
+                        (nearTarget || itemIndex === face.followedCard ||
+                        (x+strip.x > -homeView.width && x+strip.x < homeView.width+homeView.marginX))
+                z: item && item.focused ? 2 : 0
+                sourceComponent: Card {
+                    id: posterTile
+                    opacity: face.hiddenPoster === posterTile ? face.landingInk : 1
+                    y: face.inset ? 105 : item.shape === 'poster' ? 192 : 176
+                    width: TopShelf.cardWidth(item.shape)
+                    height: face.inset ? 560 : item.shape === 'poster' ? 450 : 472
+                    item: face.scene.items[holder.itemIndex]
+                    lightGround: !!homeView.lightWall
+                    onArtworkFailed: face.homeView.shelfImageFailed(item, address)
+                    loadArtwork: !face.pictureLayer || face.active || face.opacity > 0
+                    readyTexture: !item.shape || item.shape === 'hdtv' ? face.homeView.wallTexture(face.scene.slot, holder.itemIndex, item.card) : null
+                    focused: homeView.mode === 'shelf' && holder.itemIndex === face.followedCard
+                    pressed: focused && homeView.pressTarget === 'card'
+                }
             }
         }
     }

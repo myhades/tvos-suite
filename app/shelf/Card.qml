@@ -64,6 +64,12 @@ Item {
         }
     }
 
+    Loader {
+        anchors.fill: parent; anchors.margins: -6
+        active: Accessibility.focus && card.focusAmount > 0
+        opacity: card.focusAmount
+        sourceComponent: FocusOutline { corner: 40 }
+    }
     UiText {
         transformOrigin: Item.Top
         scale: 1 / card.scale
@@ -72,8 +78,7 @@ Item {
         horizontalAlignment: Text.AlignHCenter
         elide: Text.ElideRight
         text: Ui.spaced(card.item.name)
-        font.weight: Font.Medium
-        font.pixelSize: 30
+        font: Style.face(30 + Accessibility.size, Font.Medium)
         color: card.lightGround ? '#343438' : 'white'
         TimedBlend { id: captionFade; active: card.focused; inMs: 105; outMs: 180 }
         opacity: captionFade.progress

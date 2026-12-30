@@ -1,5 +1,6 @@
 import QtQuick 2.9
 import "../design/materials/MaterialStyles.js" as Styles
+import "../design/materials/GlassLighting.js" as Lighting
 import "../design/materials/SceneSampling.js" as SceneSampling
 import "../design/materials/Dither.js" as Dither
 
@@ -31,7 +32,7 @@ ShaderEffect {
         uniform sampler2D backFrost;
         uniform sampler2D frontFrost;
         uniform lowp float qt_Opacity;
-        " + SceneSampling.shader + SceneSampling.detailScrim + Dither.shader + "
+        " + SceneSampling.shader + SceneSampling.detailScrim + Lighting.panelTone + Dither.shader + "
         void main() {
             highp vec2 size = area.zw;
             highp vec2 p = (qt_TexCoord0 - 0.5) * size;
@@ -46,8 +47,7 @@ ShaderEffect {
             mediump vec3 art = mix(texture2D(backFrost, shelfUV(uv, shifts.x)).rgb * gains.x,
                                    texture2D(frontFrost, shelfUV(uv, shifts.y)).rgb * gains.y,
                                    shelfBlend(x, fade, pageEdge, pageDirection));
-            mediump float luma = dot(art, vec3(0.213, 0.715, 0.072));
-            mediump vec3 fill = clamp(tone.x * luma + tone.y * (art - luma) + tone.z, 0.0, 1.0);
+            mediump vec3 fill = clamp(transmitPanel(art,tone), 0.0, 1.0);
             fill *= 1.0 - detail * detailScrim(center.y + p.y);
             gl_FragColor = ditherSdr(vec4(fill, 1.0) * alpha);
         }"

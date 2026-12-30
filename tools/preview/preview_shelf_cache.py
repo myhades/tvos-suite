@@ -6,15 +6,13 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from http.client import IncompleteRead
 import json
-import os
 from pathlib import Path
 import subprocess
-import tempfile
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-ROOT = Path(__file__).resolve().parents[2]
-CACHE = ROOT / ".preview"
+from preview_paths import CACHE, ROOT, staged_output
+
 IMAGE_FIELDS = ("card", "largeCard", "backdrop", "logo")
 
 
@@ -57,7 +55,8 @@ def cache_image(url, directory):
     if url.startswith("data:image/"):
         raw = base64.b64decode(url.split(",", 1)[1], validate=True)
         path = directory / (digest + image_type(raw))
-        path.write_bytes(raw)
+        with staged_output(path) as staged:
+            staged.write_bytes(raw)
         return path.as_uri()
     if urlparse(url).scheme not in ("https", "http"):
         raise ValueError("Expected an HTTP artwork URL")
@@ -74,9 +73,8 @@ def cache_image(url, directory):
             if attempt:
                 raise
     path = directory / (digest + image_type(raw))
-    with tempfile.NamedTemporaryFile(dir=directory, delete=False) as temp:
-        temp.write(raw)
-    os.replace(temp.name, path)
+    with staged_output(path) as staged:
+        staged.write_bytes(raw)
     return path.as_uri()
 
 
@@ -103,9 +101,8 @@ def cache_feed(doc, snapshot):
             item[key] = local[item[key]]
         else:
             del item[key]
-    with tempfile.NamedTemporaryFile(dir=snapshot, mode="w", encoding="utf-8", delete=False) as temp:
-        json.dump(doc, temp, ensure_ascii=False)
-    os.replace(temp.name, snapshot / "shelf-content.json")
+    with staged_output(snapshot / "shelf-content.json") as staged:
+        staged.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     print(f"Cached {count} distinct images for {len(doc['apps'])} providers.", flush=True)
 
 

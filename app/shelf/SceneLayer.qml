@@ -36,10 +36,28 @@ Item {
     property string src: ''
     property string shelfIcon: ''
     property color iconColor: '#3a3c46'
-    readonly property Item artwork: backdrop.fitPhotos ? photoBackdrop.item :
+    // Publish one composed frame to the screen, Dock refraction and every blur pass.
+    readonly property string clip: scene && scene.appId === 'com.apple.appletv' &&
+                                   scene.style === 'carousel' && scene.item && scene.item.preview || ''
+    readonly property bool playingPreview: !!movie.item && movie.item.playing
+    Loader {
+        id: movie
+        anchors.fill: parent
+        visible: false
+        active: !!picture.clip && picture.entering && picture.backdrop.canPlay &&
+                !picture.paging && picture.progress >= 1 && sharpImg.status === Image.Ready
+        source: active ? picture.backdrop.player : ''
+        asynchronous: true
+        onLoaded: {
+            item.sound = Qt.binding(function() { return picture.entering && picture.backdrop.previewSound && !picture.paging })
+            item.prepare(picture.clip, sharpImg, picture.scene.item.id)
+        }
+    }
+    onClipChanged: if (movie.item && clip) movie.item.prepare(clip, sharpImg, scene.item.id)
+    readonly property Item artwork: movie.item && movie.item.playing ? movie.item : backdrop.fitPhotos ? photoBackdrop.item :
                                     shelfIcon && iconBackdrop.item ? iconBackdrop.item : sharpImg
     property bool wallGround: false
-    readonly property bool needsScrim: !wallGround && !(scene && scene.darkSettingsShelf)
+    readonly property bool needsScrim: !wallGround && !(scene && scene.darkSystemShelf)
     property var sceneGradient: null
     readonly property var gradient: wallGround ? backdrop.appearanceGround : sceneGradient
     property color topColor: gradient ? gradient[0] : '#000'

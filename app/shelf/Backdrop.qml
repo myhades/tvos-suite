@@ -5,6 +5,9 @@ import "ShelfMotion.js" as Motion
 Item {
     id: root
     width: 1920; height: 1080
+    property url player: ""
+    property bool canPlay: false
+    property bool previewSound: false
     property real frostLevel: 0
     property real arrivalZoom: 1
     property bool settlingArrival: false
