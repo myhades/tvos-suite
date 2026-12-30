@@ -94,7 +94,7 @@ Item {
             view.selectRow(18); settle();
             var offset = p.scrollOffset;
             var secondBelowEnd = p.topInset + p.rowOffsets[20] - offset + p.rowHeight;
-            fuzzyCompare(secondBelowEnd, 870 + p.rowHeight * 0.1, 0.01);
+            fuzzyCompare(secondBelowEnd, data.twoLines ? 870 + p.rowHeight * 0.1 : 887, 0.01);
 
             view.selectRow(17);
             compare(p.scrollDestination, offset);
@@ -105,7 +105,7 @@ Item {
             view.selectRow(10); settle();
             verify(p.scrollOffset < offset);
             var secondAbove = p.topInset + p.rowOffsets[8] - p.scrollOffset;
-            fuzzyCompare(secondAbove, -p.rowHeight * 0.1, 0.01);
+            fuzzyCompare(secondAbove, data.twoLines ? -p.rowHeight * 0.1 : 0, 0.01);
             view.selectRow(11);
             compare(p.scrollDestination, p.scrollOffset);
             view.selectRow(39); settle();
@@ -118,10 +118,37 @@ Item {
             var p = view.currentPanel, start = p.scrollOffset;
             view.selectRow(14);
             tryVerify(function () { return p.scrollOffset > start && p.scrollOffset < p.scrollDestination; });
+            var destination = p.scrollDestination;
             view.selectRow(13);
-            var stopped = p.scrollOffset;
-            wait(275);
-            compare(p.scrollOffset, stopped);
+            compare(p.rowIndex, 13);
+            compare(p.scrollDestination, destination);
+            settle();
+            compare(p.scrollOffset, destination);
+            view.selectRow(14);
+            view.selectRow(15);
+            tryVerify(function () { return p.scrollOffset > destination && p.scrollOffset < p.scrollDestination; });
+            var onScreen = p.scrollOffset;
+            view.selectRow(4);
+            compare(p.scrollOffset, onScreen);
+            verify(p.scrollDestination < onScreen);
+            settle();
+        }
+        function test_interruptedReflow() {
+            var expanded = model(30), collapsed = model(30);
+            for (var i = 9; i < 12; ++i) collapsed.rows[i].hidden = true;
+            view.present('list', expanded, 8, 0);
+            var p = view.currentPanel;
+            view.present('list', collapsed, 8, 0);
+            tryVerify(function () { return p.reflow > 0 && p.reflow < 1; });
+            var y = p.rowOffsets[12];
+            view.present('list', expanded, 8, 0);
+            fuzzyCompare(p.rowOffsets[12], y, .01);
+            view.selectRow(12);
+            var destination = p.scrollDestination;
+            settle();
+            compare(p.rowOffsets[12], 12 * 80);
+            compare(p.scrollOffset, destination);
+            compare(p.scrollFor(12, 0), destination);
         }
         function test_shortAndShrinkingLists() {
             view.present('list', model(40), 20, 0);

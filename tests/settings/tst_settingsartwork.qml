@@ -39,7 +39,14 @@ Item {
             options.storeIcons = false;
             expect('System Icon');
             delete info.tileIcon;
-            expect('Built-in'); // Launcher-generated name tile.
+            expect('Built-in'); // Built-in app grid.
+        }
+        function test_missingArtworkUsesGrid() {
+            art.requested = {id: 'missing', name: 'No Icon', color: '#000000'};
+            tryCompare(this, 'displayed', 'missing');
+            var frame = grabImage(art);
+            verify(frame.red(40, 50) > 245);
+            verify(frame.red(200, 120) < 230 && frame.red(200, 120) > 170);
         }
         function test_plainEdgesThroughCrossfade() {
             // Use the same flat grey pixels for both sources so any edge change is added by the renderer.

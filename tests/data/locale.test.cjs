@@ -15,15 +15,21 @@ assert.equal(regions.code('IND'),'IN');
 assert.equal(regions.code('CHN'),'CN');assert.equal(regions.code('HKG'),'HK');
 assert.equal(locale.options({uiLanguage:'zh-Hans',tmdbRegion:'HK'}, 'DE', 'de-DE').language,'zh-CN');
 assert.equal(locale.options({uiLanguage:'zh-Hant',tmdbRegion:'HK'}, 'DE', 'de-DE').language,'zh-HK');
-assert.equal(locale.options({tmdbLanguage:'fr-FR'}, 'DE', 'fr-FR').language,'en-US');
+assert.equal(locale.options({tmdbLanguage:'fr-FR'}, 'DE', 'fr-FR').language,'fr-FR');
 assert.equal(locale.options({uiLanguage:'en'}, 'US', 'en_GB').language,'en-GB');
-for (const lang of ['en','de','zh-Hans','zh-Hant']) {
+for (const lang of ['en','de','zh-Hans','zh-Hant','es','fr','ja']) {
     const choices=Array.from(regions.choices('HK',lang));
     assert.deepEqual(choices.slice(0,2),['auto','HK']);assert.equal(new Set(choices).size,choices.length);
     const collator = new Intl.Collator(lang.startsWith('zh') ? lang + '-u-co-pinyin' : lang, {sensitivity:'base'});
     const alphabetical = Object.keys(regions.countries).filter(code => code !== 'HK').sort((a,b) =>
         collator.compare(regions.name(a,lang), regions.name(b,lang)) || a.localeCompare(b));
     assert.deepEqual(choices.slice(2), alphabetical);
+    const setup=regions.setupChoices('HKG',lang);
+    const picks=Array.from(regions.suggested[lang]);
+    assert(picks.length>=1 && picks.length<=5);
+    assert.deepEqual(Array.from(setup.entries.slice(0,setup.divider)),['HK', ...alphabetical.filter(x=>picks.includes(x))]);
+    assert.deepEqual(Array.from(setup.entries.slice(setup.divider)),alphabetical.filter(x=>!picks.includes(x)));
+    assert.equal(regions.setupChoices('',lang).divider,picks.length);
     for (const code of choices.slice(1)) assert(regions.name(code,lang).length>0 && regions.name(code,lang)!==code);
 }
 assert.equal(regions.name('DE','zh-Hans'),'德国');assert.equal(regions.name('DE','de'),'Deutschland');
@@ -31,6 +37,9 @@ assert.equal(locale.effectiveRegion({},'garbage'),'US');assert.equal(locale.lang
 assert(locale.use12Hour({},'HH12'));assert(!locale.use12Hour({},'HH24'));
 assert(!locale.use12Hour({clockMode:'24'},'HH12'));assert(locale.use12Hour({clockMode:'12'},'HH24'));
 assert(locale.use12Hour({clockMode:'auto'},'HH12'));
+assert(locale.use12Hour({tmdbRegion:'USA'},'HH24'));
+assert(!locale.use12Hour({tmdbRegion:'CN'},'HH12'));
+assert(!locale.use12Hour({tmdbRegion:'HK',clockMode:'24'},'HH12'));
 assert.notEqual(locale.context({region:'DE',language:'de-DE'}),locale.context({region:'US',language:'de-DE'}));
 const requests=[],queue=[];const c={console,XMLHttpRequest:function(){this.open=(_,url)=>{this.url=url};this.send=()=>{requests.push(this.url);queue.push(this)}}};
 c.XMLHttpRequest.DONE=4;vm.createContext(c);vm.runInContext(read('data/Tmdb.js'),c);
@@ -44,7 +53,7 @@ reply({backdrop_path:'/art.jpg',genres:[{name:'Drama'}],episode_run_time:[42],im
 assert.equal(result.netflix[0].genre,'Drama');assert.equal(result.netflix[0].episodeMinutes,42);
 assert.equal(result.netflix[0].name,'Deutscher Titel');assert(result.netflix[0].logo.endsWith('/deutsch.png'));
 console.log('PASS: TV defaults, manual overrides, locale-specific cache identity, German TMDB requests and logo preference');
-const home=read('home/Home.qml');
+const home=require('../launcher-source.cjs');
 function extract(name){const start=home.indexOf('function '+name+'('),open=home.indexOf('{',start);let d=1,end=open+1;for(;d;end++){if(home[end]==='{')d++;if(home[end]==='}')d--;}return home.slice(start,end)}
 const callbacks=[],cached=[];const h={Locale:locale,prefs:{},tvRegion:'DE',tvLanguage:'de-DE',tmdbKey:'test',tmdbRequest:0,tmdbItems:{},rev:0,render(){},Store:{set(k,v){cached.push(v)},get(){return {context:'US|en-US|3',items:{old:[]},ts:Date.now()}}},Tmdb:{refresh(k,a,cb,o){callbacks.push(cb)},TTL:10000},Cat:{KNOWN:[],tmdbApps(){return []}},candidates:[]};
 vm.createContext(h);for(const name of ['localeOptions','refreshTmdb','loadCache'])vm.runInContext(extract(name),h);

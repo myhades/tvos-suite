@@ -35,7 +35,7 @@ class ButtonOverride(unittest.TestCase):
 
 
 class VolumeOverride(unittest.TestCase):
-    def test_requires_opt_in_and_running_launcher(self):
+    def test_enabled_by_default_with_running_launcher(self):
         with TemporaryDirectory() as root:
             directory = Path(root)
             db = directory / "prefs.sqlite"
@@ -46,6 +46,9 @@ class VolumeOverride(unittest.TestCase):
                 with remote.sqlite3.connect(db) as connection:
                     connection.execute("CREATE TABLE kv(k,v)")
                     connection.execute("INSERT INTO kv VALUES('prefs','{}')")
+                    connection.commit()
+                    self.assertTrue(remote.replace_volume())
+                    connection.execute("UPDATE kv SET v=?", ('{"replaceVolumeSlider":false}',))
                     connection.commit()
                     self.assertFalse(remote.replace_volume())
                     connection.execute("UPDATE kv SET v=?", ('{"replaceVolumeSlider":true}',))

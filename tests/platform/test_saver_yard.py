@@ -21,7 +21,7 @@ class YardTests(unittest.TestCase):
 
     def test_display_window_only_for_own_video(self):
         plane = dict(
-            appId="com.myhades.tvossuite",
+            appId="io.github.myhades.tvossuite",
             connectedSource="VDEC",
             connected=True,
             sink="MAIN",
@@ -58,7 +58,7 @@ class YardTests(unittest.TestCase):
         def real_temp(**kwargs):
             return temp()
         self.player.video_context = "active"
-        active = dict(connected=True, context="active", appId="com.myhades.tvossuite",
+        active = dict(connected=True, context="active", appId="io.github.myhades.tvossuite",
                       sink="MAIN", fullScreen=True)
         for before, after, expected in (("other", "other", None), ("active", "other", None),
                                         ("active", "active", b"picture")):

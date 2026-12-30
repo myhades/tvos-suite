@@ -47,7 +47,7 @@ assert.equal(m.withTiming(partial,{returnValue:true,data:'{"currentTime":0}'}).p
 console.log("PASS: missing controls, partial metadata, source isolation and unknown vs zero time");
 
 // Run the actual QML command handlers with a simulated Luna service.
-const home = fs.readFileSync(require.resolve("../../app/home/MediaSession.qml"),"utf8");
+const home = fs.readFileSync(require.resolve("../../app/shell/MediaSession.qml"),"utf8");
 const ctx = {media:{}, mediaActive:true, previewMedia:false, transportSerial:0,
     pendingTransport:"", rejectedTransport:"", transportTimeout:{restart(){},stop(){}},
     call(uri,params,done){ctx.last={uri,params,done};}};

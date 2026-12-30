@@ -1,11 +1,14 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
-const s=fs.readFileSync(require('path').join(__dirname, '../../app/home/Home.qml'),'utf8');
+const s=require('../launcher-source.cjs');
+const launcher=fs.readFileSync(require('path').join(__dirname,'../../app/Launcher.qml'),'utf8');
 const handoffSource=fs.readFileSync(require('path').join(__dirname,'../../app/shell/AppHandoff.qml'),'utf8');
 function fn(n,source=s){let a=source.indexOf('function '+n+'(');assert(a>=0,n);let b=source.indexOf('{',a),d=1,i=b+1;for(;d;i++){if(source[i]==='{')d++;if(source[i]==='}')d--;}return source.slice(a,i);}
 const c={Cat:{SETTINGS_ID:"settings",ESCAPE_ID:"escape"}}; vm.createContext(c);
 const main=fs.readFileSync(require('path').join(__dirname,'../../app/main.qml'),'utf8');
-assert(!/luna:\s*luna\s*(?:\n|$)/.test(main),'Home.luna must not bind to itself');
-assert(/id:\s*lunaClient/.test(main)&&/luna:\s*lunaClient/.test(main));
+assert(!/luna:\s*luna\s*(?:\n|$)/.test(launcher),'Home.luna must not bind to itself');
+assert(/property var lunaClient:\s*null/.test(main) && /id:\s*makeClient;\s*LunaClient\s*\{/.test(main));
+assert(/lunaClient\s*=\s*makeClient\.createObject\(win\)/.test(fn('startInterface', main)));
+assert(/luna:\s*runtime\.win\.lunaClient/.test(launcher));
 // Only a fully visible Home icon can supply the origin of an application launch.
 const layout=vm.createContext({width:1920,height:1080,settings:{open:false},carouselFull:false,
     tileBounds:tile=>tile.bounds});
@@ -22,7 +25,7 @@ let launched;
     const poster = {posterKey:'episode-1'};
     const face = {wall:true,visible:true,scene:{appId:'amazon'},focusedPoster:()=>poster};
     const state = vm.createContext({
-        mode:'shelf',style:'row',settings:{open:false},shelfFaces:{current:0},faces:{itemAt:()=>face},
+        mode:'shelf',style:'row',settings:{open:false},surface:{shelves:{current:0},faceAt:()=>face},
         appById:{amazon:{id:'amazon'}}, tileBounds:()=>({width:300,height:450}),
         watchdog:{stop(){}},replyDeadline:{stop(){}},earlyReturn:{stop(){}},
         destination:null,covered:true,Date:{now:()=>15000},externalTransitionStarted(){},
@@ -49,6 +52,7 @@ const settingsSounds=[];
 c.away=false;
 c.previewReturn=false;
 c.installed={};
+c.access={guardApp:(_id,action)=>action()};
 const animated=[];
 c.handoff={openExternal(id, dispatch){animated.push(id);dispatch(1);}};
 c.appMotion={resolveLaunch(ticket, success, title, detail) {
@@ -62,8 +66,15 @@ c.Store={set(){}};
 c.Ui={text:(key,name)=>key.replace('%1',name),appName:app=>app.name};
 let alerts=[];
 c.confirmDialog={alert:(title,detail)=>alerts.push([title,detail])};
-for(const name of ['call','requestAppLaunch','launch','nonCardTarget','openTarget','launchTarget','reportFailure','serviceErrorDetail']) vm.runInContext(fn(name),c);
+for(const name of ['call','requestAppLaunch','launch','nonCardTarget','openTarget','startTarget','launchTarget','reportFailure','serviceErrorDetail']) vm.runInContext(fn(name),c);
+// The protected launch must not dispatch until its own challenge succeeds.
+const previousGuard = c.access.guardApp;
+let authorized;
+c.access.guardApp=(id,action)=>{ assert.equal(id,'netflix'); authorized=action; };
 c.launch({id:'netflix',name:'Netflix'});
+assert.equal(launched,undefined);
+authorized();
+c.access.guardApp=previousGuard;
 assert.equal(launched.uri,'luna://com.webos.applicationManager/launch');
 assert.equal(launched.payload.id,'netflix');
 assert.equal(launched.payload.noSplash,true);
@@ -207,9 +218,12 @@ c.prefs = {};
 vm.runInContext(fn('openTvSettings'), c);
 c.openSettings = () => { launched = {local: true}; };
 c.launch({id: 'settings'});
+assert.equal(launched.local, true);
+c.prefs.settingsDestination = 'System Settings';
+c.launch({id: 'settings'});
 assert.equal(launched.payload.id, 'com.palm.app.settings');
 assert(!animated.includes('com.palm.app.settings'));
-c.launchTarget('System Home',{id:c.Cat.ESCAPE_ID});
+c.launchTarget('System Home Screen',{id:c.Cat.ESCAPE_ID});
 assert.equal(launched.payload.id,c.Cat.ESCAPE_ID);
 assert(!animated.includes(c.Cat.ESCAPE_ID));
 c.prefs.settingsDestination = 'Quick Settings';
@@ -230,7 +244,7 @@ replies=[{returnValue:false,errorText:'app does not exist'}];
 c.launch({id:'netflix',name:'Netflix'});
 assert.deepEqual(alerts.pop(),['Unable to Open “Netflix”','This app isn’t installed.']);
 replies=[null];c.openTvSettings();
-assert.deepEqual(alerts.pop(),['Unable to Open System Settings','Unknown error.']);
+assert.deepEqual(alerts.pop(),['Unable to Open System Settings','Try again later.']);
 c.prefs.settingsDestination='Quick Settings';
 replies=[{returnValue:false,errorText:'permission denied'}];c.launch({id:'settings'});
 assert.deepEqual(alerts.pop(),['Unable to Open Quick Settings','The TV didn’t allow this action.']);
@@ -238,9 +252,9 @@ replies=[{returnValue:false},{returnValue:true}];c.launch(receiver);assert.equal
 replies=[{returnValue:false,errorText:'unsupported'},{}];c.launch(receiver);
 assert.deepEqual(alerts.pop(),['Unable to Open “AirPlay”','This TV doesn’t support this action.']);
 c.luna=null;c.openTvSettings();
-assert.deepEqual(alerts.pop(),['Unable to Open System Settings','Can’t connect to the TV service.']);
+assert.deepEqual(alerts.pop(),['Unable to Open System Settings','Try again later.']);
 c.luna=service;
-assert.equal(c.serviceErrorDetail({errorText:'Application manager service not found'}),'Can’t connect to the TV service.');
+assert.equal(c.serviceErrorDetail({errorText:'Application manager service not found'}),'Try again later.');
 assert.equal(c.serviceErrorDetail({errorText:'Request timed out'}),'The TV didn’t respond.');
 
 Object.assign(c, {mode: 'shelf', style: 'carousel', apps: [{id: 'netflix'}],

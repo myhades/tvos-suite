@@ -25,12 +25,13 @@ def send(**fields):
     return bridge.route(False, "POST", "/v1/notify", fields, "Bearer test")[0]
 
 
-assert send(content="body") == send(title="  ") == send(title="x", multiline="false") == 400
+assert send(content="body") == send(title="  ") == send(title="x", duration=0) == 400
 assert send(title="Front Door") == 200
 event = bridge.events.pop()[1]
-assert (event["content"], event["multiline"], event["icon"], event["duration"]) == ("", False, "", 10)
-assert send(title="Front Door", content="Locked", icon="house.fill", multiline=True) == 200
-assert bridge.events.pop()[1]["multiline"] is True
+assert (event["content"], event["icon"], event["duration"]) == ("", "", 10)
+assert send(title="Front\nDoor", content="Locked\r\nJust now", icon="house.fill") == 200
+event = bridge.events.pop()[1]
+assert (event["title"], event["content"]) == ("Front Door", "Locked Just now")
 
 app = QGuiApplication([])
 engine = QQmlApplicationEngine()
@@ -43,8 +44,8 @@ import "../../app/notifications"
 Window {
     width: 650; height: 480; visible: true
     NotificationHost { id: card }
-    function showText(title, body, icon, wrap) {
-        card.present("companion", body, "", "", "", icon, 10, false, "", title, wrap)
+    function showText(title, body, icon) {
+        card.present("companion", body, "", "", "", icon, 10, false, "", title)
     }
 }
 """, QUrl.fromLocalFile(str(Path(__file__).with_suffix(".qml"))))
@@ -60,8 +61,8 @@ def descendants(obj):
         yield from descendants(child)
 
 
-def check(title, body, icon, wrap, expected):
-    window.showText(title, body, icon, wrap)
+def check(title, body, icon, expected):
+    window.showText(title, body, icon)
     QTest.qWait(400)
     assert card.property("companionSymbol") == expected
     icons = [item for item in descendants(card) if item.property("ready") and item.isVisible()
@@ -71,17 +72,20 @@ def check(title, body, icon, wrap, expected):
     return [item for item in descendants(card) if item.property("travel")]
 
 
-check("前门", "", "", False, "")
+assert not check("前门", "", "", "")
 assert card.height() == 66
+long_title = "门锁状态" * 10
 long_body = "前门已上锁，家中的照明和其他设备已经关闭。" * 3
-moving = check("前门", long_body, "house.fill", False, "house.fill")
-assert len(moving) == 1 and moving[0].property("text") == long_body
-assert card.height() < 90
-QTest.qWait(2000)
+for title, body, scrolling in [(long_title, "已上锁", long_title),
+                               ("前门", long_body, long_body),
+                               (long_title, long_body, long_body)]:
+    moving = check(title, body, "house.fill", "house.fill")
+    assert [item.property("text") for item in moving] == [scrolling]
+    assert card.width() == 392 and card.height() < 90
+assert any(item.isVisible() and item.property("text") == long_title and item.property("truncated")
+           for item in descendants(card))
+QTest.qWait(2250)
 assert moving[0].property("scrollX") > 0
-moving = check("门锁状态" * 10, long_body, "magnifyingglass", True, "magnifyingglass")
-assert len(moving) == 1 and moving[0].property("text").startswith("门锁")
-assert card.height() > 90
-check("Front Door", "Locked", "unknown.symbol", False, "")
+assert not check("Front Door", "Locked", "unknown.symbol", "")
 assert not warnings, warnings
-print("PASS: title, defaults, icon resolution, text scrolling and wrapping")
+print("PASS: single-line fields, width cap, title elision and body scroll priority")

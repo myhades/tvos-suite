@@ -8,7 +8,7 @@ from PyQt5.QtGui import QFont, QGuiApplication, QTextLayout
 from PyQt5.QtQml import QQmlComponent, QQmlEngine, QJSEngine
 
 ROOT = Path(__file__).resolve().parents[2]
-CJK = re.compile(r"[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]")
+CJK = re.compile(r"[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]")
 WEIGHTS = {QFont.Normal: 400, QFont.Medium: 500, QFont.DemiBold: 600, QFont.Bold: 700}
 
 
@@ -37,33 +37,66 @@ def check(directory):
         UiText {
             property string language: "en"
             onLanguageChanged: Ui.language = language
-            font.pixelSize: 38
+            font: Style.homeAppName
+            readonly property font rowFont: Style.rowLabel(text, false)
+            readonly property bool fontsReady: Style.fontsReady
         }
     ''', QUrl.fromLocalFile(str(app_dir / "font-probe.qml")))
     sample = component.create()
     if sample is None:
         raise ValueError(component.errorString())
-    messages, genres, taiwan = read_table("data/Messages.js", "[entries, filmGenres, taiwan]")
+    if not sample.property("fontsReady"):
+        raise ValueError("A bundled typeface did not load")
+    messages, genres = read_table("data/Messages.js", "[entries, filmGenres]")
+    setup = read_table("setup/SetupPages.js", "copy")
     countries = read_table("data/Regions.js", "countries")
     language_labels = (ROOT / "app/ui/Ui.qml").read_text(encoding="utf-8")
-    for region, column in (("SC", 1), ("TC", 2)):
-        sample.setProperty("language", "zh-Hant" if region == "TC" else "zh-Hans")
+    # Check actual Qt fallback, including accents, punctuation and kana.
+    # Localized data follows English in the region/genre tables. In messages
+    # English is the key, so its column index is -1.
+    for column, language in enumerate(("en", "de", "zh-Hans", "zh-Hant", "es", "fr", "ja"), -1):
+        region = "TC" if language == "zh-Hant" else "SC"
+        sample.setProperty("language", language)
+        if not sample.property("fontsReady"):
+            raise ValueError(f"{language}: a bundled typeface did not load")
+        sample.setProperty("text", {"ja": "プロフィール", "zh-Hans": "设置", "zh-Hant": "設定"}.get(language, "Settings"))
+        stack = "SF Pro Display, " + ("Shelf UI JP, " if language == "ja" else "") + f"Shelf UI {region}"
         font = sample.property("font")
-        if font.family() != f"SF Pro Display, Shelf UI {region}":
-            raise ValueError(f"Unexpected QML font stack: {font.family()}")
-        text = [language_labels]
-        text.extend(row[column] for row in messages.values())
+        row = sample.property("rowFont")
+        for face in (font, row):
+            if face.family() != stack:
+                raise ValueError(f"{language}: unexpected QML font stack: {face.family()}")
+        text = [row[column] if column >= 0 else key for key, row in messages.items()]
         text.extend(row[column + 1] for row in genres.values())
         text.extend(row[column + 2] for row in countries.values())
-        if region == "TC":
-            text.extend(taiwan.values())
+        for field in setup[language].values():
+            text.extend(field if isinstance(field, list) else [field])
+        alphabet = "".join(sorted(set("".join(text)))).strip()
+        family = "Shelf UI JP" if language == "ja" else f"Shelf UI {region}"
+        for qt_weight, weight in WEIGHTS.items():
+            font.setWeight(qt_weight)
+            layout = QTextLayout(alphabet, font)
+            layout.beginLayout()
+            layout.createLine()
+            layout.endLayout()
+            for run in layout.glyphRuns():
+                raw = run.rawFont()
+                actual = int.from_bytes(bytes(raw.fontTable("OS/2"))[4:6], "big")
+                if (raw.familyName() not in ("SF Pro Display", family)
+                        or actual != weight or 0 in run.glyphIndexes()):
+                    raise ValueError(f"{language} {weight}: unexpected glyph run {raw.familyName()} {actual}")
+        print(f"{language}: {len(alphabet)} UI characters checked at four weights")
+        if language != "ja" and not language.startswith("zh-"):
+            continue
+        if language != "ja":
+            text.append(language_labels)
         required = set(CJK.findall("".join(text)))
         # Previously mixed Shelf UI and desktop PingFang in one word. Include a
         # supplementary Han character absent from UI strings and a Latin/digit run.
+        localized = {"ja": "設定一般プロフィールカメラ", "zh-Hans": "条形音响睡眠勿扰𠀋", "zh-Hant": "條形音響睡眠勿擾𠀋"}
+        segments = [("Sony 4K ", "SF Pro Display"), (localized[language], family), (" 12:30", "SF Pro Display")]
         for qt_weight, weight in WEIGHTS.items():
             font.setWeight(qt_weight)
-            segments = [("Sony 4K ", "SF Pro Display"), ("条形音响睡眠勿扰𠀋" if region == "SC"
-                        else "條形音響睡眠勿擾𠀋", f"Shelf UI {region}"), (" 12:30", "SF Pro Display")]
             layout = QTextLayout("".join(s for s, _ in segments), font)
             layout.beginLayout()
             layout.createLine()
@@ -84,8 +117,14 @@ def check(directory):
                 offset += count
             missing = sorted(char for char in required if not han.supportsCharacter(ord(char)))
             if missing:
-                raise ValueError(f"{region} {weight}: missing {''.join(missing)}")
-        print(f"{region}: {len(required)} UI characters covered, mixed glyph runs verified at four weights")
+                raise ValueError(f"{family} {weight}: missing {''.join(missing)}")
+        print(f"{family}: {len(required)} UI characters covered, mixed glyph runs verified at four weights")
+
+    for locale, family in (("zh-Hant", "TC"), ("zh-Hans", "SC"), ("ja", "JP")):
+        sample.setProperty("language", locale)
+        stack = sample.property("font").family()
+        if not sample.property("fontsReady") or not stack.startswith(f"SF Pro Display, Shelf UI {family}"):
+            raise ValueError(f"{locale}: stale font after language change")
 
 
 if __name__ == "__main__":

@@ -16,15 +16,24 @@ def receiver(directory):
 
 with TemporaryDirectory() as root:
     with receiver(root) as bridge:
+        assert not bridge.enabled and not bridge.discoverable
+        assert bridge.route(True, "POST", "/ui/settings", {"field": "enabled", "value": True}, "")[0] == 200
         bridge.route(False, "POST", "/v1/pair", {}, "")
         _, result = bridge.route(False, "POST", "/v1/pair/confirm", bridge.pairing, "")
         auth = "Bearer " + result["token"]
-        assert not bridge.settings()["paired"]
+        assert not bridge.settings()["paired"] and bridge.discoverable
+        for field in ("port", "discovery"):
+            assert field not in bridge.settings()
+            assert bridge.route(True, "POST", "/ui/settings", {"field": field, "value": True}, "")[0] == 400
+        assert bridge.route(True, "GET", "/ui", {}, "")[1]["settings"]["awaitingCatalog"]
         catalog = {"scenes": [{"id": "scene.night", "title": "Night"}], "cameras": [{
             "id": "camera.entry", "title": "Entry", "image": "private-url",
             "stream": {"url": "private-url"}, "accessories": [
                 {"id": "light.hall", "title": "Hall", "type": "light", "on": True}]}]}
         assert bridge.route(False, "POST", "/v1/config", catalog, auth)[0] == 200
+        assert not bridge.discoverable
+        assert bridge.route(False, "GET", "/upnp.xml", {}, "")[0] != 200
+        assert not bridge.route(True, "GET", "/ui", {}, "")[1]["settings"]["awaitingCatalog"]
         bridge.next_pair = 0
         bridge.route(False, "POST", "/v1/pair", {}, "")
         _, new = bridge.route(False, "POST", "/v1/pair/confirm", bridge.pairing, "")
@@ -76,7 +85,7 @@ with TemporaryDirectory() as root:
 
     with receiver(root) as bridge:
         _, ui = bridge.route(True, "GET", "/ui", {}, "")
-        assert ui["settings"]["paired"] and not ui["settings"]["connected"]
+        assert ui["settings"]["paired"] and not ui["settings"]["connected"] and not bridge.discoverable
         assert ui["catalog"]["scenes"] == catalog["scenes"]
         camera = ui["catalog"]["cameras"][0]
         assert camera["title"] == "Entry" and camera["accessories"][0]["on"] is None
@@ -88,6 +97,10 @@ with TemporaryDirectory() as root:
         bridge.route(False, "POST", "/v1/config", catalog, auth)
         assert bridge.route(True, "POST", "/ui/unpair", {}, "")[0] == 200
         assert bridge.display_catalog() is None and "catalog" not in bridge.state
+        assert bridge.discoverable
+        for enabled in (False, True):
+            assert bridge.route(True, "POST", "/ui/settings", {"field": "enabled", "value": enabled}, "")[0] == 200
+            assert bridge.discoverable is enabled
 print("PASS: offline catalog, reconnect, empty catalog and unpair")
 
 # Launcher lifecycle and maintenance remain available even if HA cannot start.
@@ -109,4 +122,8 @@ with TemporaryDirectory() as root:
             assert (lifecycle / "presented").exists()
             assert post("/ui/maintenance/prepare", '{"action":"export"}') == 200
             assert post("/ui/scene") == 503
+            (lifecycle / "software.json").write_text('{"queued":true,"version":"0.2.1"}')
+            assert "software" not in service.dispatch("GET", "/ui", {})[1]
+            (lifecycle / "transaction.json").unlink()
+            assert service.dispatch("GET", "/ui", {})[1]["software"]["version"] == "0.2.1"
 print("PASS: launcher API remains usable without the companion")

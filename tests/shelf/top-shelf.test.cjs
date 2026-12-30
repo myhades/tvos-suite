@@ -2,6 +2,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const launcher = require('../launcher-source.cjs');
+const backdropSource = fs.readFileSync(path.join(__dirname, '../../app/shelf/Backdrop.qml'), 'utf8');
 const TopShelf = vm.createContext({});
 vm.runInContext(fs.readFileSync(path.join(__dirname,'../../app/data/TopShelf.js'),'utf8').replace('.pragma library',''),TopShelf);
 
@@ -24,14 +26,12 @@ assert.equal(TopShelf.usesDiscovery(apple,null,nativeFeed),false);
 assert.equal(TopShelf.usesDiscovery(apple,{kind:'carousel',items:[]},emptyApple),false);
 assert.equal(TopShelf.usesDiscovery({id:'netflix',tmdb:8},null,emptyApple),false);
 
-function loadMethods(file, names, state) {
-    const source = fs.readFileSync(path.join(__dirname, '../../app', file), 'utf8');
+function loadMethods(source, names, state) {
     const context = vm.createContext(state);
     for (const name of names) {
-        const start = source.indexOf('    function ' + name + '(');
-        assert.notEqual(start, -1, name);
-        const end = source.indexOf('\n    }', start) + 6;
-        vm.runInContext(source.slice(start, end), context);
+        const method = source.match(new RegExp('^( *)function ' + name + '\\([\\s\\S]*?^\\1}', 'm'));
+        assert.ok(method, name);
+        vm.runInContext(method[0], context);
     }
     return context;
 }
@@ -42,8 +42,8 @@ const movie = {appIndex:0, source:'movie.jpg', status:1};
 const wall = {appIndex:2, source:'wall.jpg', status:1};
 const scenes = [];
 const timer = {running:false, restart(){this.running=true;}, stop(){this.running=false;}};
-const home = loadMethods('home/Home.qml', ['tmdbStyle','itemsOf','firstPicture','pictureReady','armReveal','showReadyPicture','commitShelf','followFocus'], {
-    grid:false, returningToDock:false, apps, tmdbItems:items, shelfOverrides:{}, cols:6, prefs:{}, firstPictures:{itemAt:i => [movie,null,wall][i]},
+const home = loadMethods(launcher, ['tmdbStyle','itemsOf','firstPicture','pictureReady','armReveal','showReadyPicture','commitShelf','followFocus'], {
+    grid:false, returningToDock:false, apps, tmdbItems:items, shelfOverrides:{}, cols:6, prefs:{}, surface:{pictures:{itemAt:i => [movie,null,wall][i]}},
     Image:{Ready:1}, selected:0, shelfApp:0, revealedId:'', page:0, card:0,
     shelfTimer:{...timer}, revealTimer:{...timer}, render(){scenes.push(home.revealedId);}
 });
@@ -80,7 +80,7 @@ home.dockSeated=true; home.followFocus();
 assert(!home.shelfTimer.running && home.dockDwell.seatedAt>0);
 
 // A pointer can cross rows without a dy, then move again before the drawer is seated.
-const landing = loadMethods('home/Home.qml', ['focusTile'], {
+const landing = loadMethods(launcher, ['focusTile'], {
     tileFocusStep: 0,
     mode: 'grid', selected: 7, shelfApp: 0, returningToDock: false, shelfDirection: 1,
     row: i => Math.floor(i / 6), setMode(next) { landing.mode = next; },
@@ -97,7 +97,7 @@ landing.focusTile(3, 1, 0);
 assert.equal(landing.shelfDirection, 1);
 
 // Up has a destination only when the selected app has presented interactive artwork.
-const navigation = loadMethods('home/Home.qml', ['enterShelf'], {
+const navigation = loadMethods(launcher, ['enterShelf'], {
     selected: 0, shelfApp: 0, interactiveShelf: 'none', mode: 'home', pill: 1,
     setMode(next) { navigation.mode = next; }, render() {}
 });
@@ -112,9 +112,9 @@ for (const style of ['row', 'carousel']) {
 
 // Reuse the ready visible cards only while they still refer to the same recommendation.
 const second = {source:'second.jpg',status:1};
-const textures = loadMethods('home/Home.qml',['wallTexture'],{
-    cols:6, Image:{Ready:1}, firstPictures:{itemAt:i => i===2 ? wall : null},
-    wallPictures:{itemAt:i => i===4 || i===12 ? second : null}
+const textures = loadMethods(launcher,['wallTexture'],{
+    cols:6, Image:{Ready:1}, surface:{pictures:{itemAt:i => i===2 ? wall : null},
+    cards:{itemAt:i => i===4 || i===12 ? second : null}}
 });
 assert.equal(textures.wallTexture(2,0,'wall.jpg'),wall);
 assert.equal(textures.wallTexture(2,1,'second.jpg'),second);
@@ -234,7 +234,7 @@ assert.equal(TopShelf.headingOrigin(2160, 2880, 5700, 1010), 2880);
 
 const back={ready:false,failed:false};
 const source={key:'initial',appId:'a'};
-const bg=loadMethods('shelf/Backdrop.qml',['discardPending','show','checkReady'],{
+const bg=loadMethods(backdropSource,['discardPending','show','checkReady'],{
     queued:null,pending:null,pageDirection:0,back,front:{scene:source},shownScene:source,fade:{running:false},shown(){}
 });
 bg.show({key:'loading',appId:'b',src:'loading.jpg'});
@@ -246,14 +246,14 @@ back.ready=false; bg.fade.running=true; bg.show({key:'old'}); bg.show({key:'new'
 assert.equal(bg.queued.key,'new');
 bg.show(source); assert.equal(bg.queued,null);
 // A new request is allowed once the seam has covered 82% of the current turn.
-const gate = loadMethods('shelf/Backdrop.qml',['acceptsManualPage'],{
+const gate = loadMethods(backdropSource,['acceptsManualPage'],{
     turning:false, pageDirection:0, pathStart:0, pageProgress:1, queued:null, pending:null, rewindBridge:false
 });
 const turns = [];
-const carousel = loadMethods('home/Home.qml',['turnPage'],{
+const carousel = loadMethods(launcher,['turnPage'],{
     itemsOf:() => [{backdrop:'a'},{backdrop:'b'},{backdrop:'c'}], shelfApp:0, page:2, pill:1,
-    backdrop:gate, pagerIdle:{arm(){}}, rewindPicture:{status:1,source:'b'}, Image:{Ready:1},
-    render:(fresh,turn) => turns.push([turn.direction,turn.automatic,turn.wrap,turn.bridge])
+    backdrop:gate, pagerIdle:{arm(){}}, surface:{rewind:{status:1,source:'b'}}, Image:{Ready:1},
+    render:turn => turns.push([turn.direction,turn.automatic,turn.wrap,turn.bridge])
 });
 carousel.turnPage(1,false);
 assert.equal(turns.length,0);
@@ -294,7 +294,8 @@ assert.equal(gate.acceptsManualPage(),false);
 
 const hold = { running:false, heldPage:'', starts:0,
     restart(){ this.running=true; this.starts++; }, stop(){ this.running=false; } };
-const scheduling = loadMethods('home/Home.qml',['scheduleCarousel'],{
+const scheduling = loadMethods(launcher,['scheduleCarousel'],{
+    shelfVisible:true,
     returningToDock:false, editing:false, carouselMs:11500, settings:{open:false}, selected:0, shelfApp:0, mode:'home', page:0, pill:0, apps:[{id:'a'}],
     itemsOf:() => [{backdrop:'a.jpg'},{backdrop:'b.jpg'}], styleOf:() => 'carousel',
     shownScene:{key:'a1',appId:'a',style:'carousel',src:'a.jpg'}, carouselTimer:hold
@@ -315,6 +316,10 @@ scheduling.returningToDock=false;
 scheduling.editing=true; scheduling.scheduleCarousel();
 assert.equal(hold.running,false);
 scheduling.editing=false; scheduling.scheduleCarousel();
+assert.equal(hold.running,true);
+scheduling.shelfVisible=false; scheduling.scheduleCarousel();
+assert.equal(hold.running,false);
+scheduling.shelfVisible=true; scheduling.scheduleCarousel();
 assert.equal(hold.running,true);
 scheduling.settings.open=true;
 scheduling.scheduleCarousel(); assert.equal(hold.running,false);
@@ -348,7 +353,7 @@ for (const timing of [motion.manualPage,motion.automaticPage,motion.wrapPage,mot
         previous=value;
     }
 }
-const geometry = loadMethods('shelf/Backdrop.qml',['pageOffset'],{
+const geometry = loadMethods(backdropSource,['pageOffset'],{
     width:1920, pageDirection:1, rewindBridge:false, pageProgress:0.4, pathStart:0, outgoingStart:0, incomingStart:1920*motion.pageTravel, Motion:motion
 });
 const leaving=geometry.pageOffset(false), entering=geometry.pageOffset(true);

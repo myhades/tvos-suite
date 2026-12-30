@@ -8,14 +8,14 @@ const messages = vm.createContext({});
 vm.runInContext(fs.readFileSync(path.join(app, 'data/Messages.js'), 'utf8').replace('.pragma library', ''), messages);
 for (const [tag, expected] of Object.entries({
     'de_AT': 'de', 'de-DE': 'de', 'zh-Hans-HK': 'zh-Hans', 'zh-Hant-CN': 'zh-Hant',
-    'zh-HK': 'zh-Hant', 'zh_MO': 'zh-Hant', 'zh-CN': 'zh-Hans', 'en-US': 'en', 'fr-FR': 'en'
+    'zh-HK': 'zh-Hant', 'zh_MO': 'zh-Hant', 'zh-CN': 'zh-Hans', 'en-US': 'en', 'fr-FR': 'fr', 'es_MX':'es', 'ja-JP':'ja', 'it-IT':'en'
 })) assert.equal(messages.resolve('auto', tag), expected);
 assert.equal(messages.resolve('de', 'zh-CN'), 'de');
-for (const language of ['en','de','zh-Hans','zh-Hant']) {
+for (const language of ['en','de','zh-Hans','zh-Hant','es','fr','ja']) {
     const options = Array.from(messages.languageChoices(language));
     assert.deepEqual(options.slice(0, 2), ['auto', language]);
-    assert.deepEqual(options.slice(2), ['de', 'en', 'zh-Hant', 'zh-Hans'].filter(tag => tag !== language));
-    assert.deepEqual(options.slice().sort(), ['auto', 'de', 'en', 'zh-Hans', 'zh-Hant']);
+    assert.deepEqual(options.slice(2), ['de', 'en', 'es', 'zh-Hant', 'fr', 'zh-Hans', 'ja'].filter(tag => tag !== language));
+    assert.deepEqual(options.slice().sort(), ['auto', 'de', 'en', 'es', 'fr', 'ja', 'zh-Hans', 'zh-Hant']);
 }
 assert.equal(messages.genres('zh-Hant', 'Science Fiction / Adventure'), '科幻 / 冒險');
 assert.equal(messages.genres('de', '科幻 / Guest category', [878, 999]), 'Science-Fiction / Guest category');
@@ -23,10 +23,31 @@ assert.equal(messages.genres('zh-Hans', '', [12]), '冒险');
 assert.equal(messages.format('zh-Hans', 'Delete “%1”?', 'Settings %2'), '要删除“Settings %2”吗？');
 assert.equal(messages.format('en', 'Folder'), 'Folder');
 const warning = 'Deleting this app will also delete its data.';
-assert.equal(messages.format('zh-Hant', warning, undefined, undefined, messages.chineseRegion('zh_Hant_TW', 'HK')), '刪除此App也會刪除其資料。');
-assert.equal(messages.format('zh-Hant', warning, undefined, undefined, messages.chineseRegion('zh-HK', 'TW')), '刪除此App會同時刪除其資料。');
+for (const tag of ['zh_Hant_TW', 'zh-HK', 'zh-MO']) {
+    const language = messages.resolve('auto', tag);
+    assert.equal(messages.format(language, warning), '刪除此App也會刪除其資料。');
+    assert.equal(messages.format(language, 'LIVE'), '直播');
+    assert.equal(messages.greetingOrder(language)[0], 'zh-Hant');
+}
+assert.equal(messages.format('es', 'Quit App'), 'Salir de la app');
+assert.equal(messages.format('en', '%1 Minutes', 1), '1 Minute');
+assert.equal(messages.format('fr', '%1 Minutes', 2), '2 minutes');
+assert.equal(messages.format('zh-Hans', 'LIVE'), '实时');
+const setup = vm.createContext({});
+vm.runInContext(fs.readFileSync(path.join(app, 'setup/SetupPages.js'), 'utf8').replace('.pragma library', ''), setup);
+const aerials = JSON.parse(fs.readFileSync(path.join(app, 'screensaver/aerials/catalog.json'), 'utf8'));
+for (const language of ['en', ...messages.languages]) {
+    const pages = setup.copy[language];
+    for (const [key, source] of Object.entries(setup.copy.en)) {
+        const fields = [pages[key]].flat();
+        assert.equal(fields.length, [source].flat().length, language + ' ' + key);
+        assert(fields.every(value => value.trim()), language + ' ' + key);
+    }
+    for (const item of aerials) assert(item.names[language]?.trim(), item.id + ' ' + language);
+}
+assert.equal(setup.copy['zh-Hant'].privacy[0], '資料與隱私權');
 for (const [key, translations] of Object.entries(messages.entries)) {
-    assert.equal(translations.length, 3, key);
+    assert.equal(translations.length, 6, key);
     for (const value of translations) {
         assert(value.trim(), key);
         assert.deepEqual((value.match(/%[12]/g) || []).sort(), (key.match(/%[12]/g) || []).sort(), key);

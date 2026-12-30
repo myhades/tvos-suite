@@ -9,7 +9,7 @@ from PyQt5.QtTest import QTest
 app = QGuiApplication([])
 engine = QQmlApplicationEngine()
 root = Path(__file__).resolve().parents[2]
-engine.load(QUrl.fromLocalFile(str(root / "app/home/RecentTasks.qml")))
+engine.load(QUrl.fromLocalFile(str(root / "app/shell/RecentTasks.qml")))
 view = engine.rootObjects()[0]
 assert isinstance(view, QQuickItem)
 view.setProperty("homeId", "home")

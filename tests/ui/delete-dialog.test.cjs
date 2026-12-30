@@ -2,14 +2,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const launcher = require('../launcher-source.cjs');
+const dialogSource = fs.readFileSync(path.join(__dirname, '../../app/ui/ConfirmDialog.qml'), 'utf8');
 
-function methods(file, names, runtime) {
-    const source = fs.readFileSync(path.join(__dirname, '../../app', file), 'utf8');
+function methods(source, names, runtime) {
     for (const name of names) {
-        const start = source.indexOf('    function ' + name + '(');
-        assert.notEqual(start, -1);
-        const end = source.indexOf('\n    }', start) + 6;
-        vm.runInContext(source.slice(start, end), runtime);
+        const method = source.match(new RegExp('^( *)function ' + name + '\\([\\s\\S]*?^\\1}', 'm'));
+        assert.ok(method, name);
+        vm.runInContext(method[0], runtime);
     }
 }
 
@@ -20,11 +20,13 @@ const settle = {
     stop() { this.running = false; }
 };
 const Qt = { Key_Left: 1, Key_Right: 2, Key_Up: 3, Key_Down: 4 };
-const dialog = vm.createContext({ Qt, settle, initialFocus: {stop() {}}, dismissed() {}, shown: false, notices: [], Ui: {text: key => key} });
+const dialog = vm.createContext({ Qt, settle, motion: {running:false}, initialFocus: {stop() {}}, dismissed() {}, shown: false, notices: [], Ui: {text: key => key} });
+dialog.reveal = 0;
+dialog.deferNotices = false;
 Object.defineProperty(dialog,'active',{get(){return !!this.prepared;}});
 Object.defineProperty(dialog,'singleButton',{get(){return this.actionRole==='notice';}});
 Object.defineProperty(dialog,'stacked',{get(){return !!this.stackedActions?.length;}});
-methods('ui/ConfirmDialog.qml', ['prepare', 'navigate', 'presentActions', 'present', 'dismiss', 'alert', 'showNextNotice'], dialog);
+methods(dialogSource, ['prepare', 'navigate', 'presentActions', 'showActions', 'present', 'dismiss', 'alert', 'showNextNotice'], dialog);
 
 let confirmed = 0;
 dialog.presentActions('Reset', '', [{act() { confirmed++; }}], {});
@@ -39,12 +41,14 @@ assert.equal(confirmed, 1);
 
 const app = { id: 'test-player', name: 'Player' };
 const home = vm.createContext({
+    access: {blocked:()=>false,guard:(key,action)=>action()},
+    operationLocked: false,
     renameAfterMenu: '',
     Qt, Ui: {text: s => s, appName: a => a.name}, settings: {open: false}, deleteApp: a => removed.push(a.id), okDown: false, confirmDialog: dialog, appMenu: { rows: [{ id: 'delete' }], index: 0, visible: true },
     menuFocusDelay: {stop() {}}, folderMenu: { shown: false }, menuApp: app, touchEditTimer() {}, okGap: {running: false},
     isOk: key => key === 5, isBack: key => key === 6
 });
-methods('home/Home.qml', ['menuActivate', 'closeMenu', 'askDelete', 'keyDown'], home);
+methods(launcher, ['menuActivate', 'closeMenu', 'askDelete', 'presentDelete', 'keyDown'], home);
 home.menuActivate();
 dialog.blocking = true;
 assert.equal(home.menuApp, null);
@@ -82,21 +86,16 @@ home.keyDown(Qt.Key_Right, false);
 home.keyDown(5, false);
 home.keyDown(5, true);
 assert.deepEqual(removed, ['test-player']);
-let quits = 0;
-home.quitApp = () => ++quits;
-methods('home/Home.qml', ['askQuit'], home);
-home.askQuit(app, false);
-assert.equal(quits, 0);
-assert.equal(dialog.actionRole, 'destructive');
-assert.equal(dialog.actionLabel, 'Quit');
-dialog.shown = true;
-dialog.dismiss(false);
-assert.equal(quits, 0);
-home.askQuit(app, false);
-dialog.shown = true;
-dialog.choice = 1;
-dialog.dismiss(true);
-assert.equal(quits, 1);
+const quits = [];
+home.quitApp = target => quits.push(target.id);
+home.menuApp = app;
+home.appMenu.rows = [{id:'quit'}];
+home.appMenu.shown = true;
+home.menuActivate();
+assert.equal(home.appMenu.shown, false);
+assert.equal(home.menuApp, null);
+assert.equal(dialog.active, false);
+assert.deepEqual(quits, ['test-player']);
 home.settings.open = true;
 home.settings.stack = [{page:'apps'}, {page:'app:test-player'}];
 home.refreshSettings = () => {};
@@ -142,7 +141,7 @@ const removal = vm.createContext({
     call(address, payload, cb) { uri = address; reply = cb; }, readApps() {},
     reportFailure(title,result) { failure = [title,result.errorText]; }, updateApps() { updates++; }
 });
-methods('home/Home.qml', ['deleteApp', 'receiveInventory'], removal);
+methods(launcher, ['deleteApp', 'receiveInventory'], removal);
 removal.deleteApp({id: 'Player'});
 assert.match(uri, /dev\/remove$/);
 reply({returnValue: false, errorText: 'denied'});

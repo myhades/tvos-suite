@@ -1,10 +1,13 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert');
 const pagesSource=fs.readFileSync(require('path').join(__dirname, '../../app/settings/SettingsCatalog.qml'),'utf8');
-const s=pagesSource+'\n'+fs.readFileSync(require('path').join(__dirname, '../../app/home/Home.qml'),'utf8');
+const s=pagesSource+'\n'+require('../launcher-source.cjs');
 function fn(n,text=s){let a=text.indexOf('function '+n+'('),b=text.indexOf('{',a),d=1,i=b+1;for(;d;i++){if(text[i]==='{')d++;if(text[i]==='}')d--;}return text.slice(a,i);}
 const Qt={Key_Left:1,Key_Right:2,Key_Up:3,Key_Down:4,Key_Return:5,Key_Back:6};
 const c={Qt,Ui:{text:s=>s,appName:a=>a.name},confirmDialog:{blocking:false},touchEditTimer(){},restoringMenuFocus:false,folderGrid:{blocking:false},shelfApp:0,shelfTimer:{stop(){}},revealTimer:{running:true,index:0},armReveal(){},apps:[{id:'a'},{id:'b'},{id:'c'},{id:'hdmi',fixed:true}],selected:0,cols:6,editing:false,visualEdit:false,settings:{open:true},appMenu:{shown:false},Cat:{movable:a=>a&&!a.fixed},closeSettings(){c.settings.open=false},pressTimer:{stop(){}},holdTimer:{stop(){}},setMode(m){c.mode=m},render(){},tileAt:()=>null,bumpTile(){},appModel:{move(){}},saveOrder(){c.saved=c.apps.map(a=>a.id).join(',')},row:i=>Math.floor(i/6),move(dx,dy){c.selected=Math.max(0,Math.min(c.apps.length-1,c.selected+dx+dy*6))},isBack:k=>k===6,isOk:k=>k===5,okSuppress:false,okGap:{running:false,stop(){}},lastMove:0};
 c.host=c;
+c.access={enforced:false,rules:{},blocked:()=>false};
+c.supports=()=>true;
+c.operationLocked=false;
 c.settingsPages=c;
 Object.defineProperties(c, {
     clockDisplay:{get(){return c.clock;}},
@@ -48,23 +51,43 @@ c.tvTimeFormat='HH24';c.clock={update(){}};c.onOff=v=>v?'On':'Off';
 vm.runInContext(fn('choicePage'),c);
 const pages=id=>c.pageFor(id).rows.map(r=>r.page).filter(Boolean);
 c.remote=c;
-vm.runInContext(fn('remoteButton',fs.readFileSync(require('path').join(__dirname,'../../app/home/RemoteInput.qml'),'utf8')),c);
+c.remoteAvailable=true;
+vm.runInContext(fn('remoteButton',fs.readFileSync(require('path').join(__dirname,'../../app/shell/RemoteInput.qml'),'utf8')),c);
 c.remoteButtons={};
 c.remoteActionLabel=v=>v;
 const remoteValues=()=>Array.from(c.pageFor('remote').rows.filter(r=>!r.hidden),r=>r.value);
-assert.deepEqual(remoteValues(),['LG Magic Remote','Off','Off','Off','Off']);
+assert.deepEqual(remoteValues(),['LG Magic Remote','On','Off','Off','Off']);
 c.remoteButtons.home={enabled:true};
 assert.equal(c.remoteButton('home').enabled,true);
+c.remoteAvailable=false;
+c.prefs.disablePointer=true;
+c.remoteButtons.settings={enabled:true};
+let homeAlerts=0;
+c.requireDefaultHome=()=>{homeAlerts++;return false;};
+assert.deepEqual(remoteValues(),['LG Magic Remote','Off','Off','Off','Off']);
+for(const row of c.pageFor('remote').rows.filter(r=>!r.hidden)) row.act();
+assert.equal(homeAlerts,5);
+assert(c.prefs.disablePointer && c.remoteButtons.home.enabled && c.remoteButtons.settings.enabled);
+c.remoteAvailable=true;
+delete c.prefs.disablePointer;
 c.remoteButtons={};
 c.requestStandby=()=>{};
 c.openLegal=()=>{};
 const power=c.pageFor('top').rows.at(-1);
 assert.equal(power.label,'Power Off');
 assert(!power.page && !power.disclosure && power.act===c.requestStandby);
-assert.deepEqual(Array.from(pages('top')),['preferences','accounts','av','saver','sources','remote','apps','network','system']);
+assert.deepEqual(Array.from(pages('top')),['preferences','accounts','av','saver','airplay-home','sources','remote','ax:main','apps','network','system']);
 assert(c.pageFor('top').rows.every(r=>!r.note));
-assert.deepEqual(Array.from(c.pageFor('accounts').rows,r=>[r.group,r.label,!!(r.page||r.act||r.choices||r.input)]),
-    [['Default','Add Default Profile',false],['Other','Add New Profile',false]]);
+c.profiles=[];
+const accounts=()=>c.pageFor('accounts').rows;
+assert.equal(accounts()[0].label,'Add Default Profile');
+c.profiles=[{name:'Ada'},{name:'Sam'}]; c.activeProfile=1;
+assert.deepEqual(Array.from(accounts(),r=>r.label),['Switch Current Profile','Choose Profile On Wake','Ada','Sam','Add New Profile']);
+assert(c.pageFor('profile-switch').rows[1].checked);
+assert.deepEqual(Array.from(c.pageFor(accounts()[2].page).rows,r=>r.label),['Name','Image']);
+assert(c.pageFor(accounts()[3].page).rows[2].destructive);
+c.profiles=[{name:'Ada'}];
+assert.deepEqual(Array.from(accounts(),r=>r.label),['Ada','Add New Profile']);
 const clicks=()=>c.pageFor('av').rows[1];
 c.setPref=(name,value)=>{c.prefs[name]=value;};c.refreshSettings=()=>{};
 assert.equal(c.pageFor('av').rows.length,3);
@@ -105,33 +128,40 @@ assert.equal(clicks().label,'Navigation Clicks');assert.equal(clicks().value,'On
 clicks().act();assert.equal(c.prefs.navigationClicks,false);assert.equal(clicks().value,'Off');
 clicks().act();assert.equal(c.prefs.navigationClicks,true);assert.equal(clicks().value,'On');
 c.companionSettings={enabled:true,paired:false};
-assert.deepEqual(Array.from(pages('preferences').filter(Boolean)),['about','companion-settings']);
+assert.deepEqual(Array.from(pages('preferences').filter(Boolean)),['about','restrictions','privacy']);
+c.analyticsMode='off';
+c.setAnalytics=mode=>{c.analyticsMode=mode;};
+for (const [i,mode] of ['full','limited','off'].entries()) {
+    c.pageFor('analytics').rows[i].act();
+    assert.equal(c.analyticsMode,mode);
+    assert.deepEqual(Array.from(c.pageFor('analytics').rows,r=>r.checked),[0,1,2].map(n=>n===i));
+}
 const general=c.pageFor('preferences').rows;
-assert(general[2].act===c.openLegal && general[2].disclosure && !general[2].page);
+assert(general[4].act===c.openLegal && general[4].disclosure && !general[4].page);
 const appearance = general[1];
 assert.deepEqual(Array.from(appearance.choices), ['Automatic', 'Light', 'Dark']);
 assert.equal(appearance.current, 'Automatic');
 appearance.choose('Light');
 assert.equal(c.pageFor('preferences').rows[1].value, 'Light');
 const settingsApp=c.pageFor('apps').rows[0];
-assert.equal(settingsApp.label,'Settings App');assert(!settingsApp.group);
-assert.deepEqual(Array.from(general.filter(r=>r.group),r=>r.group),['Language & Region','Home','Device']);
+assert.equal(settingsApp.label,'Settings App');assert.equal(settingsApp.value,'Launcher Settings');assert(!settingsApp.group);
+assert.deepEqual(Array.from(general.filter(r=>r.group),r=>r.group),['Language & Region','Device']);
 assert(!general.some(row=>row.label==='Settings App'));
 assert.equal(settingsApp.note,'Choose what the Settings app opens.');
 const holdHint='Press and hold the Settings app to open Launcher Settings.';
 assert.deepEqual(Array.from(c.choicePage(settingsApp).rows, row=>row.note),[holdHint,holdHint,'']);
 assert(!general.some(r=>r.label==='Profile Initial'));
 assert.equal(general[1].note,'Change the appearance of backgrounds and menus.');
-assert.equal(general[3].group,'Language & Region');assert.equal(general[3].label,'Language');assert.equal(general[4].label,'Region');
-const market=general[4];assert.deepEqual(Array.from(market.choices.slice(0,2)),['auto','DE']);
+assert.equal(general[5].group,'Language & Region');assert.equal(general[5].label,'Language');assert.equal(general[6].label,'Region');
+const market=general[6];assert.deepEqual(Array.from(market.choices.slice(0,2)),['auto','DE']);
 assert.equal(c.choicePage(market).twoLineRows,false);market.choose('HK');
-assert.equal(c.pageFor('preferences').rows[4].value,'Hongkong');
-const clockRow=()=>c.pageFor('preferences').rows[5];
+assert.equal(c.pageFor('preferences').rows[6].value,'Hongkong');
+const clockRow=()=>c.pageFor('preferences').rows[7];
 assert.equal(clockRow().label,'Time Format');
-assert(!clockRow().choices);assert.equal(clockRow().value,'24-Hour');
-clockRow().act();assert.equal(c.prefs.clockMode,'12');assert.equal(clockRow().value,'12-Hour');
+assert(!clockRow().choices);assert.equal(clockRow().value,'12-Hour');
 clockRow().act();assert.equal(c.prefs.clockMode,'24');assert.equal(clockRow().value,'24-Hour');
-const picker=c.choicePage(general[3]), options=picker.rows;
+clockRow().act();assert.equal(c.prefs.clockMode,'12');assert.equal(clockRow().value,'12-Hour');
+const picker=c.choicePage(general[5]), options=picker.rows;
 assert(picker.twoLineRows);
 assert.deepEqual(Array.from(options.slice(0,3),r=>[r.label,r.detail,r.checked]),[
     ['Sprache des Fernsehers','Englisch',false],['Deutsch','',true],['English','Englisch',false]
@@ -140,7 +170,7 @@ assert.equal(options.filter(r=>r.checked).length,1);
 options[2].pick();assert.equal(c.prefs.uiLanguage,'en');
 options[0].pick();assert.equal(c.prefs.uiLanguage,'auto');
 c.Ui.language='en';
-const following=c.choicePage(c.pageFor('preferences').rows[3]).rows;
+const following=c.choicePage(c.pageFor('preferences').rows[5]).rows;
 assert(following[0].checked);assert.equal(following[1].label,'English');assert(!following[1].checked);
 c.sources=[{id:'hdmi',label:'HDMI 1'}];c.sourcePref=()=>({name:'Console'});
 c.changeSource=(id,key,value)=>{c.sourceChange=[id,key,value];};
@@ -172,15 +202,32 @@ assert.equal(c.pageFor('sources').rows[0].note,'“HDMI 1”已连接。');
 c.Ui.text=englishText;
 const maintenanceSource=fs.readFileSync(require('path').join(__dirname,'../../app/settings/MaintenanceCatalog.qml'),'utf8');
 let notice, noticeTitle;
-c.maintenance=vm.createContext({host:c,Ui:c.Ui,updated:false,demo:true,projectUrl:'github.com/myhades/tvos-suite',dialog:{alert:(title,body)=>{noticeTitle=title;notice=body;}}});
+c.maintenance=vm.createContext({host:c,Ui:c.Ui,installedDemoVersion:'',demo:true,projectUrl:'github.com/myhades/tvos-suite',dialog:{alert:(title,body)=>{noticeTitle=title;notice=body;}}});
 for(const n of ['pageFor','about','build','version','info','size','showProject','showHelp','resetOptions']) vm.runInContext(fn(n,maintenanceSource),c.maintenance);
 {
     const actions=[],jobs=[];
     const page=vm.createContext({host:{currentSettingsPage:'updates',version:'0.1.0',previewBuild:'abc',onOff:()=>''},
         Ui:{text:(s,v)=>s.replace('%1',v)},dialog:{presentActions:(...args)=>actions.push(args)},
-        updated:false,automatic:false,demo:true,job:'',lastCheck:0,run:id=>jobs.push(id)});
-    for(const n of ['updates','versionNote','checkNote','version','build','releaseLabel','checkedRelease'])
+        installedDemoVersion:'',automatic:false,beta:false,savingBeta:false,demo:true,job:'',lastCheck:0,run:id=>jobs.push(id)});
+    for(const n of ['updates','toggleBeta','versionNote','checkNote','version','build','releaseLabel','checkedRelease'])
         vm.runInContext(fn(n,maintenanceSource),page);
+    const updateSource=fs.readFileSync(require('path').join(__dirname,'../../app/settings/SoftwareUpdate.qml'),'utf8');
+    page.refresh=()=>{};
+    page.software=vm.createContext({pages:page,dialog:page.dialog,Ui:page.Ui,host:page.host,
+        ready:null,downloading:false,atHome:false,confirmCancel:false,progress:25,cancelling:false});
+    for (const n of ['row','confirmCancellation','cancelTransfer','start','finish','showReady','install'])
+        vm.runInContext(fn(n,updateSource),page.software);
+    page.software.downloading=true;
+    page.software.update=page.software;
+    const loading=page.updates().rows[0];
+    assert.equal(loading.label,'Update Software');
+    assert(loading.busy && !loading.readOnly);
+    const beta=page.updates().rows[2];
+    assert.equal(beta.label,'Beta Updates');
+    assert(!beta.readOnly && !beta.arrow);
+    beta.act();
+    assert(page.beta && page.software.downloading && !page.automatic);
+    page.software.downloading=false;
     const first=page.updates().rows[0];
     assert.equal(first.label,'Update Software');
     assert(first.note.endsWith('Last check: Never'));
@@ -196,10 +243,16 @@ for(const n of ['pageFor','about','build','version','info','size','showProject',
     actions[0][2][0].act();
     assert.deepEqual(jobs,['check','update']);
     page.checkedRelease({version:'0.2.0',build:'def',lastCheck:123,queued:true});
-    assert.equal(actions[1][2][0].label,'Install');
+    assert.deepEqual(actions[1][2].map(b=>b.label),['Update Automatically','Update Now']);
+    assert.equal(actions[1][3].dismissLabel,'Update Later');
+    assert(actions[1][3].focusFirst);
+    page.checkedRelease({version:'0.2.0',build:'def',lastCheck:123,queued:true,automatic:true});
+    assert.deepEqual(actions[2][2].map(b=>b.label),['Update Now']);
+    assert(actions[2][3].focusFirst);
+    assert(!actions[2][1].includes('Update Automatically'));
     page.host.currentSettingsPage='system';
     page.checkedRelease({version:'0.2.0',build:'def',lastCheck:456});
-    assert.equal(actions.length,2);
+    assert.equal(actions.length,3);
 }
 
 {
@@ -257,17 +310,42 @@ assert.equal(noticeTitle,'Project');
 assert(notice.includes('github.com/myhades/tvos-suite'));
 assert(!c.pageFor('legal').rows.some(r=>r.label==='GitHub'));
 vm.runInContext(fn('systemPage'),c);
-vm.runInContext(fn('companionSettingsPage'),c);
-for(const [paired,connected,outer,inner] of [[false,false,'Not Paired','Not Paired'],[true,false,'Paired','Not Connected'],[true,true,'Paired','Connected']]){
-    c.companionSettings={enabled:true,paired,connected};c.companionCameras=[];c.companionScenes=[];
-    assert.equal(c.pageFor('preferences').rows.find(r=>r.page==='companion-settings').value,outer);
-    assert.equal(c.pageFor('companion-settings').rows[0].value,inner);
+vm.runInContext(fn('airPlayHomePage'),c);
+vm.runInContext(fn('speakerRow',maintenanceSource),c.maintenance);
+c.maintenance.installed=false;
+c.companionSettings={enabled:false};c.companionCameras=[];c.companionScenes=[];
+const homeRows=()=>c.pageFor('airplay-home').rows;
+const disabledRows=homeRows();
+assert.deepEqual(Array.from(disabledRows.filter(r=>!r.hidden),r=>r.group),['Optional Components','Home']);
+assert.equal(homeRows()[0].page,'speaker-component');
+for(const [paired,connected,status] of [[false,false,'Not Paired'],[true,false,'Not Connected'],[true,true,'Connected']]){
+    c.companionSettings={enabled:true,paired,connected};
+    assert.deepEqual(Array.from(homeRows(),r=>r.label),Array.from(disabledRows,r=>r.label));
+    assert(!homeRows()[2].hidden);
+    assert.equal(homeRows()[3].hidden,!paired);
+    assert.equal(homeRows()[2].value,status);
+    assert.deepEqual(Array.from(homeRows().slice(2),r=>r.label),['Status','Cameras and Scenes','Unpair']);
+    assert.equal(homeRows().at(-1).hidden,!paired);
 }
 c.companionSettings={enabled:true,paired:true,connected:true};
-const device=c.pageFor('preferences').rows.slice(-4);
-assert.deepEqual(Array.from(device,r=>r.label),['Reduce Tracking','Open System Settings','Open System Home','Restart Device']);
-assert.equal(device[0].group,'Device');assert(device[0].note);
-assert.equal(device[1].act,c.openTvSettings);assert.equal(device[2].act,c.openSystemHome);
+assert.equal(general[general.findIndex(r=>r.label==='Legal')-1].page,'privacy');
+const device=general.slice(-3);
+assert.deepEqual(Array.from(device,r=>r.label),['Open System Settings','Open System Home Screen','Restart Device']);
+assert.equal(device[0].group,'Device');
+assert.equal(device[0].act,c.openTvSettings);assert.equal(device[1].act,c.openSystemHome);
+const privacyRows=c.pageFor('privacy').rows;
+assert.deepEqual(Array.from(privacyRows,r=>r.label),['Reduce Tracking','Share tvOS Suite Analytics','Analytics Logs','About Analytics & Privacy']);
+assert(privacyRows[0].note && privacyRows.slice(1).every(row=>!row.note));
+assert.equal(privacyRows[1].group,'Analytics');
+assert.equal(privacyRows[1].page,'analytics');
+assert.equal(privacyRows[2].page,'analyticsLogs');
+c.analyticsLogs={directory:'/logs',files:['2026-12-01.jsonl']};
+let selectedFile;
+c.askDeleteLog=f=>{selectedFile=f;};
+const logs=c.pageFor('analyticsLogs');
+assert.equal(logs.directory,'/logs');
+logs.rows[0].act();
+assert.equal(selectedFile,c.analyticsLogs.files[0]);
 assert.deepEqual(Array.from(c.pageFor('system').rows.filter(r=>!r.hidden),r=>r.label),['Help','Software Updates','Reset','Restart','Manage Launcher']);
 c.previewReturn=()=>{};
 c.privacySaving=true;
@@ -280,8 +358,11 @@ assert.equal(previewSystem[2].act,c.maintenance.resetOptions);
 previewSystem[0].act();
 assert.equal(noticeTitle,'Help');
 assert(notice.includes('github.com/myhades/tvos-suite'));
-assert.equal(previewSystem[3].act,c.reloadLauncher);
-assert(!device[3].disclosure && !device[3].page);
+let requestedOperation;
+c.maintenance.beginOperation=action=>requestedOperation=action;
+previewSystem[3].act();
+assert.equal(requestedOperation,'restart-launcher');
+assert(!device[2].disclosure && !device[2].page);
 const calls=[];
 const controllerSource=fs.readFileSync(require('path').join(__dirname,'../../app/settings/MaintenanceController.qml'),'utf8');
 const restartCtx={restartingDevice:false,onTv:true,previewReturn:()=>{},deviceRestartTimeout:{start(){}},refreshSettings(){},
@@ -296,12 +377,12 @@ restartCtx.companionSettings.systemHome=true;
 restartCtx.maintenanceRequest=action=>calls.push(action);
 restartCtx.restartingDevice=false;reboot();
 assert.deepEqual(calls.slice(1),['restart-device']);
-const privacy=c.pageFor('preferences').rows.find(r=>r.label==='Reduce Tracking');
+const privacy=c.pageFor('privacy').rows.find(r=>r.label==='Reduce Tracking');
 assert(privacy.busy && !privacy.value);
 c.privacySaving=false;
 c.previewReturn=null;
 c.onTv=false;
-assert.deepEqual(Array.from(pages('top')),['preferences','accounts','av','saver','remote','apps']);
+assert.deepEqual(Array.from(pages('top')),['preferences','accounts','av','saver','airplay-home','remote','ax:main','apps']);
 assert(pages('preferences').includes('about'));
 const desktopRows=c.pageFor('apps').rows.slice(1);
 assert.equal(desktopRows[0].group,'Icon Sources');assert.equal(desktopRows[0].label,'App Store');
@@ -349,7 +430,13 @@ assert.deepEqual(Array.from(detail.slice(4),r=>r.value),['1.2.0','My Company','a
 assert.equal(c.pageFor('app:s1').rows.at(-1).label,'App ID');
 assert.equal(detail[0].value,'Shown');assert.equal(typeof detail[0].act,'function');
 assert(!detail[0].note && !detail[2].note && detail[2].readOnly && detail[2].plain && detail[2].group==='Info' && !detail[2].act && !detail[2].page);
-assert.equal(c.Messages.format('zh-Hans',detail[1].note,'Äpp'),'从电视上删除“Äpp”及其数据。');
+assert.equal(c.Messages.format('zh-Hans',detail[1].note,'Äpp'),'从这台电视上删除“Äpp”及其数据。');
+c.runningIds=['a'];
+const quitIds=[];
+c.quitApp=app=>quitIds.push(app.id);
+c.pageFor('app:a').rows.find(row=>row.label==='Quit App').act();
+assert.deepEqual(quitIds,['a']);
+c.runningIds=[];
 c.candidates=[];
 c.settings.open=true;
 c.startVisualEdit();assert(c.visualEdit&&!c.settings.open&&!c.editing);
@@ -388,6 +475,7 @@ console.log('PASS: Settings structure, region ordering, app selection, two conse
 // A release arms the timer. Only the quiet-gap handler may activate the selected row.
 let restarts = 0;
 const release = vm.runInNewContext('(' + fn('keyUp') + ')', {
+    operationLocked:false, heldDirection:0,
     isOk: key => key === Qt.Key_Return, okSuppress: true, settings: { open: true },
     okGap: { restart() { restarts++; } },
     settingsView: { releaseRow() { assert.fail('Settings activated before the release gap elapsed'); } }
@@ -397,7 +485,7 @@ release(Qt.Key_Return, false);
 assert.equal(restarts, 2);
 
 // Changing the locale refreshes the settings model synchronously, while the picker is still open.
-for (const n of ['settingsKey','refreshSettings']) vm.runInContext(fn(n),c);
+for (const n of ['settingsKey','activateRow','refreshSettings']) vm.runInContext(fn(n),c);
 c.settingsView = {
     currentPanel: {scrollDestination: 0, audioSlider:{consume:()=>false, focused:false, enter(){}}},
     present(id,model,index,dir,savedOffset) { Object.assign(this,{id,page:model,index,savedOffset}); },
@@ -407,7 +495,7 @@ c.applyLocale = () => {
     c.Ui.language = c.Messages.resolve(c.prefs.uiLanguage,c.tvLanguage);
     c.refreshSettings();
 };
-c.settings.stack = [{page:'preferences',index:3}];
+c.settings.stack = [{page:'preferences',index:5}];
 c.prefs.uiLanguage = 'en';
 c.applyLocale();
 c.settingsView.currentPanel.scrollDestination = 46;
@@ -419,14 +507,14 @@ const german = before.indexOf('Deutsch');
 c.settingsKey(Qt.Key_Down,false);
 assert.equal(c.settingsView.index,german);
 ok();
-assert.equal(c.settingsView.id,'choice:preferences:3');
+assert.equal(c.settingsView.id,'choice:preferences:5');
 assert.equal(c.settingsView.index,german);
 assert.deepEqual(labels(),before);
 assert.deepEqual(Array.from(c.settingsView.page.rows,row => row.checked),before.map((_,i) => i === german));
 c.settingsKey(Qt.Key_Back,true);
 assert.equal(c.settingsView.id,'preferences');
 assert.equal(c.settingsView.savedOffset,46);
-assert.equal(c.settingsView.index,3);
+assert.equal(c.settingsView.index,5);
 ok();
 assert.equal(c.settingsView.index,1);
 assert.equal(labels()[1],'Deutsch');

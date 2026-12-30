@@ -51,6 +51,7 @@ class Runtime(unittest.TestCase):
         self.files["package/assets/stable.jpg"] = b"image"
         for name in (
             "active",
+            "check_platform",
             "ensure_qml_permissions",
             "stop_launcher",
             "stop_services",
@@ -83,6 +84,40 @@ class Runtime(unittest.TestCase):
         self.assertFalse(tv.JOURNAL.exists())
         self.assertFalse(tv.WORK.exists())
 
+    def test_service_repair_preserves_home_choice(self):
+        self.upload()
+        tv.activate(b"manager")
+        hook = "hooks/" + tv.SERVICE_HOOKS["home"]
+        tv.target(hook).unlink()
+        source = tv.APP / "bootstrap" / hook
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(self.files[hook])
+        with (patch.object(tv, "default_home", return_value=False),
+              patch.object(tv, "profile") as profile, patch.object(tv, "home_ready", return_value=True)):
+            tv.repair_services()
+            tv.check_platform.assert_called_once_with()
+            profile.assert_called_once_with("enable")
+        self.assertEqual(tv.target(hook).read_bytes(), self.files[hook])
+        tv.stop_services.assert_called_with(tv.HOME_SERVICES)
+        tv.start_services.assert_called_with(list(tv.SERVICES))
+        self.assert_user()
+        tv.SELECTION.unlink()
+        with patch.object(tv, "profile") as profile:
+            tv.repair_services()
+            profile.assert_not_called()
+        tv.start_services.assert_called_with([n for n in tv.SERVICES if n not in tv.HOME_SERVICES])
+        self.assertFalse(tv.SELECTION.exists())
+
+    def test_clear_compiled_ui_before_presenting_update(self):
+        cache = tv.DATA / "cache" / tv.ID / "qmlcache"
+        tv.atomic(cache / "old.qmlc", b"old")
+        tv.atomic(cache / "old.jsc", b"old")
+        tv.atomic(cache / "keep.txt", b"keep")
+        self.upload()
+        tv.present.side_effect = lambda **kw: self.assertEqual(list(cache.iterdir()), [cache / "keep.txt"])
+        tv.activate(b"manager")
+        tv.present.assert_called_once()
+
     def test_commit_and_remove_only_obsolete(self):
         self.upload()
         self.assertEqual((tv.APP / "app/main.qml").read_bytes(), b"existing")
@@ -95,7 +130,7 @@ class Runtime(unittest.TestCase):
         self.assertFalse((tv.APP / "assets/stable.jpg").exists())
         self.assert_user()
 
-    def test_first_install_from_package(self):
+    def prepare_first_install(self):
         self.upload()
         manifest = tv.read(tv.PENDING)["manifest"]
         tv.cleanup()
@@ -108,6 +143,10 @@ class Runtime(unittest.TestCase):
                 tv.atomic(tv.target(key), body, 0o644)
             elif key.startswith("hooks/"):
                 tv.atomic(bundle / key, body)
+        return manifest
+
+    def test_first_install_from_package(self):
+        manifest = self.prepare_first_install()
         with patch.object(tv, "profile") as profile:
             tv.install_local()
             profile.assert_not_called()
@@ -117,6 +156,76 @@ class Runtime(unittest.TestCase):
         tv.verify(manifest)
         self.assertEqual(tv.read(tv.ACTIVE), manifest)
         self.assertFalse(tv.WORK.exists())
+
+    def test_reset_returns_to_first_setup_without_removing_installation(self):
+        manifest = self.prepare_first_install()
+        tv.install_local()
+        tv.save(tv.STATE / "registration.json", {"role": "owned"})
+        tv.save(tv.SELECTION, {"previous": "system"})
+        tv.restore_home.side_effect = tv.SELECTION.unlink
+        tv.atomic(tv.DATA / ".lifecycle.lock", b"")
+        database = tv.PRIVATE_TREES[0] / "QML/OfflineStorage/Databases"
+        for suffix in (".sqlite", ".sqlite-wal", ".sqlite-shm", ".ini"):
+            tv.atomic(database / ("launcher" + suffix), b"old")
+        tv.atomic(tv.DATA / "backups/export", b"saved")
+        tv.save(tv.DATA / "setup.json", {"complete": True})
+        for path in (*tv.PRIVATE_TREES, tv.CACHE):
+            tv.atomic(path / "state", b"old")
+        for name in ("automatic-updates", "lifecycle/last-check.json", "companion/key.pem",
+                     "spotify-session.json", "screensaver/aerials/movie", "custom/icons/app.png"):
+            tv.atomic(tv.DATA / name, b"old")
+        tv.start_services.reset_mock()
+        tv.present.reset_mock()
+        with patch.object(tv, "run"), patch.object(tv, "restore_airplay") as audio:
+            self.assertEqual(tv.reset(), {"reset": True})
+            audio.assert_called_once_with(tv.AIRPLAY)
+        tv.verify(manifest)
+        tv.restore_home.assert_called_once_with()
+        tv.stop_services.assert_called_with(["companion"])
+        self.assertFalse(database.exists())
+        tv.start_services.assert_called_once_with([n for n in tv.SERVICES if n not in tv.HOME_SERVICES])
+        tv.present.assert_called_once_with(after_reset=True)
+        for path in (*tv.PRIVATE_TREES, tv.CACHE, tv.SELECTION, tv.WORK):
+            self.assertFalse(path.exists())
+        self.assertEqual({str(p.relative_to(tv.DATA)) for p in tv.DATA.rglob("*") if p.is_file()},
+                         {*tv.COPIES, "lifecycle/installed.json", "lifecycle/recover.py",
+                          "lifecycle/registration.json", ".lifecycle.lock", "backups/export",
+                          "screensaver/photos/family.jpg"})
+        for directory in ("aerials", "thumbnails"):
+            self.assertTrue((tv.DATA / "screensaver" / directory).is_dir())
+
+    def test_first_open_keeps_card_and_waits_for_interactive_setup(self):
+        m = self.prepare_first_install()
+        tv.save(tv.APP.parent / "org.webosbrew.hbchannel/appinfo.json", {"id": "org.webosbrew.hbchannel"})
+        tv.INIT.mkdir()
+        def acknowledge(names):
+            self.assertTrue(tv.JOURNAL.exists())
+            self.assertFalse(tv.ACTIVE.exists())
+            self.assertTrue(set(names).isdisjoint(tv.HOME_SERVICES))
+            (tv.STATE / "presented").touch()
+        tv.start_services.side_effect = acknowledge
+        with patch("platform.freedesktop_os_release", return_value={"ID": "starfish", "VERSION_ID": "11.2.0"}), \
+                patch.object(tv, "running", return_value=True):
+            with patch("os.geteuid", return_value=0), patch.object(tv, "install_local") as install:
+                tv.dispatch({"action": "first-launch"}, None, b"")
+                install.assert_called_once_with(first_launch=True)
+            tv.install_local(first_launch=True)
+            with patch("os.geteuid", return_value=0), self.assertRaisesRegex(RuntimeError, "already in progress"):
+                tv.first_launch()
+        self.assertEqual(tv.read(tv.ACTIVE), m)
+        tv.stop_launcher.assert_not_called()
+        tv.present.assert_not_called()
+        self.assertFalse(tv.SELECTION.exists())
+
+    def test_incomplete_first_open_rolls_back_without_closing_card(self):
+        self.prepare_first_install()
+        with patch.object(tv, "wait_for", side_effect=RuntimeError("no frame")):
+            with self.assertRaisesRegex(RuntimeError, "no frame"):
+                tv.install_local(first_launch=True)
+        tv.stop_launcher.assert_not_called()
+        self.assertFalse(tv.ACTIVE.exists() or tv.JOURNAL.exists() or tv.WORK.exists())
+        self.assertTrue((tv.APP / "app/main.qml").is_file())
+        self.assertFalse(any((tv.INIT / name).exists() for name in tv.HOOKS))
 
     def test_repair_even_when_files_match(self):
         self.upload()
@@ -304,6 +413,87 @@ class Runtime(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Confirm removal"):
             tv.dispatch({"action": "uninstall"}, None, b"")
         self.assert_user()
+
+    def test_external_removal_requires_uninstall_event_and_confirmed_absence(self):
+        self.upload()
+        tv.activate(b"manager")
+        tv.SELECTION.unlink()
+        hbc = "org.webosbrew.hbchannel"
+        tv.save(tv.APP.parent / hbc / "appinfo.json", {"id": hbc})
+        with patch.object(tv, "luna", return_value={"apps": [{"id": hbc}]}) as bus:
+            self.assertFalse(tv.package_absent())
+            tv.clear_owned(tv.APP)
+            self.assertTrue(tv.package_absent())
+            tv.dispatch({"action": "boot"}, None, b"")
+            bus.return_value = {"apps": [{"id": hbc}, {"id": tv.ID}]}
+            self.assertFalse(tv.package_absent())
+            bus.return_value = {"apps": []}
+            self.assertFalse(tv.package_absent())
+        tv.restore_home.assert_not_called()
+        self.assertTrue(tv.ACTIVE.exists() and (tv.DATA / "companion/config").exists())
+
+    def test_removing_unconfirmed_standby_update_does_not_reinstall(self):
+        self.queue()
+        with patch.object(tv, "standby_ready", return_value=True):
+            tv.activate(b"manager", standby=True)
+        tv.clear_owned(tv.APP)
+        tv.restore_home.return_value = {"home": "lg", "selection": "lg"}
+        with patch.object(tv, "package_absent", return_value=True), patch.object(tv, "run"), \
+                patch.object(tv, "register_package") as register:
+            self.assertTrue(tv.external_remove()["uninstalled"])
+            register.assert_not_called()
+        self.assertFalse(tv.JOURNAL.exists() or tv.ACTIVE.exists() or tv.WORK.exists())
+
+    def test_external_removal_retries_without_launch_or_second_package_removal(self):
+        self.upload()
+        tv.activate(b"manager")
+        tv.SELECTION.unlink()
+        tv.clear_owned(tv.APP)
+        tv.atomic(tv.DATA / "backups/export", b"saved")
+        tv.restore_home.return_value = {"home": "lg", "selection": "lg"}
+        with patch.object(tv, "package_absent", return_value=True), patch.object(tv, "luna") as bus, \
+                patch.object(tv, "run"), patch.object(tv, "restore_airplay", side_effect=[RuntimeError("busy"), None]):
+            with self.assertRaisesRegex(RuntimeError, "busy"):
+                tv.dispatch({"action": "external-remove"}, None, b"")
+            self.assertTrue((tv.STATE / "removed.json").exists())
+            self.assertTrue(tv.dispatch({"action": "boot"}, None, b"")["uninstalled"])
+            bus.assert_not_called()
+        self.assertFalse(tv.STATE.exists() or any(tv.INIT.iterdir()))
+        self.assertFalse((tv.DATA / "companion").exists())
+        self.assertTrue((tv.DATA / "screensaver/photos/family.jpg").exists())
+        self.assertEqual((tv.DATA / "backups/export").read_bytes(), b"saved")
+
+    def test_uninstall_refuses_modified_shared_hook(self):
+        self.upload()
+        tv.activate(b"manager")
+        hook = tv.INIT / tv.RECOVERY
+        hook.write_bytes(b"modified")
+        with self.assertRaisesRegex(RuntimeError, "Modified startup hook"):
+            tv.uninstall(homebrew=True)
+        tv.restore_home.assert_not_called()
+        self.assertEqual(hook.read_bytes(), b"modified")
+        self.assert_user()
+
+    def test_homebrew_uninstall_can_resume_via_system(self):
+        self.upload()
+        tv.activate(b"manager")
+        tv.SELECTION.unlink()
+        tv.restore_home.return_value = {"home": "lg", "selection": "lg"}
+
+        def call(method, **params):
+            if method == "org.webosbrew.hbchannel.service/uninstall":
+                self.assertEqual(params["id"], tv.ID)
+                self.assertTrue((tv.STATE / "uninstall.json").exists())
+                raise RuntimeError("Homebrew unavailable")
+            if method.endswith("/remove"):
+                (tv.APP / "appinfo.json").unlink()
+
+        with patch.object(tv, "luna", side_effect=call), patch.object(tv, "foreground", return_value="lg"), patch.object(tv, "run"):
+            with self.assertRaisesRegex(RuntimeError, "Homebrew unavailable"):
+                tv.uninstall(homebrew=True)
+            self.assertTrue(tv.uninstall()["uninstalled"])
+            tv.restore_home.assert_called_once()
+        self.assertFalse(any(tv.INIT.iterdir()))
 
     def test_uninstall_erases_suite_data(self):
         for tree in (*tv.PRIVATE_TREES, tv.CACHE):

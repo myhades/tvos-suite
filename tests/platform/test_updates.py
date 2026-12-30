@@ -17,6 +17,7 @@ fixture = runpy.run_path(str(Path(__file__).with_name("test_lifecycle.py")))["Ru
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[2] / "app/platform/webos/maintenance")
 )
+import ipk
 import updates
 import lifecycle as tv
 
@@ -26,7 +27,7 @@ class Releases(unittest.TestCase):
     upload = fixture.upload
     assert_user = fixture.assert_user
 
-    def initialize(self):
+    def initialize(self, rename=False):
         self.enterContext(patch.object(updates, "night", return_value="night-1"))
         foreground = patch.object(tv, "foreground", return_value=tv.ID)
         foreground.start()
@@ -35,27 +36,60 @@ class Releases(unittest.TestCase):
         tv.activate(b"manager")
         tv.save(tv.ACTIVE, {**tv.read(tv.ACTIVE), "version": "0.1.0"})
         self.files["package/app/main.qml"] = b"newer"
+        # Use the real target manager with isolated test roots and OS stubs.
+        manager = Path(tv.__file__).read_bytes() + b"""
+import lifecycle as fixture
+for name in ('APP', 'DATA', 'INIT', 'STATE', 'WORK', 'ACTIVE', 'JOURNAL', 'PENDING',
+             'SELECTION', 'register_package', 'active', 'present', 'foreground', 'stop_services',
+             'start_services', 'stop_launcher', 'healthy', 'restore_home', 'check_platform'):
+    globals()[name] = getattr(fixture, name)
+"""
+        if rename:
+            self.files["support/shell/sound.py"] = self.files.pop("support/shell/volume.py")
+            self.files["hooks/63-tvos-suite-media"] = self.files.pop("hooks/63-tvos-suite-snoopy")
+            manager += b"""
+COPIES['shell/sound.py'] = COPIES.pop('shell/volume.py')
+SERVICES['media'] = SERVICES.pop('snoopy')
+SERVICE_HOOKS.pop('snoopy')
+SERVICE_HOOKS['media'] = '63-tvos-suite-media'
+HOOKS = (RECOVERY, *SERVICE_HOOKS.values(), '70-tvos-suite-privacy')
+"""
         m = {
             **tv.read(tv.ACTIVE),
             "version": "0.2.0",
             "build": "second",
-            "managerSha256": tv.digest(b"# test bootstrap"),
+            "managerSha256": tv.digest(manager),
             "files": {
                 k: {"sha256": tv.digest(v), "size": len(v)}
                 for k, v in self.files.items()
             },
         }
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w") as archive:
-            for name, data in self.files.items():
-                archive.writestr(name, data)
-            archive.writestr("manifest.json", json.dumps(m))
-            archive.writestr("lifecycle.py", b"# test bootstrap")
-        self.body = buf.getvalue()
+        root = self.root / "candidate"
+        tv.save(root / "appinfo.json", dict(id=tv.ID, main="app/main.qml", version=m["version"]))
+        for name, data in self.files.items():
+            if name.startswith("package/"):
+                tv.atomic(root / name.removeprefix("package/"), data)
+            elif name.startswith("hooks/"):
+                tv.atomic(root / "bootstrap" / name, data)
+        tv.save(root / "bootstrap/runtime.json", m)
+        tv.atomic(root / "bootstrap/lifecycle.py", manager)
+        package = self.root / ipk.package_name(tv.ID, m["version"])
+        ipk.repack(root, tv.ID, [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()], package)
+        self.body = package.read_bytes()
+
+        def register(tx, undo=False):
+            archive = tv.WORK / ("previous.ipk" if undo else "next.ipk")
+            expected = tx["ipk"]["previous" if undo else "sha256"]
+            self.assertEqual(ipk.file_hash(archive), expected)
+            target = tx["previous" if undo else "manifest"]
+            names = {k.removeprefix("package/") for k in target["files"] if k.startswith("package/")}
+            for path, data in ipk.contents(tv, archive, names | {"appinfo.json"}).items():
+                tv.atomic(tv.APP / path, data)
+        self.enterContext(patch.object(tv, "register_package", side_effect=register))
         self.doc = {k: m[k] for k in ("version", "build", "format", "id")}
         self.doc["files"] = {
             name: {"size": len(self.body), "sha256": tv.digest(self.body)}
-            for name in ("runtime.zip", "icons.zip", "airplay.zip")
+            for name in (package.name, "icons.zip", "airplay.zip")
         }
         key = Ed25519PrivateKey.generate()
         public = self.root / "public.pem"
@@ -84,6 +118,38 @@ class Releases(unittest.TestCase):
             mock = patch.object(updates, name, value)
             mock.start()
             self.addCleanup(mock.stop)
+
+    def test_beta_channel_only_affects_future_downloads(self):
+        self.initialize()
+        beta = dict(tag_name="v0.2.0-beta.1", prerelease=True, published_at="2026-01-02",
+                    assets=[{"name":"release.json"}])
+        releases = [beta, dict(beta, tag_name="v0.3.0", draft=True),
+                    dict(beta, tag_name="resources-v2"), dict(beta, tag_name="v0.4.0", assets=[]),
+                    dict(beta, tag_name="v0.1.0", prerelease=False)]
+        original = updates.request
+        urls = []
+
+        def request(url):
+            urls.append(url)
+            if url == updates.RELEASES:
+                return io.BytesIO(json.dumps(releases).encode())
+            if url.endswith(".ipk"):
+                updates.set_beta(tv, False)
+            return original(url)
+
+        with patch.object(updates, "request", request):
+            updates.perform(tv, {"action":"check"})
+            self.assertNotIn(updates.RELEASES, urls)
+            updates.set_beta(tv, True)
+            updates.perform(tv, {"action":"check"})
+            self.assertTrue(urls[-1].endswith("/v0.2.0-beta.1/release.json"))
+            updates.perform(tv, {"action":"auto-setting", "enabled":True})
+            self.assertTrue(updates.perform(tv, {"action":"automatic"})["queued"])
+            self.assertIn("/v0.2.0-beta.1/", urls[-1])
+            self.assertFalse((tv.DATA / "beta-updates").exists())
+            self.assertTrue(tv.read(tv.PENDING)["standby"])
+            updates.latest(tv)
+            self.assertTrue(urls[-1].endswith("/latest/download/release.json"))
 
     def test_night_boundary(self):
         stamp = updates.datetime.datetime.fromisoformat
@@ -150,12 +216,47 @@ class Releases(unittest.TestCase):
         self.initialize()
         request = {"action": "update", "version": "0.2.0", "token": "t"}
         updates.perform(tv, request)
+        self.assertEqual(tv.read(tv.ACTIVE)["version"], "0.1.0")
+        self.assertFalse(tv.read(tv.PENDING)["standby"])
+        self.assertTrue(tv.read(tv.STATE / "software.json")["queued"])
+        install = {"action": "install-update", "version": "0.2.0", "build": "second"}
+        with self.assertRaises(RuntimeError):
+            updates.perform(tv, {**install, "build": "other"})
+        updates.perform(tv, {**install, "enableAutomatic": True})
+        tv.present.assert_called_with(after_update=True)
+        self.assertTrue((tv.DATA / "automatic-updates").exists())
+        self.assertFalse((tv.STATE / "software.json").exists())
         self.assertEqual(tv.read(tv.ACTIVE)["version"], "0.2.0")
-        self.assertEqual(tv.read(tv.ACTIVE)["baseVersion"], "1")
+        self.assertEqual(tv.read(tv.ACTIVE)["baseVersion"], "0.2.0")
         self.assertEqual((tv.APP / "app/main.qml").read_bytes(), b"newer")
         tv.verify(tv.read(tv.ACTIVE))
         with self.assertRaises(RuntimeError):
             updates.perform(tv, request)
+        self.assert_user()
+
+    def test_failed_registration_trial_restores_base(self):
+        self.initialize()
+        updates.perform(tv, {"action": "update", "version": "0.2.0"})
+        tv.present.side_effect = RuntimeError("no frame")
+        with self.assertRaisesRegex(RuntimeError, "no frame"):
+            updates.perform(tv, {"action": "install-update", "version": "0.2.0", "build": "second"})
+        self.assertEqual(tv.read(tv.APP / "appinfo.json")["version"], "1")
+        self.assertEqual(tv.read(tv.ACTIVE)["version"], "0.1.0")
+        tv.verify(tv.read(tv.ACTIVE))
+        self.assert_user()
+
+    def test_queued_update_uses_destination_registry(self):
+        self.initialize(rename=True)
+        updates.perform(tv, {"action": "auto-setting", "enabled": True})
+        self.assertTrue(updates.perform(tv, {"action": "automatic"})["queued"])
+        self.assertTrue((tv.DATA / "shell/volume.py").is_file())
+        updates.perform(tv, {"action": "install-update", "version": "0.2.0", "build": "second"})
+        self.assertFalse((tv.DATA / "shell/volume.py").exists())
+        self.assertTrue((tv.DATA / "shell/sound.py").is_file())
+        self.assertFalse((tv.INIT / "63-tvos-suite-snoopy").exists())
+        self.assertTrue((tv.INIT / "63-tvos-suite-media").is_file())
+        self.assertIn("snoopy", tv.stop_services.call_args_list[-2].args[0])
+        tv.stop_services.assert_called_with(["companion"])
         self.assert_user()
 
     def test_standby(self):
@@ -221,12 +322,36 @@ class Releases(unittest.TestCase):
         tv.save(tv.STATE / "cancel.json", {"token": "stop"})
         with self.assertRaises(InterruptedError):
             updates.perform(tv, {"action": "download", "token": "stop"})
+        with self.assertRaises(InterruptedError):
+            updates.perform(tv, {"action": "update", "version": "0.2.0", "token": "stop"})
+        self.assertFalse((tv.STATE / "software.json").exists())
         self.body = self.body[:-1] + b"!"
         with self.assertRaises(RuntimeError):
             updates.perform(
                 tv, {"action": "update", "version": "0.2.0", "token": "new"}
             )
         self.assertFalse(list(self.root.glob(".suite-download-*")))
+        self.assertFalse((tv.STATE / "software.json").exists())
+        self.assert_user()
+
+    def test_manual_download_finishes_away_and_waits_for_confirmation(self):
+        self.initialize()
+        tv.foreground.return_value = "other-app"
+        request = {"action": "update", "version": "0.2.0", "token": "start"}
+        downloaded = updates.perform(tv, request)
+        self.assertTrue(downloaded["queued"])
+        self.assertEqual(downloaded, tv.read(tv.STATE / "software.json"))
+        with self.assertRaises(RuntimeError):
+            updates.perform(tv, {**downloaded, "action": "install-update"})
+        self.assertEqual(tv.read(tv.ACTIVE)["version"], "0.1.0")
+        self.assertTrue(updates.perform(tv, {"action": "check"})["queued"])
+        updates.perform(tv, {"action": "auto-setting", "enabled": True})
+        self.assertTrue(tv.read(tv.PENDING)["standby"])
+        updates.perform(tv, {"action": "auto-setting", "enabled": False})
+        self.assertFalse(tv.read(tv.PENDING)["standby"])
+        tv.foreground.return_value = tv.ID
+        updates.perform(tv, {**downloaded, "action": "install-update"})
+        self.assertFalse((tv.DATA / "automatic-updates").exists())
         self.assert_user()
 
     def test_icons(self):

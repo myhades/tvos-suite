@@ -1,11 +1,11 @@
 import QtQuick 2.9
 import QtTest 1.2
-import "../../app/home" as Launcher
+import "../../app/shell" as Launcher
 
 Item {
     id: screen
     width: 960; height: 540
-    Launcher.Home {
+    Launcher.LauncherSession {
         id: launcher
         transformOrigin: Item.TopLeft; scale: 0.5
         platform: "mac"; watchInventory: false

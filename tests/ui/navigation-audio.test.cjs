@@ -7,7 +7,7 @@ const source = fs.readFileSync(path.join(__dirname, '../../app/ui/NavigationFeed
 const events = [];
 let now = 1000;
 const ctx = vm.createContext({
-    previous: null, lastFocus: 0, route: '', menuDepth: 0, selection: 'tile0', focusX: 0.5, panWidth: 1,
+    Accessibility: {mono:false}, previous: null, lastFocus: 0, route: '', menuDepth: 0, selection: 'tile0', focusX: 0.5, panWidth: 1,
     focusCue: 'focus_change_app_icon', silent: false, Date: {now: () => now},
     foreground:true, effectsEnabled:true, screenSaverAudio:false, player: {setAudible() {}, play: (...args) => events.push(args)}
 });
@@ -80,4 +80,10 @@ ctx.applicationStep(true); ctx.applicationStep(false);
 assert.deepEqual(events.slice(beforeSilent), [['navigation_push', 1, 1], ['navigation_pop', 1, 1]]);
 ctx.effectsEnabled = false; ctx.applicationStep(true);
 assert.equal(events.length, beforeSilent + 2);
-console.log('PASS: focus spacing, gain and stereo balance, silent context menus, page navigation and focus restoration');
+ctx.Accessibility.mono = true;
+for (const cue of [icon, small, 'focus_change_large']) {
+    now += 500;
+    ctx.focusSound(cue, 0);
+    assert.deepEqual(events.at(-1), [cue, 1, 1]);
+}
+console.log('PASS: focus spacing, gain, stereo balance and mono, silent context menus, page navigation and focus restoration');

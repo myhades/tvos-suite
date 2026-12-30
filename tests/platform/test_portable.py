@@ -97,6 +97,22 @@ class Transfer(unittest.TestCase):
         self.assertEqual(data.export(tv), doc)
         self.assertEqual((tv.DATA / "screensaver/photos/family.jpg").read_bytes(), b"private")
 
+    def test_profile_photo(self):
+        folder = tv.DATA / "custom/profiles"
+        photo = folder / "山 景.jpg"
+        tv.atomic(photo, b"portrait")
+        tv.atomic(folder / "unused.jpg", b"private")
+        with self.db:
+            data.apply_setup(self.db, dict(language="en", region="US", useHome=False,
+                                           profileName="Alex", profileImage="photo:山 景.jpg"))
+        doc = data.export(tv)
+        self.assertIn("custom/profiles/山 景.jpg", doc["files"])
+        self.assertNotIn("custom/profiles/unused.jpg", doc["files"])
+        photo.unlink()
+        data.restore(tv, doc)
+        self.assertEqual(photo.read_bytes(), b"portrait")
+        self.assertEqual((folder / "unused.jpg").read_bytes(), b"private")
+
     def test_invalid_archive(self):
         doc = data.export(tv)
         doc["files"]["custom/icons/../../apps.py"] = ""
