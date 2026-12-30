@@ -27,7 +27,9 @@ def build():
     npx = shutil.which("npx.cmd" if os.name == "nt" else "npx")
     if not npx:
         raise SystemExit("Install Node.js with npm to build the IPK.")
-    with tempfile.TemporaryDirectory() as tmp:
+    scratch = ROOT / ".preview/tmp"
+    scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch, prefix="ipk-") as tmp:
         stage = Path(tmp) / "app"
         subprocess.run(
             [sys.executable, str(ROOT / "tools/release/stage.py"), str(stage)],
@@ -48,6 +50,10 @@ def build():
         )
         (ipk,) = Path(tmp).glob("*.ipk")
         fix_package_modes(ipk, dist / ipk.name)
+        subprocess.run(
+            [sys.executable, str(ROOT / "tools/release/homebrew.py"), str(dist / ipk.name)],
+            check=True,
+        )
 
 
 def fix_package_modes(source, output):
@@ -187,6 +193,9 @@ def manage(args):
         args.tv = subprocess.check_output(
             ["git", "config", "--get", "tvos-suite.tv"], cwd=ROOT, text=True
         ).strip()
+    if args.action == "install" and args.ipk:
+        return maintenance(args, folder / "ipk.py",
+                           verify_ipk(args.ipk, details=True), args.ipk)
     if args.action in ("export", "import"):
         from backup_archive import transfer
 
@@ -266,7 +275,7 @@ def manage(args):
             raise SystemExit(
                 "Use --confirm to remove tvOS Suite and its data. Exported backups and personal photos will be kept."
             )
-        return remote(args, "uninstall", erase_data=True)
+        return remote(args, "uninstall", erase_data=True, homebrew=args.homebrew)
     return remote(args, args.action)
 
 
@@ -327,7 +336,10 @@ if __name__ == "__main__":
                     action="store_true",
                     help="Queue for confirmed Active Standby",
                 )
+        if action == "install":
+            cmd.add_argument("--ipk", type=Path, help="Register a fresh local IPK through Homebrew Channel")
         if action == "uninstall":
+            cmd.add_argument("--homebrew", action="store_true", help="Use Homebrew Channel to remove the IPK")
             cmd.add_argument(
                 "--confirm",
                 action="store_true",
