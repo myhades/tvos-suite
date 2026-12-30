@@ -13,8 +13,11 @@ class Discovery:
 
     def discovery_loop(self):
         while not self.closed.is_set():
+            with self.bridge.lock:
+                self.bridge.lock.wait_for(lambda: self.closed.is_set() or self.bridge.discoverable)
+                if self.closed.is_set():
+                    return
             self.discover()
-            self.closed.wait(5)
 
     def discover(self):
         """Answer directed and multicast SSDP search for the launcher."""
@@ -29,14 +32,13 @@ class Discovery:
                 advertised = 0
                 while not self.closed.is_set():
                     with self.bridge.lock:
-                        active_port = self.bridge.port if self.bridge.enabled and self.bridge.discovery and self.bridge.network else 0
-                    if advertised != active_port or active_port and time.monotonic() >= next_announce:
-                        if advertised and advertised != active_port:
-                            self.announce(listener, advertised, "ssdp:byebye")
-                        if active_port:
+                        if not self.bridge.discoverable:
+                            break
+                        active_port = self.bridge.port
+                        if time.monotonic() >= next_announce:
                             self.announce(listener, active_port, "ssdp:alive")
-                        advertised = active_port
-                        next_announce = time.monotonic() + 60
+                            advertised = active_port
+                            next_announce = time.monotonic() + 60
                     try:
                         packet, address = listener.recvfrom(4096)
                     except socket.timeout:
@@ -57,12 +59,16 @@ class Discovery:
                         "SERVER: tvOS-Suite/1 UPnP/1.1", f"ST: {DISCOVERY_TYPE}",
                         f"USN: uuid:{self.bridge.state['id']}::{DISCOVERY_TYPE}", "", "",
                     ))
-                    listener.sendto(response.encode("ascii"), address)
+                    # Pairing may have completed while recvfrom was waiting.
+                    with self.bridge.lock:
+                        if self.bridge.discoverable:
+                            listener.sendto(response.encode("ascii"), address)
                 if advertised:
                     self.announce(listener, advertised, "ssdp:byebye")
         except OSError as error:
             if not self.closed.is_set():
                 print(f"tvOS Suite SSDP unavailable: {error}", flush=True)
+                self.closed.wait(5)
 
     def announce(self, listener, port, state):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:

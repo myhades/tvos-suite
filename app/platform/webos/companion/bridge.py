@@ -15,10 +15,9 @@ from xml.sax.saxutils import escape
 
 from .cameras import Cameras
 from .discovery import DISCOVERY_TYPE, Discovery
-from launcher_http import BridgeServer, handler
+from launcher_http import UI_PORT, BridgeServer, handler
 
 PORT = 47990
-UI_PORT = 47991
 PAIRING_SECONDS = 60
 ACTION_POLL_SECONDS = 20
 SCENE_TIMEOUT = 5
@@ -26,7 +25,7 @@ CONTACT_TIMEOUT = ACTION_POLL_SECONDS + 5
 
 
 class Bridge:
-    def __init__(self, directory, name, port=PORT, ui_port=UI_PORT, bind="0.0.0.0"):
+    def __init__(self, directory, name, port=PORT, ui_port=UI_PORT, bind="0.0.0.0", changed=lambda: None):
         self.directory = Path(directory)
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.state_path = self.directory / "device.json"
@@ -37,9 +36,12 @@ class Bridge:
             self.save()
         self.name = name
         self.bind = bind
-        self.enabled = self.state.get("enabled", True)
-        self.discovery = self.state.get("discovery", True)
-        self.port = self.state.get("port", port)
+        self.changed = changed
+        self.enabled = bool(self.state.get("token") or self.state.get("enabled", False))
+        self.device_host = "tvos-suite-" + uuid.UUID(self.state["id"]).hex[:12] + ".local"
+        self.state.pop("discovery", None)
+        self.state.pop("port", None)
+        self.port = port
         self.network = None
         self.tls = None
         self.lock = threading.Condition()
@@ -85,40 +87,32 @@ class Bridge:
             self.tls = self.tls_context()
         return BridgeServer((self.bind, port), handler(self, local=False))
 
-    def set_network(self, field, value):
-        if field not in ("enabled", "discovery", "port"):
+    def set_network(self, field, value, *, temporary=False):
+        if field != "enabled" or type(value) is not bool:
             return 400, {"error": "invalid_setting"}
-        if field == "port":
-            if type(value) is not int or not 1024 <= value <= 65535 or value == self.local_port:
-                return 400, {"error": "invalid_port"}
-        elif type(value) is not bool:
-            return 400, {"error": "invalid_setting"}
-
-        next_settings = {"enabled": self.enabled, "discovery": self.discovery, "port": self.port}
-        next_settings[field] = value
-        replacing = (next_settings["enabled"] != bool(self.network)
-                     or next_settings["enabled"] and next_settings["port"] != self.port)
+        replacing = value != bool(self.network)
         candidate = None
-        if replacing and next_settings["enabled"]:
+        if replacing and value:
             try:
-                candidate = self.prepare_network(next_settings["port"])
+                candidate = self.prepare_network(self.port)
             except (OSError, subprocess.SubprocessError):
                 return 409, {"error": "port_unavailable"}
 
         previous = self.state
-        self.state = {**previous, **next_settings}
-        if not next_settings["enabled"]:
+        self.state = {**previous, "enabled": value and not temporary}
+        if not value:
             self.state["token"] = ""
             self.state.pop("catalog", None)
         try:
-            self.save()
+            if self.state != previous:
+                self.save()
         except OSError:
             self.state = previous
             if candidate:
                 candidate.server_close()
             return 500, {"error": "save_failed"}
 
-        self.enabled, self.discovery, self.port = (next_settings[k] for k in ("enabled", "discovery", "port"))
+        self.enabled = value
         if not self.enabled:
             self.clear_session()
         if replacing:
@@ -129,6 +123,7 @@ class Bridge:
                 self.start(candidate)
             if old:
                 self.stop(old)
+            self.changed()
         return 200, {"settings": self.settings()}
 
     def clear_session(self):
@@ -155,6 +150,7 @@ class Bridge:
             self.state = previous
             return False
         self.clear_session()
+        self.changed()
         return True
 
     def remember_catalog(self, catalog, replacement=None):
@@ -169,7 +165,7 @@ class Bridge:
             for row in catalog["cameras"]]}
         if replacement or self.state.get("catalog") != cached:
             previous = self.state
-            self.state = {**previous, "catalog": cached, "token": replacement or previous["token"]}
+            self.state = {**previous, "enabled": True, "catalog": cached, "token": replacement or previous["token"]}
             try:
                 self.save()
             except OSError:
@@ -190,11 +186,12 @@ class Bridge:
             {**row, "stream": self.cameras.local_stream(row.get("stream"))}
             for row in catalog["cameras"]]}
 
+    @property
+    def discoverable(self):
+        return self.enabled and self.network is not None and not self.state.get("token")
+
     def settings(self):
-        privacy = Path("/var/lib/tvos-suite/privacy")
-        return {"enabled": self.enabled, "discovery": self.discovery, "port": self.port,
-                "systemHome": not (self.directory.parent / "shell/selection.json").exists(),
-                "privacyEnabled": (privacy / "enabled").is_file() and not (privacy / "DISABLE").exists(),
+        return {"enabled": self.enabled,
                 "connected": bool(self.state["token"] and self.network and time.monotonic() < self.connected_until),
                 "paired": bool(self.state["token"]), "listening": self.network is not None}
 
@@ -278,6 +275,8 @@ class Bridge:
             now = time.monotonic()
             if self.pairing and self.pairing["expires"] <= now:
                 self.pairing = None
+            if self.replacement and self.replacement[1] <= now:
+                self.replacement = None
             expired = [key for key, (_, until) in self.images.items() if until <= now]
             for key in expired:
                 del self.images[key]
@@ -285,7 +284,7 @@ class Bridge:
                 return self.ui(method, path, data)
             if not self.enabled or (server is not None and server is not self.network):
                 return 503, {"error": "integration_disabled"}
-            if method == "GET" and path == "/upnp.xml":
+            if method == "GET" and path == "/upnp.xml" and self.discoverable:
                 return 200, (f'<root xmlns="urn:schemas-upnp-org:device-1-0"><specVersion><major>1</major>'
                              f'<minor>0</minor></specVersion><device><deviceType>{DISCOVERY_TYPE}</deviceType>'
                              f'<friendlyName>{escape(self.name)}</friendlyName><manufacturer>tvOS Suite</manufacturer>'
@@ -355,6 +354,7 @@ class Bridge:
                     return 500, {"error": "save_failed"}
                 if replacement:
                     self.clear_session()
+                    self.changed()
                 # Only the device list survives a disconnect. Never replay old weather.
                 environment = data.get("environment")
                 if isinstance(environment, dict):
@@ -370,14 +370,13 @@ class Bridge:
                 content = data.get("content", "")
                 icon = data.get("icon", "")
                 duration = data.get("duration", 10)
-                multiline = data.get("multiline", False)
                 if (not all(isinstance(s, str) for s in (content, icon, title)) or not title.strip()
-                        or type(duration) is not int or not 1 <= duration <= 300 or not isinstance(multiline, bool)):
+                        or type(duration) is not int or not 1 <= duration <= 300):
                     return 400, {"error": "invalid_notification"}
                 self.events.append((now + duration, {
                     "type": "notification", "id": secrets.token_hex(16),
-                    "title": " ".join(title.split())[:128], "content": content.strip()[:512],
-                    "icon": icon.strip()[:80], "duration": duration, "multiline": multiline,
+                    "title": " ".join(title.split())[:128], "content": " ".join(content.split())[:512],
+                    "icon": icon.strip()[:80], "duration": duration,
                 }))
                 return 200, {}
             if method == "POST" and path in ("/v1/doorbell", "/v1/doorbell/renew"):
@@ -433,7 +432,7 @@ class Bridge:
                     "remainingMs": max(0, round((self.pairing["expires"] - time.monotonic()) * 1000)),
                 }
             return 200, {"pairing": pairing, "catalog": self.local_catalog(), "events": self.take(self.events),
-                         "settings": self.settings()}
+                         "settings": {**self.settings(), "awaitingCatalog": self.replacement is not None}}
         if method == "POST" and path == "/ui/settings":
             return self.set_network(data.get("field"), data.get("value"))
         if method == "POST" and path == "/ui/unpair":

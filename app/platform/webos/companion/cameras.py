@@ -19,15 +19,38 @@ class Cameras:
         self.lock = bridge.lock
         self.feeds = {}
         self.snapshot_cutoffs = {}
+        self.retained_ids = None
 
     def clear(self):
         self.feeds.clear()
         self.snapshot_cutoffs.clear()
+        self.retained_ids = None
         shutil.rmtree(self.bridge.directory / "camera-snapshots", ignore_errors=True)
 
     def retain(self, cameras):
         allowed = {c["stream"].get("mjpeg") for c in cameras if isinstance(c.get("stream"), dict)}
         self.feeds = {k: v for k, v in self.feeds.items() if v["url"] in allowed}
+        # A connection timeout is not a catalog change. Only evict snapshots
+        # after HA explicitly publishes the new set, including after restart.
+        ids = frozenset(c["id"] for c in cameras if isinstance(c.get("id"), str))
+        if ids == self.retained_ids:
+            return
+        for entity in self.snapshot_cutoffs.keys() - ids:
+            del self.snapshot_cutoffs[entity]
+        keep = {self.snapshot_key(entity) for entity in ids}
+        directory = self.bridge.directory / "camera-snapshots"
+        try:
+            if directory.is_dir():
+                for file in directory.iterdir():
+                    if (len(file.name) == 64 and file.name not in keep
+                            and all(ch in "0123456789abcdef" for ch in file.name)):
+                        file.unlink(missing_ok=True)
+        except OSError:
+            return  # Retry housekeeping on the next catalog, without rejecting it.
+        self.retained_ids = ids
+
+    def snapshot_key(self, entity):
+        return sha256((self.bridge.state["token"] + ":" + entity).encode()).hexdigest()
 
     def local_stream(self, stream):
         if not isinstance(stream, dict) or not stream.get("mjpeg"):
@@ -90,7 +113,7 @@ class Cameras:
         camera = next((row for row in (self.bridge.display_catalog() or {}).get("cameras", []) if row["id"] == entity), None)
         if not camera:
             return None, ""
-        key = sha256((self.bridge.state["token"] + ":" + entity).encode()).hexdigest()
+        key = self.snapshot_key(entity)
         return self.bridge.directory / "camera-snapshots" / key, camera.get("image", "")
 
     def snapshot_info(self, entity, file):
