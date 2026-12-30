@@ -1,25 +1,30 @@
-"""Signed stable releases. The catalog selects hashes, never URLs or commands."""
+"""Signed launcher releases. The catalog selects hashes, never URLs or commands."""
 
 import base64
 import ctypes as c
 import datetime
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import tempfile
 import time
+import types
 from urllib.request import urlopen
 import zipfile
 
+import ipk
 from backup_crypto import library
 
 BASE = "https://github.com/myhades/tvos-suite/releases"
+RELEASES = "https://api.github.com/repos/myhades/tvos-suite/releases?per_page=100"
 PUBLIC = Path(__file__).with_name("release.pub")
 LIMIT = 256 * 1024**2
 ICONS = "package/assets/icon-packs/"
-ACTIONS = {"check", "update", "automatic", "download", "icons", "auto-setting"}
+ACTIONS = {"check", "update", "install-update", "automatic", "download", "icons", "auto-setting"}
 
 
 def version(value):
@@ -76,9 +81,10 @@ def catalog(tv, raw):
     data = base64.b64decode(envelope["payload"], validate=True)
     verify_signature(data, base64.b64decode(envelope["signature"], validate=True))
     doc = json.loads(data)
+    doc.pop("tag", None)  # Only the validated release listing can select a tag.
     tv.require(doc["format"] == 1 and doc["id"] == tv.ID, "Wrong project")
     version(doc["version"])
-    for name in ("runtime.zip", "airplay.zip", "icons.zip"):
+    for name in (ipk.package_name(tv.ID, doc["version"]), "airplay.zip", "icons.zip"):
         entry = doc["files"][name]
         tv.require(
             type(entry["size"]) is int
@@ -97,20 +103,62 @@ def request(url):
     return response
 
 
-def latest(tv):
+def stable(tv):
     with request(BASE + "/latest/download/release.json") as response:
         return catalog(tv, response.read(65537))
 
 
-def progress(tv, token, percent):
-    tv.save(tv.STATE / "transfer.json", {"token": token, "progress": percent})
+def set_beta(tv, enabled):
+    tv.require(type(enabled) is bool, "Expected switch")
+    pref = tv.DATA / "beta-updates"
+    if enabled:
+        tv.atomic(pref, b"1")
+    else:
+        tv.remove(pref)
+    return {"beta": pref.exists()}
+
+
+def latest(tv):
+    if not (tv.DATA / "beta-updates").is_file():
+        return stable(tv)
+    # Resource releases share this feed. Only consider published launcher
+    # packages, and never follow asset URLs supplied by the list endpoint.
+    with request(RELEASES) as response:
+        releases = json.loads(response.read(4 * 1024**2))
+    candidates = []
+    for item in releases:
+        tag = item.get("tag_name", "")
+        match = re.fullmatch(r"v([0-9]+\.[0-9]+\.[0-9]+)(?:-[A-Za-z0-9.-]+)?", tag)
+        if not match or item.get("draft") or not any(
+            asset.get("name") == "release.json" for asset in item.get("assets", [])
+        ):
+            continue
+        number = match[1]
+        candidates.append((version(number), not item["prerelease"], item["published_at"], tag, number))
+    if not candidates:
+        return stable(tv)
+    _, official, _, tag, number = max(candidates)
+    if official:
+        return stable(tv)
+    with request(BASE + "/download/" + tag + "/release.json") as response:
+        doc = catalog(tv, response.read(65537))
+    tv.require(doc["version"] == number, "Release tag differs from signed version")
+    return {**doc, "tag": tag}
+
+
+def progress(tv, token, percent, software=None, eta=None):
+    status = {"token": token, "progress": percent}
+    if software:
+        tv.save(tv.STATE / "software.json", {**software, **status, "pid": os.getpid(), "eta": eta})
+    else:
+        tv.save(tv.STATE / "transfer.json", status)
 
 
 def cancelled(tv, token):
     return tv.read(tv.STATE / "cancel.json").get("token") == token
 
 
-def fetch(tv, doc, name, path, token):
+def fetch(tv, doc, name, path, token, software=None):
     item = doc["files"][name]
     size = item["size"]
     tv.require(
@@ -119,8 +167,9 @@ def fetch(tv, doc, name, path, token):
     sha = hashlib.sha256()
     count = 0
     last = -1
+    started = time.monotonic()
     with (
-        request(BASE + "/download/v" + doc["version"] + "/" + name) as response,
+        request(BASE + "/download/" + doc.get("tag", "v" + doc["version"]) + "/" + name) as response,
         path.open("xb") as out,
     ):
         while True:
@@ -135,15 +184,35 @@ def fetch(tv, doc, name, path, token):
             sha.update(chunk)
             pct = count * 99 // size
             if pct != last:
-                progress(tv, token, pct)
+                elapsed = time.monotonic() - started
+                eta = round(elapsed * (size - count) / count) if elapsed >= 1 else None
+                progress(tv, token, pct, software, eta)
                 last = pct
     tv.require(count == size and sha.hexdigest() == item["sha256"], "Damaged download")
     if cancelled(tv, token):
         raise InterruptedError
-    progress(tv, token, 100)
+    progress(tv, token, 100, software, 0)
 
 
-def stage_archive(tv, doc, path, icons, automatic):
+def release_manager(tv, manifest, source):
+    # Called only for a verified release or its private queued copy. Keep the
+    # same engine for plan, stage, immediate activation and standby activation.
+    tv.require(
+        manifest["id"] == tv.ID and tv.digest(source) == manifest["managerSha256"],
+        "Unexpected updater",
+    )
+    manager = types.ModuleType("release_lifecycle")
+    exec(compile(source, "lifecycle.py", "exec"), manager.__dict__)
+    tv.require(
+        (manager.ID, manager.APP, manager.DATA, manager.INIT, manager.STATE, manager.WORK)
+        == (tv.ID, tv.APP, tv.DATA, tv.INIT, tv.STATE, tv.WORK),
+        "Incompatible installation layout",
+    )
+    manager.check_platform()
+    return manager
+
+
+def apply_icons(tv, doc, path):
     active = tv.read(tv.ACTIVE)
     with zipfile.ZipFile(path) as z:
         names = z.namelist()
@@ -152,87 +221,96 @@ def stage_archive(tv, doc, path, icons, automatic):
             and sum(f.file_size for f in z.infolist()) <= 768 * 1024**2,
             "Unexpected archive",
         )
-        if icons:
-            tv.require(
-                ICONS + "index.json" in names
-                and all(
-                    n.startswith(ICONS)
-                    and n.endswith((".png", ".jpg", ".webp", ".json"))
-                    for n in names
-                ),
-                "Invalid icons",
-            )
-            index = json.loads(z.read(ICONS + "index.json"))
-            tv.require(
-                index["schemaVersion"] == 1 and isinstance(index["apps"], dict),
-                "Unknown icon schema",
-            )
-            files = {
-                k: v for k, v in active["files"].items() if not k.startswith(ICONS)
-            }
-            for name in names:
-                data = z.read(name)
-                files[name] = {"size": len(data), "sha256": tv.digest(data)}
-            manifest = {**active, "files": files, "iconsVersion": doc["version"]}
-        else:
-            manifest = json.loads(z.read("manifest.json"))
-            tv.require(
-                manifest["version"] == doc["version"]
-                and manifest["build"] == doc["build"]
-                and set(names)
-                == set(manifest["files"]) | {"manifest.json", "lifecycle.py"},
-                "Invalid runtime",
-            )
-            bootstrap = z.read("lifecycle.py")
-            tv.require(tv.digest(bootstrap) == manifest["managerSha256"], "Unexpected updater")
-            compile(bootstrap, "lifecycle.py", "exec")
+        tv.require(
+            ICONS + "index.json" in names
+            and all(
+                n.startswith(ICONS)
+                and n.endswith((".png", ".jpg", ".webp", ".json"))
+                for n in names
+            ),
+            "Invalid icons",
+        )
+        index = json.loads(z.read(ICONS + "index.json"))
+        tv.require(
+            index["schemaVersion"] == 1 and isinstance(index["apps"], dict),
+            "Unknown icon schema",
+        )
+        files = {
+            k: v for k, v in active["files"].items() if not k.startswith(ICONS)
+        }
+        for name in names:
+            data = z.read(name)
+            files[name] = {"size": len(data), "sha256": tv.digest(data)}
+        manifest = {**active, "files": files, "iconsVersion": doc["version"]}
         changes = tv.plan(manifest)
-        if icons:
-            tv.require(
-                all(n.startswith(ICONS) for n in changes),
-                "Repair the launcher before updating icons",
-            )
+        tv.require(all(n.startswith(ICONS) for n in changes), "Repair the launcher before updating icons")
+        names = iter(n for n in sorted(changes) if n in files)
 
         class Files:
-            def __init__(self):
-                self.names = iter(n for n in sorted(changes) if n in manifest["files"])
-
             def read(self, size):
-                return z.read(next(self.names))
+                return z.read(next(names))
 
+        tv.stage(manifest, changes, Files())
+        tx = tv.prepare()
+        tx.update(services=[n for n in tv.SERVICES if tv.active(n)], selected=tv.SELECTION.exists())
+        tv.save(tv.JOURNAL, tx)
         try:
-            tv.stage(manifest, changes, Files(), standby=automatic)
-            if icons:
-                tx = tv.prepare()
-                tx.update(
-                    services=[n for n in tv.SERVICES if tv.active(n)],
-                    selected=tv.SELECTION.exists(),
-                )
-                tv.save(tv.JOURNAL, tx)
-                try:
-                    tv.apply(tx)
-                    tv.save(tv.ACTIVE, tx["manifest"])
-                except BaseException:
-                    tv.rollback(tx)
-                    tv.remove(tv.JOURNAL)
-                    raise
-                tv.remove(tv.JOURNAL)
-                tv.cleanup()
-                return {"icons": True}
-            if automatic:
-                tv.save(tv.PENDING, {**tv.read(tv.PENDING), "automatic": True})
-                tv.atomic(tv.STATE / "next.py", bootstrap)
-                return {"queued": True}
-            tv.require(tv.foreground() == tv.ID, "Launcher is no longer active")
-            return tv.activate(bootstrap)
+            tv.apply(tx)
+            tv.save(tv.ACTIVE, tx["manifest"])
         except BaseException:
-            if (
-                not tv.JOURNAL.exists()
-                and tv.WORK.exists()
-                and (tv.WORK / ".owner").is_file()
-            ):
-                tv.cleanup()
+            tv.rollback(tx)
+            tv.remove(tv.JOURNAL)
             raise
+        tv.remove(tv.JOURNAL)
+        tv.cleanup()
+        return {"icons": True}
+
+
+def stage_archive(tv, doc, path, icons, automatic):
+    try:
+        if icons:
+            return apply_icons(tv, doc, path)
+        expected = doc["files"][ipk.package_name(tv.ID, doc["version"])]
+        tv.require(path.stat().st_size == expected["size"] and ipk.file_hash(path) == expected["sha256"],
+                   "IPK differs from signed release")
+        meta = ipk.contents(tv, path, {"appinfo.json", "bootstrap/runtime.json", "bootstrap/lifecycle.py"})
+        manifest = json.loads(meta["bootstrap/runtime.json"])
+        info = json.loads(meta["appinfo.json"])
+        tv.require(info["id"] == tv.ID and info["main"] == "app/main.qml"
+                   and info["version"] == manifest["version"] == doc["version"]
+                   and manifest["build"] == doc["build"], "Unexpected IPK")
+        bootstrap = meta["bootstrap/lifecycle.py"]
+        tv = release_manager(tv, manifest, bootstrap)
+        changes = tv.plan(manifest)
+        # Only service hooks and helper copies live outside SAM's package.
+        sources = []
+        for name in sorted(changes):
+            if name in manifest["files"] and not name.startswith("package/"):
+                group, sub = name.split("/", 1)
+                sources.append("bootstrap/" + name if group == "hooks" else "app/" + tv.COPIES[sub])
+        payload = ipk.contents(tv, path, set(sources)) if sources else {}
+        sources = iter(sources)
+
+        class Helpers:
+            def read(self, size):
+                return payload[next(sources)]
+
+        tv.stage(manifest, changes, Helpers(), standby=automatic,
+                 package=(path, expected["sha256"], Path(ipk.__file__).read_bytes(), bootstrap))
+        # A manual download also survives leaving Settings or suspending the card.
+        # Only the standby worker or an explicit install may activate it.
+        pending = tv.read(tv.PENDING)
+        if not automatic:
+            tv.atomic(tv.STATE / "next.py", bootstrap)
+        enabled = (tv.DATA / "automatic-updates").exists()
+        tv.save(tv.PENDING, {**pending, "software": True, "standby": enabled})
+        ready = {"queued": True, "version": doc["version"], "build": doc["build"], "automatic": enabled}
+        tv.save(tv.STATE / "software.json", ready)
+        return ready
+    except BaseException:
+        if not tv.JOURNAL.exists() and tv.WORK.exists() and (tv.WORK / ".owner").is_file():
+            tv.cleanup()
+        raise
 
 
 def last_check(tv):
@@ -252,6 +330,17 @@ def perform(tv, req):
     active = tv.read(tv.ACTIVE)
     pref = tv.DATA / "automatic-updates"
     pending = tv.read(tv.PENDING)
+    if op == "install-update":
+        tv.require(pending.get("software") and not tv.JOURNAL.exists(), "No downloaded update")
+        manifest = pending["manifest"]
+        tv.require((req.get("version"), req.get("build")) == (manifest["version"], manifest["build"]),
+                   "Update changed")
+        tv.require(tv.foreground() == tv.ID, "Launcher is no longer active")
+        source = (tv.STATE / "next.py").read_bytes()
+        manager = release_manager(tv, manifest, source)
+        if req.get("enableAutomatic") is True:
+            tv.atomic(pref, b"1")
+        return manager.activate(source)
     if op == "auto-setting":
         tv.require(type(req["enabled"]) is bool, "Expected switch")
         if req["enabled"]:
@@ -260,6 +349,10 @@ def perform(tv, req):
             tv.remove(pref)
             if pending.get("automatic"):
                 tv.cleanup()
+                pending = {}
+        if pending.get("software"):
+            tv.save(tv.PENDING, {**pending, "standby": pref.exists()})
+            tv.save(tv.STATE / "software.json", {**tv.read(tv.STATE / "software.json"), "automatic": pref.exists()})
         return {"automatic": pref.exists()}
     tv.require(active and not tv.JOURNAL.exists(), "No stable installation")
     automatic = op == "automatic"
@@ -273,25 +366,15 @@ def perform(tv, req):
             return {}
         # Consume this night's attempt even if DNS, verification or download fails.
         tv.save(last, {**previous, "night": tonight})
-    if op in ("check", "update") and pending.get("automatic"):
-        if op == "check":
-            return {
-                "version": pending["manifest"]["version"],
-                "build": pending["manifest"]["build"],
-                "lastCheck": last_check(tv),
-                "queued": True,
-            }
-        tv.require(
-            req.get("version") == pending["manifest"]["version"], "Update changed"
-        )
-        tv.require(tv.foreground() == tv.ID, "Launcher is no longer active")
-        return tv.activate((tv.STATE / "next.py").read_bytes())
+    if op in ("check", "update") and pending.get("software"):
+        return {"version": pending["manifest"]["version"], "build": pending["manifest"]["build"],
+                "lastCheck": last_check(tv), "automatic": pref.exists(), "queued": True}
     tv.require(not pending or op in ("check", "download"), "Deployment pending")
-    token = req.get("token", "automatic")
-    progress(tv, token, 0)
-    doc = latest(tv)
+    token = req.get("token") or secrets.token_hex(16)
+    doc = latest(tv) if op in ("check", "automatic", "update") else stable(tv)
     release = version(doc["version"])
-    tv.save(tv.STATE / "airplay-release.json", doc["files"]["airplay.zip"])
+    if "tag" not in doc:
+        tv.save(tv.STATE / "airplay-release.json", doc["files"]["airplay.zip"])
     current = version(active["version"])
     if automatic or op == "check":
         # The displayed check time is independent of the automatic retry schedule.
@@ -317,11 +400,21 @@ def perform(tv, req):
             release >= version(active.get("iconsVersion", active["version"])),
             "Older icons",
         )
-    name = {"icons": "icons.zip", "download": "airplay.zip"}.get(op, "runtime.zip")
+    name = {"icons": "icons.zip", "download": "airplay.zip"}.get(op, ipk.package_name(tv.ID, doc["version"]))
     with tempfile.TemporaryDirectory(
         dir=tv.WORK.parent, prefix=".suite-download-"
     ) as directory:
         path = Path(directory) / name
+        if op in ("update", "automatic"):
+            software = {"version": doc["version"], "build": doc["build"], "automatic": pref.exists()}
+            progress(tv, token, 0, software)
+            try:
+                fetch(tv, doc, name, path, token, software)
+                return stage_archive(tv, doc, path, False, automatic)
+            except BaseException:
+                tv.remove(tv.STATE / "software.json")
+                raise
+        progress(tv, token, 0)
         fetch(tv, doc, name, path, token)
         if op == "download":
             import airplay_manager

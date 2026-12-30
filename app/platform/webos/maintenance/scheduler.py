@@ -8,12 +8,21 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from luna import POWER, SAM, STATUS, Subscriptions
+from luna import POWER, SAM, Subscriptions
 
 DATA = Path("/var/lib/tvos-suite")
 STATE = DATA / "lifecycle"
-APP = "com.myhades.tvossuite"
+APP = "io.github.myhades.tvossuite"
 FOREGROUND = SAM + "getForegroundAppInfo"
+APPS = SAM + "listApps"
+
+
+def suite_removed(reply):
+    # The initial snapshot and updateCompleted are not removal requests.
+    return (reply.get("returnValue") is True
+            and reply.get("change") == "removed"
+            and reply.get("changeReason") == "appUninstalled"
+            and isinstance(reply.get("app"), dict) and reply["app"].get("id") == APP)
 
 
 def update_task(script, action):
@@ -63,6 +72,7 @@ def run():
     journal = STATE / "transaction.json"
     with selectors.DefaultSelector() as selector, Subscriptions(selector) as bus:
         bus.add(POWER)
+        bus.add(APPS)
         # Activation restarts this unit. Watch for the first actual foreground
         # presentation even if LG Home owns the remote and Shell is absent.
         if journal.exists():
@@ -71,6 +81,10 @@ def run():
             for name, reply in bus.events(max(0, check.due - time.monotonic())):
                 if not reply:
                     previous = None if name == POWER else previous
+                elif name == APPS and suite_removed(reply):
+                    # The IPK is gone and cleanup will stop this service. Run
+                    # from the independent manager in its own systemd unit.
+                    update_task("transaction.py" if journal.exists() else "recover.py", "external-remove")
                 elif name == POWER:
                     state = reply.get("state")
                     if (
@@ -88,7 +102,6 @@ def run():
                     update_task("transaction.py", "confirm-trial")
             if FOREGROUND in bus.requests and not journal.exists():
                 bus.remove(FOREGROUND)
-                bus.remove(STATUS)
             check.tick(time.monotonic())
 
 
