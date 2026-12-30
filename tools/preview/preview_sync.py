@@ -8,14 +8,11 @@ import re
 import shutil
 import subprocess
 import tarfile
-import tempfile
 import time
 from urllib.request import urlopen
 import uuid
+from preview_paths import CACHE, ROOT, staged_output, temporary_workspace
 from preview_shelf_cache import cache_feed, snapshot_feed
-
-ROOT = Path(__file__).resolve().parents[2]
-CACHE = ROOT / ".preview"
 
 
 def cache_image(url):
@@ -28,20 +25,14 @@ def cache_image(url):
     dest.parent.mkdir(parents=True, exist_ok=True)
     for attempt in range(3):
         try:
-            with urlopen(url, timeout=35) as src, tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as out:
-                temp = Path(out.name)
-                try:
+            with urlopen(url, timeout=35) as src, staged_output(dest) as staged:
+                with staged.open("wb") as out:
                     if not src.headers.get_content_type().startswith("image/"):
                         raise ValueError("Expected a TMDB image")
                     shutil.copyfileobj(src, out)
                     length = src.headers.get("Content-Length")
                     if not out.tell() or (length and out.tell() != int(length)):
                         raise IOError("Incomplete image")
-                except BaseException:
-                    out.close()
-                    temp.unlink(missing_ok=True)
-                    raise
-            os.replace(temp, dest)
             return dest.relative_to(CACHE).as_posix()
         except OSError:
             if attempt == 2:
@@ -53,7 +44,7 @@ def sync(host, identity):
     snapshots = CACHE / "snapshots"
     snapshots.mkdir(parents=True, exist_ok=True)
     name = uuid.uuid4().hex
-    with tempfile.TemporaryDirectory(dir=CACHE) as temp:
+    with temporary_workspace("snapshot") as temp:
         stage = Path(temp)
         archive = stage / "assets.tar.gz"
         with archive.open("wb") as out:

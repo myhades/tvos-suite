@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import "../../app/ui"
 import TvosSuite.Preview 1.0
 
 Loader {
@@ -12,7 +13,7 @@ Loader {
             readonly property string environment: view.saver ? view.saver.environment : "{}"
             readonly property bool audible: !!view.saver && view.saver.soundEnabled
             onAudibleChanged: setSound(audible)
-            Component.onCompleted: start(view.saver.snoopy, view.saver.silentSession ? 0 : view.saver.sceneVolume, JSON.parse(environment))
+            Component.onCompleted: start(view.saver.snoopy, view.saver.silentSession ? 0 : view.saver.sceneVolume, JSON.parse(environment), view.saver.opening, Accessibility.mono)
             onEnvironmentChanged: updateEnvironment(JSON.parse(environment))
             Component.onDestruction: close()
             onFailed: { console.warn('Scene playback:', arguments[0]); if (view.saver) view.saver.stop(); }

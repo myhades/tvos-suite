@@ -7,7 +7,9 @@ from PyQt5.QtCore import QBuffer, QCoreApplication, QElapsedTimer, QIODevice, QS
 from PyQt5.QtNetwork import QLocalServer, QLocalSocket
 from PyQt5.QtQuick import QQuickItem
 
-ADDRESS = Path(__file__).resolve().parents[2] / ".preview" / "capture-address"
+from preview_paths import CACHE, SCRATCH
+
+ADDRESS = CACHE / "capture-address"
 TIMEOUT_MS = 15000
 
 
@@ -76,7 +78,10 @@ def capture(path):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: preview_capture.py output.png")
+    if len(sys.argv) > 2:
+        raise SystemExit("Usage: preview_capture.py [output.png]")
+    target = Path(sys.argv[1]) if len(sys.argv) == 2 else SCRATCH / "capture.png"
+    target.parent.mkdir(parents=True, exist_ok=True)
     app = QCoreApplication(sys.argv)
-    capture(Path(sys.argv[1]))
+    capture(target)
+    print(target)

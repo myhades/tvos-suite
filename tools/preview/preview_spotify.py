@@ -10,14 +10,14 @@ from pathlib import Path
 import secrets
 import subprocess
 import sys
-import tempfile
 import time
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
 import webbrowser
 
-from preview_shelf_cache import CACHE, ROOT, cache_feed
+from preview_paths import CACHE, ROOT, temporary_workspace
+from preview_shelf_cache import cache_feed
 
 sys.path.insert(0, str(ROOT / "app/shelf"))
 from providers import http_json
@@ -106,7 +106,7 @@ def preview_document(feed):
     doc = json.loads(base.read_text("utf-8")) if base.is_file() else {"version": 1, "apps": {}}
     directory = CACHE / "spotify"
     directory.mkdir(mode=0o700, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=directory) as temp:
+    with temporary_workspace("spotify") as temp:
         cache_feed({"version": 1, "apps": {APP: feed}}, Path(temp))
         doc["apps"][APP] = feed
         payload = json.dumps(doc, ensure_ascii=False).encode("utf-8")

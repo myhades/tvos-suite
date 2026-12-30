@@ -16,13 +16,18 @@ class NavigationSounds(QObject):
         self.closing = threading.Event()
         self.audible = threading.Event()
         self.audible.set()
+        self.mono = False
         self.worker = threading.Thread(target=self._run, args=(directory,), daemon=True)
         self.worker.start()
+
+    @pyqtSlot(bool)
+    def setMono(self, mono):
+        self.mono = mono
 
     @pyqtSlot(str, float, float)
     def play(self, cue, left, right):
         try:
-            self.requests.put_nowait((time.monotonic(), cue, left, right))
+            self.requests.put_nowait((time.monotonic(), ("mono/" if self.mono and cue else "") + cue, left, right))
         except queue.Full:
             pass
 
@@ -55,6 +60,7 @@ class NavigationSounds(QObject):
         from pygame import mixer, error
 
         paths = {path.stem: path for path in directory.glob("*.wav")}
+        paths.update({"mono/" + path.stem: path for path in (directory / "mono").glob("*.wav")})
         samples = {}
         retry_at = 0
         reported_failure = False
@@ -90,7 +96,7 @@ class NavigationSounds(QObject):
                     continue
                 if not self.audible.is_set() or cue not in samples or time.monotonic() - started > 0.09:
                     continue
-                pool = channels[6:] if cue.startswith("navigation_") else channels[:6]
+                pool = channels[6:] if cue.rsplit("/", 1)[-1].startswith("navigation_") else channels[:6]
                 try:
                     for channel in pool:
                         if not channel.get_busy():

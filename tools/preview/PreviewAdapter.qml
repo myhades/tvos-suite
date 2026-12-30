@@ -8,6 +8,10 @@ Item {
     property var cameraStream
     property var readIcons
     property bool privacy: false
+    property bool automatic: false
+    readonly property bool chooserSelected: Qt.application.arguments.indexOf("--home-chooser-selected") >= 0
+    readonly property bool homeChooser: chooserSelected || Qt.application.arguments.indexOf("--home-chooser") >= 0
+    property bool useHome: true
 
     function togglePrivacy() { save.start(); }
     Timer {

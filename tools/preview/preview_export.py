@@ -9,7 +9,7 @@ import sys
 import tarfile
 
 ROOT = Path("/var/lib/tvos-suite")
-APP_ID = "com.myhades.tvossuite"
+APP_ID = "io.github.myhades.tvossuite"
 
 
 def settings(service, payload):
