@@ -75,13 +75,14 @@ Item {
     signal reorderRequested(string memberId, string targetId)
 
     readonly property bool previewReady: {
-        if (slots.count < Math.min(members.length, capacity)) return false;
+        if (slots.instantiated < Math.min(members.length, capacity)) return false;
         for (var i=0; i<Math.min(members.length,capacity); ++i) {
             var memberTile=tileAt(i);
             if (!memberTile || !memberTile.artReady) return false;
         }
         return true;
     }
+    function hoverItem() { return selected<0 ? titlePill : tileAt(selected); }
     function tileAt(index) {
         var slot = slots.itemAt(index);
         return slot ? slot.item : null;
@@ -231,38 +232,38 @@ Item {
     }
     Loader {
         id: frost
-        parent: stage
+        parent: stage; z: -2
         anchors.fill: parent; active: grid.blocking
-        visible: false
-        sourceComponent: MaterialBlur {
-            id: folderBlur
-            scene: grid.backgroundItem
-            readonly property alias detailTexture: detailPass
-            BlurPass {
-                id: detailPass; up: true; inputTexture: folderBlur.coarseTexture
-                textureSize: folderBlur.level(8); spread: folderBlur.spread
+        // The mixer and both samplers must have the same lifetime. Otherwise
+        // closing a folder detaches its textures from a still-live shader.
+        sourceComponent: ShaderEffect {
+            MaterialBlur {
+                id: folderBlur
+                anchors.fill: parent; visible: false
+                scene: grid.backgroundItem
+                BlurPass {
+                    id: detailPass; up: true; inputTexture: folderBlur.coarseTexture
+                    textureSize: folderBlur.level(8); spread: folderBlur.spread
+                }
             }
+            visible: opacity > 0
+            // Lose the letter strokes early, then broaden and tint the blur with the panel's travel.
+            opacity: Math.max(motion.coverage, grid.expansion)
+            property real finish: opacity > 0 ? grid.expansion / opacity : 0
+            property variant detail: detailPass
+            property variant full: folderBlur.texture
+            fragmentShader: "
+                varying highp vec2 qt_TexCoord0;
+                uniform sampler2D detail;
+                uniform sampler2D full;
+                uniform lowp float finish;
+                uniform lowp float qt_Opacity;
+                void main() {
+                    lowp vec4 color = texture2D(full, qt_TexCoord0);
+                    if (finish < 1.0) color = mix(texture2D(detail, qt_TexCoord0), color, finish);
+                    gl_FragColor = color * qt_Opacity;
+                }"
         }
-    }
-    ShaderEffect {
-        parent: stage; z: -2; anchors.fill: parent
-        visible: !!frost.item && opacity > 0
-        // Lose the letter strokes early, then broaden and tint the blur with the panel's travel.
-        opacity: Math.max(motion.coverage, grid.expansion)
-        property real finish: opacity > 0 ? grid.expansion / opacity : 0
-        property variant detail: frost.item ? frost.item.detailTexture : null
-        property variant full: frost.item ? frost.item.texture : null
-        fragmentShader: "
-            varying highp vec2 qt_TexCoord0;
-            uniform sampler2D detail;
-            uniform sampler2D full;
-            uniform lowp float finish;
-            uniform lowp float qt_Opacity;
-            void main() {
-                lowp vec4 color = texture2D(full, qt_TexCoord0);
-                if (finish < 1.0) color = mix(texture2D(detail, qt_TexCoord0), color, finish);
-                gl_FragColor = color * qt_Opacity;
-            }"
     }
     Rectangle { parent: stage; z: -1; anchors.fill: parent; color: 'black'; opacity: 0.24 * menuShade.progress }
     MouseArea {
@@ -278,51 +279,55 @@ Item {
         width: Layout.between(Layout.tileWidth * grid.startScale, openWidth, grid.expansion)
         height: Layout.between(Layout.tileHeight * grid.startScale, openHeight, grid.expansion)
         radius: Layout.between(28 * grid.startScale, 42, grid.expansion)
-        color: Qt.rgba(Styles.folder.panelTone, Styles.folder.panelTone, Styles.folder.panelTone, Styles.folder.panelOpacity * grid.expansion)
+        color: Qt.rgba(Styles.folder.panelTone, Styles.folder.panelTone, Styles.folder.panelTone, (Accessibility.opaque ? 1 : Accessibility.contrast ? .66 : Styles.folder.panelOpacity) * grid.expansion)
         antialiasing: true
         x: (grid.blocking ? Layout.between(grid.origin.x, stage.width / 2, grid.expansion) : stage.width / 2) - width / 2
         y: (grid.blocking ? Layout.between(grid.origin.y, stage.height / 2, grid.expansion) : stage.height / 2) - height / 2
         MouseArea { anchors.fill: parent }
-        ShaderEffect {
+        // Deep folders outlive the shared blur pass when returning to the Dock.
+        // Release their sampler with its texture, even while the tile is offscreen.
+        Loader {
             anchors.fill: parent
-            visible: !!grid.thumbnailBackdrop && opacity > 0
+            active: !!grid.thumbnailBackdrop
             opacity: 1 - grid.expansion
-            property variant backdrop: grid.thumbnailBackdrop
-            property size sceneSize: grid.backdropSize
-            property size px: Qt.size(width, height)
-            property point center: grid.blocking ? Qt.point(panel.x + width / 2, panel.y + height / 2)
-                : grid.homeTile ? Qt.point(grid.homeTile.x + grid.homeTile.width / 2, grid.homeTile.y + grid.homeTile.height / 2) : Qt.point(0, 0)
-            property real tileScale: !grid.blocking && grid.homeTile ? grid.homeTile.scale : 1
-            property real corner: panel.radius
-            property real tint: Styles.folder.tileLift + Styles.folder.focusLift * grid.homeLight
-            readonly property real tileAlpha: Styles.folder.tileOpacity
-            fragmentShader: "
-                varying highp vec2 qt_TexCoord0;
-                uniform sampler2D backdrop;
-                uniform highp vec2 sceneSize;
-                uniform highp vec2 px;
-                uniform highp vec2 center;
-                uniform highp float tileScale;
-                uniform highp float corner;
-                uniform lowp float tint;
-                uniform lowp float tileAlpha;
-                uniform lowp float qt_Opacity;
-                void main() {
-                    highp vec2 p = (qt_TexCoord0 - 0.5) * px;
-                    highp vec2 q = abs(p) - (px * 0.5 - corner);
-                    highp float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner;
-                    lowp vec3 base = texture2D(backdrop, (center + tileScale*p) / sceneSize).rgb;
-                    lowp vec3 glass = mix(base, vec3(1.0), tint);
-                    lowp float a = tileAlpha * clamp(0.5 - d, 0.0, 1.0) * qt_Opacity;
-                    gl_FragColor = vec4(glass * a, a);
-                }"
+            sourceComponent: ShaderEffect {
+                property variant backdrop: grid.thumbnailBackdrop
+                property size sceneSize: grid.backdropSize
+                property size px: Qt.size(width, height)
+                property point center: grid.blocking ? Qt.point(panel.x + width / 2, panel.y + height / 2)
+                    : grid.homeTile ? Qt.point(grid.homeTile.x + grid.homeTile.width / 2, grid.homeTile.y + grid.homeTile.height / 2) : Qt.point(0, 0)
+                property real tileScale: !grid.blocking && grid.homeTile ? grid.homeTile.scale : 1
+                property real corner: panel.radius
+                property real tint: Styles.folder.tileLift + Styles.folder.focusLift * grid.homeLight
+                readonly property real tileAlpha: Styles.folder.tileOpacity
+                fragmentShader: "
+                    varying highp vec2 qt_TexCoord0;
+                    uniform sampler2D backdrop;
+                    uniform highp vec2 sceneSize;
+                    uniform highp vec2 px;
+                    uniform highp vec2 center;
+                    uniform highp float tileScale;
+                    uniform highp float corner;
+                    uniform lowp float tint;
+                    uniform lowp float tileAlpha;
+                    uniform lowp float qt_Opacity;
+                    void main() {
+                        highp vec2 p = (qt_TexCoord0 - 0.5) * px;
+                        highp vec2 q = abs(p) - (px * 0.5 - corner);
+                        highp float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - corner;
+                        lowp vec3 base = texture2D(backdrop, (center + tileScale*p) / sceneSize).rgb;
+                        lowp vec3 glass = mix(base, vec3(1.0), tint);
+                        lowp float a = tileAlpha * clamp(0.5 - d, 0.0, 1.0) * qt_Opacity;
+                        gl_FragColor = vec4(glass * a, a);
+                    }"
+            }
         }
         Loader {
             id: panelRim
             anchors.fill: parent; active: grid.glassEdges && !!frost.item && grid.expansion > 0
             opacity: grid.expansion
             sourceComponent: GlassRim {
-                backdrop: frost.item ? frost.item.texture : null
+                backdrop: frost.item ? frost.item.full : null
                 sceneSize: Qt.size(stage.width, stage.height); origin: Qt.point(panel.x, panel.y)
                 corner: panel.radius; fill: panel.color
             }
@@ -339,13 +344,13 @@ Item {
             scale: 1 + 0.021 * titleLight.value
             radius: height / 2; antialiasing: true
             readonly property real tone: Styles.folderTitle.tone + Styles.folderTitle.focusGain * titleLight.value
-            color: Qt.rgba(tone, tone, tone, Styles.folderTitle.opacity + Styles.folderTitle.focusOpacityGain * titleLight.value)
+            color: Qt.rgba(tone, tone, tone, Accessibility.opaque ? 1 : Styles.folderTitle.opacity + Styles.folderTitle.focusOpacityGain * titleLight.value)
             opacity: grid.expansion
             visible: grid.blocking && opacity > 0
             Loader {
                 anchors.fill: parent; active: panelRim.active
                 sourceComponent: GlassRim {
-                    backdrop: frost.item ? frost.item.texture : null
+                    backdrop: frost.item ? frost.item.full : null
                     sceneSize: Qt.size(stage.width, stage.height); surfaceScale: titlePill.scale
                     origin: Qt.point(titlePill.x + width * (1 - surfaceScale) / 2,
                                      titlePill.y + height * (1 - surfaceScale) / 2)
@@ -356,7 +361,7 @@ Item {
                 id: heading; anchors.centerIn: parent; width: Math.min(980, implicitWidth)
                 text: grid.folder ? grid.folder.name : ''; elide: Text.ElideRight
                 color: Qt.rgba(0.95 - 0.84 * titleLight.value, 0.96 - 0.81 * titleLight.value, 0.98 - 0.78 * titleLight.value, 1)
-                font.weight: Font.Bold; font.pixelSize: 49
+                font: Style.face(49, Font.Bold)
             }
             MouseArea {
                 anchors.fill: parent; enabled: grid.canNavigate && !grid.editing && !grid.inputBlocked
@@ -390,6 +395,11 @@ Item {
                 width: viewport.width * grid.pageCount; height: viewport.height
                 Repeater {
                     id: slots
+                    // During Welcome, count can already match the model while
+                    // itemAt() is still null. Observe delegate creation as well.
+                    property int instantiated: 0
+                    onItemAdded: ++instantiated
+                    onItemRemoved: --instantiated
                     model: slotModel
                     delegate: Loader {
                         id: slot

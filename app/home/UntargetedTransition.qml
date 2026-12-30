@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import "../ui"
 import "HomeMotion.js" as Motion
 
 // Full-screen app handoff. The caller supplies the page and transforms the
@@ -15,11 +16,10 @@ Item {
     readonly property int closingDuration: Motion.untargetedHome.duration
     readonly property real pageInk: opening ? Motion.sample(Motion.entryPageInk, elapsed) :
         closing ? (interruptedEntry ? interruptedEntry.pageInk : 1) * (1-Motion.sample(Motion.untargetedFade, elapsed)) : 1
-    readonly property real pageScale: opening ? .64 + .36 * Motion.sample(Motion.entryPageZoom, elapsed) :
+    readonly property real pageScale: Accessibility.reduced ? 1 : opening ? .64 + .36 * Motion.sample(Motion.entryPageZoom, elapsed) :
         closing ? (interruptedEntry ? interruptedEntry.pageScale : 1) * (1-.22*Motion.sample(Motion.untargetedPage, elapsed)) : 1
-    readonly property real backdropScale: opening ? 1 + .20 * Motion.sample(Motion.entryHomeZoom, elapsed) :
-        closing ? 1 + (interruptedEntry ? interruptedEntry.backdropScale - 1 : .30) *
-            (1-Motion.sample(Motion.untargetedHome, elapsed)) : 1
+    readonly property real backdropScale: Accessibility.reduced ? 1 : opening ? 1 + .20 * Motion.sample(Motion.entryHomeZoom, elapsed) :
+        closing ? Motion.returnScale(elapsed, interruptedEntry ? interruptedEntry.backdropScale : undefined) : 1
     readonly property real backdropLight: opening ? 1-Motion.sample(Motion.entryHomeDim, elapsed) :
         closing ? 1 - (interruptedEntry ? 1-interruptedEntry.backdropLight : .32) *
             (1-Motion.sample(Motion.untargetedFade, elapsed)) : 1

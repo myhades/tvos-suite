@@ -15,7 +15,7 @@ Item {
     property Item originTile: null
     readonly property bool posterTarget: !!originTile && !!originTile.posterKey
     property var posterReturn: null
-    readonly property Item hiddenTile: drawsCard && !untargeted ? originTile : null
+    readonly property Item hiddenTile: !Accessibility.reduced && drawsCard && !untargeted ? originTile : null
     property var app: null
     property rect origin: Qt.rect(0, 0, 0, 0)
     property string phase: "idle"
@@ -35,7 +35,10 @@ Item {
     property bool resumeFrame: false
     readonly property bool moving: phase === "opening" || phase === "closing"
     readonly property bool covered: phase === "covered" || phase === "pending"
-    readonly property bool drawsCard: moving || covered || phase === "failed" || phase === "returnPending"
+    // Read phase once. During opening -> pending, moving and covered can
+    // notify in different orders and briefly unload the active card.
+    readonly property bool drawsCard: phase === "opening" || phase === "closing" ||
+        phase === "covered" || phase === "pending" || phase === "failed" || phase === "returnPending"
 
     function suspendLocalDestination() {
         if (phase === 'inside')
@@ -200,8 +203,9 @@ Item {
     }
     MotionClock {
         id: clock
-        // A slow first swap must not consume the steep part of the closing curve.
-        maxStep: motion.phase === "closing" && !motion.untargeted ? 28 : 0
+        // The first allocation of the card and blur textures can stall either
+        // direction. Don't skip the steep part of the curve after a slow swap.
+        maxStep: motion.moving ? (motion.untargeted ? 40 : 28) : 0
         onFinished: motion.complete()
     }
     // A successful Luna reply may still leave Home in the foreground.

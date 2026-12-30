@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import QtGraphicalEffects 1.0
 import "../design/materials"
 import "../ui"
 import "../design/focus"
@@ -28,6 +29,7 @@ Item {
     NumberAnimation { id: appear; target: tile; property: "arrival"; from: 0; to: 1; duration: 210; easing.type: Easing.OutQuad }
     readonly property alias transitionArtwork: art
     property Component folderContent
+    property bool incubateFolder: false
     readonly property bool artReady: !!app.id && (app.folder ? !!folderView && folderView.previewReady : artwork.ready)
     readonly property Item folderView: folderLoader.item
 
@@ -43,13 +45,15 @@ Item {
             x: tile.wiggling ? -0.81 * Math.cos(tile.phase) + 0.40 * Math.cos(2 * tile.phase) : 0
             y: tile.wiggling ? -0.39 * Math.sin(tile.phase) - 0.43 * Math.cos(tile.phase) - 0.80 * Math.cos(2 * tile.phase) : 0
         },
-        Translate { id: liftTransform; y: tile.focused ? tile.lift : 0; Behavior on y { NumberAnimation { duration: 250 } } }
+        Translate { id: liftTransform; y: tile.focused && !Accessibility.reduced ? tile.lift : 0; Behavior on y { NumberAnimation { duration: 250 } } }
     ]
     // One owner for scale. Retarget from the value currently on screen, including mid-flight reversals.
     readonly property bool compressing: holding && (!app.folder || (folderView && folderView.heldOnHome))
     readonly property string pose: menuSelected ? "menu" : compressing ? "held" : pressed ? "pressed" : focused ? "focus" : "rest"
-    readonly property real focusScale: 1.224
+    readonly property real focusScale: Accessibility.reduced ? 1.035 : FocusMotion.tileFocusScale
+    onFocusScaleChanged: if (poseReady) { resize.stop(); focusMotion.stop(); scale = poseScale(); }
     function poseScale() {
+        if (Accessibility.reduced) return pose === "rest" ? 1 : focusScale;
         switch (pose) {
         case "menu": return 1.188;
         case "held": return 1.109;
@@ -68,6 +72,7 @@ Item {
         if (pose === "held") heldLight = scaleLight;
         resize.stop();
         focusMotion.stop();
+        if (Accessibility.reduced) { scale = poseScale(); return; }
         if (pose === "focus" || pose === "rest") {
             focusMotion.startScale = scale;
             focusMotion.startedAt = Date.now();
@@ -109,7 +114,7 @@ Item {
     }
 
     // Centre travel and roll have different phases. The second harmonic bends the return path.
-    readonly property bool wiggling: editing && focused
+    readonly property bool wiggling: editing && focused && !Accessibility.reduced
     property real phase: 0
     rotation: wiggling ? 1.31 * Math.sin(phase) - 0.14 * Math.sin(3 * phase) : 0
     onWigglingChanged: {
@@ -127,7 +132,7 @@ Item {
     property real heldLight: 1
     readonly property real focusLight: menuSelected || suppressLabel ? 0 : holding ? heldLight : scaleLight
 
-    // Use the icon's average colour for the outer halo.
+    // Sample a small copy of the artwork for the coloured halo.
     ShaderEffectSource {
         id: glowSrc
         sourceItem: tile.focused || glow.opacity > 0 ? art : null
@@ -143,7 +148,9 @@ Item {
         source: glowSrc
         shapeW: tile.width
         shapeH: tile.height
-        strength: 0.28
+        gridIcon: tile.inGrid
+        blur: gridIcon ? 19 : 44
+        strength: gridIcon ? .56 : .28
         opacity: tile.focusLight * (tile.folderView ? 1 - tile.folderView.expansion : 1)
         visible: opacity > 0
     }
@@ -151,11 +158,12 @@ Item {
         opacity: tile.folderView ? 1 - tile.folderView.expansion : 1
         shapeW: tile.width
         shapeH: tile.height
-        radius: 28
-        // Resting footprint sampled on a white backdrop. Lift the same shadow with the tile.
-        blur: 21 + (58 - 21) * tile.focusLight
-        dy: 7 + (22 - 7) * tile.focusLight
-        strength: 0.16 + (0.32 - 0.16) * tile.focusLight
+        // The focused grid shadow reaches below the caption. The Dock
+        // has no captions and keeps its shorter footprint.
+        radius: 28 + (tile.inGrid ? 26 * tile.focusLight : 0)
+        blur: 21 + (tile.inGrid ? 69 : 37) * tile.focusLight
+        dy: 7 + (tile.inGrid ? 37 : 15) * tile.focusLight
+        strength: 0.16 + (tile.inGrid ? 0.18 : 0.16) * tile.focusLight
     }
 
     Item {
@@ -163,53 +171,65 @@ Item {
         anchors.fill: parent
         AppArtwork {
             id: artwork
+            preferLayers: !Accessibility.reduced
             anchors.fill: parent
             app: tile.app
             light: tile.focusLight
             radius: 28
         }
-        // No icon (some LG system apps, or the desktop preview): its name on its colour.
-        Rectangle {
-            anchors.fill: parent
-            visible: !tile.app.folder && !tile.app.gap && !artwork.hasBanner && !artwork.hasIcon
-            radius: 28
-            antialiasing: true
-            color: tile.app.color || '#3a3c46'
-            UiText {
-                anchors.centerIn: parent
-                width: parent.width - 32
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                maximumLineCount: 2
-                elide: Text.ElideRight
-                text: Ui.appName(tile.app)
-                font.weight: Font.DemiBold; font.pixelSize: 30
-                color: 'white'
-            }
-            TileLight {
-                anchors.fill: parent
-                radius: 28
-                lit: tile.focusLight
-            }
-        }
         Loader {
             id: folderLoader
             anchors.fill: parent
             property Item hostTile: tile
+            asynchronous: tile.incubateFolder
             active: !!tile.app.folder && !!tile.folderContent
             sourceComponent: tile.folderContent
         }
     }
 
+    // High Contrast outlines the artwork, including folders, without changing its fill.
+    Loader {
+        anchors.fill: parent; anchors.margins: -6
+        active: Accessibility.focus && tile.focusLight > 0
+        opacity: tile.focusLight
+        sourceComponent: FocusOutline { corner: 34; thickness: 6 }
+    }
+
     // Name: only under the focused icon, only in rows below the Dock (as on tvOS). Scaled with the tile.
+    // At 1080p the Home caption has a soft, 3 px sigma shadow 2 px below
+    // the glyphs. Blur only the mask, keeping the foreground text native.
+    Loader {
+        active: caption.visible && caption.text.length>0
+        x: caption.x; y: caption.y+2/tile.scale
+        width: caption.width; height: caption.height
+        scale: caption.scale; transformOrigin: Item.Top
+        opacity: caption.opacity*.40
+        sourceComponent: Item {
+            UiText {
+                id: mask
+                anchors.fill: parent
+                visible: false
+                text: caption.text; font: caption.font
+                color: "black"; elide: caption.elide
+                horizontalAlignment: caption.horizontalAlignment
+            }
+            GaussianBlur {
+                anchors.fill: parent
+                source: mask
+                radius: 9; samples: 19; deviation: 3
+                transparentBorder: true
+            }
+        }
+    }
     FocusCaption {
         id: caption
+        style: Text.Normal
         x: (tile.width - width) / 2
         width: tile.labelWidth
         transformOrigin: Item.Top
         scale: 1 / tile.scale
         property real thumbnailScale: tile.scale
-        y: tile.height / 2 + (tile.height * thumbnailScale / 2 + 19) / tile.scale
+        y: tile.height / 2 + (tile.height * thumbnailScale / 2 + 13.5) / tile.scale
         text: Ui.appName(tile.app)
         property real menuFade: tile.menuSelected || tile.suppressLabel ? 0 : 1
         Behavior on menuFade { NumberAnimation { duration: 185 } }

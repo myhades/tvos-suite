@@ -63,6 +63,10 @@ var untargetedHome = Curves.timingForSamples(
     [0,33,67,117,200,283,367,450,533,617,700,783,867,950,1050],
     [0,.098,.171,.334,.572,.735,.851,.926,.956,.981,.989,.997,.9991,.9996,1])
 
+function returnScale(ms, start) {
+    return 1 + (start === undefined ? .30 : start - 1) * (1 - sample(untargetedHome, ms));
+}
+
 // Untargeted entry, Home to Settings at 60 Hz. The Home logo grows while
 // the background clears. The incoming page keeps moving after its ink settles.
 var entryHomeZoom = Curves.timingForSamples(
