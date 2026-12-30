@@ -16,12 +16,17 @@ Item {
     readonly property int pageStart: Math.max(0, Math.floor((center.row-center.sceneStart)/pageSize)*pageSize)
     readonly property var visibleScenes: scenes.slice(pageStart,pageStart+pageSize)
     readonly property int sceneY: center.sceneTop
+    function buttonAt(index) {
+        return index<center.sceneStart ? preview : sceneButtons.itemAt(index-center.sceneStart-pageStart);
+    }
     function selectScene(index) {
         if (index<0 || index>=scenes.length) return;
         center.sceneActions.start(scenes[index],paired ? center.runScene : null);
     }
     // The image itself is the same item from the tile through to full screen.
     MouseArea {
+        id: preview
+        Accessible.name: panel.center.cameraName
         width: 432; height: 243; enabled: panel.center.hasHomeCamera && panel.current
         hoverEnabled: panel.center.pointerEnabled
         onPositionChanged: if (panel.current) panel.center.row=0
@@ -31,9 +36,10 @@ Item {
         x: 2; y: panel.sceneY - 49; width: 422; height: 34
         visible: panel.center.hasHomeCamera && panel.scenes.length>0
         center: panel.center; motion: panel.motion; text: Ui.text("Scenes").toLocaleUpperCase()
-        font.pixelSize: 22; font.weight: Font.DemiBold; verticalAlignment: Text.AlignVCenter
+        font: Style.face(22, Font.DemiBold); verticalAlignment: Text.AlignVCenter
     }
     Repeater {
+        id: sceneButtons
         model: panel.visibleScenes.length
         delegate: CenterButton {
             id: tile
@@ -86,14 +92,14 @@ Item {
                 x: 73; width: parent.width-x-9; anchors.verticalCenter: parent.verticalCenter
                 UiText {
                     width: parent.width; text: tile.title; textFormat: Text.PlainText
-                    font.pixelSize: 22; font.weight: Font.Medium; color: tile.neutral
+                    font: Style.face(22, Font.Medium); color: tile.neutral
                     wrapMode: Text.WordWrap; maximumLineCount: tile.statusText ? 1 : 2
                     elide: Text.ElideRight
                 }
                 UiText {
                     width: parent.width; height: 27; visible: !!tile.statusText
                     text: tile.statusText; textFormat: Text.PlainText
-                    font.pixelSize: 20; font.weight: Font.Medium; color: tile.neutral; opacity: .65 - .15*tile.emphasis
+                    font: Style.face(20, Font.Medium); color: tile.neutral; opacity: .65 - .15*tile.emphasis
                     verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
                 }
             }

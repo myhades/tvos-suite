@@ -1,13 +1,14 @@
 import QtQuick 2.9
 import "../audio"
 import "../ui"
+import "../profiles"
 import "CenterMotion.js" as Motion
 
 Item {
     id: panel
     property Item center
     property string pageName
-    readonly property int contentHeight: pageName==='controls' ? 432 : pageName==='profile' ? 560 :
+    readonly property int contentHeight: pageName==='controls' ? 432 : pageName==='profile' ? Math.min(3,Math.ceil((center.profiles.length+1)/2))*228 :
                                          pageName==='timer' ? center.timerChoices.length*90-10 :
                                          pageName==='home' ? center.sceneTop + Math.ceil(Math.min(6,center.sceneCount)/2)*100 : pageName==='media' ? center.mediaPanelHeight : pageName==='audio' ? center.audioHeight : 80
     readonly property bool current: center.page===pageName
@@ -18,8 +19,29 @@ Item {
     readonly property int sideMargin: 64
     readonly property int topMargin: pageName==="audio" ? 136 : 44
     x: slide-sideMargin; y: -topMargin
-    width: 432+2*sideMargin; height: pageName==="audio" ? 1080 : 680
-    opacity: 0; visible: opacity>0
+    width: 432+2*sideMargin; height: pageName==="audio" ? 1080 : Math.max(680,contentHeight+48)
+    // Keep nested ink layers eligible for offscreen rendering during the
+    // preload. The panel itself stays fully transparent until its normal fade.
+    readonly property bool preparing: pageName==='audio' && opacity===0 && (current || center.preparingAudio && center.audioPrepared)
+    // Both layers follow the moving button's clock, not the tab slide timer.
+    readonly property var listCurve: {
+        if (!center.morphing || (center.detailName!=='timer' && center.detailName!=='audio')) return null;
+        if (pageName==='controls') return center.detailEntering ? Motion.gridOut : Motion.gridIn;
+        if (pageName===center.detailName) return center.detailEntering ? Motion.listIn : Motion.listOut;
+        return null;
+    }
+    property real tabAlpha: 0
+    opacity: listCurve ? Motion.at(listCurve,center.detailElapsed) : tabAlpha
+    visible: opacity>0 || preparing
+    // The grid contracts around its center. Mirror the timer list's measured
+    // pivot for Audio's left-hand button, independent of the number of routes.
+    transform: Scale {
+        id: groupScale
+        origin.x: panel.sideMargin + (panel.pageName==='controls' ? 216 : panel.pageName==='audio' ? 48 : 384)
+        origin.y: panel.topMargin + (panel.pageName==='controls' ? 216 : 340)
+        xScale: panel.listCurve ? Motion.at(panel.listCurve,panel.center.detailElapsed,2) : 1
+        yScale: xScale
+    }
     enabled: current && center.opened
     readonly property bool scrollingAudio: pageName==="audio" && center.audioScroll>0
     layer.enabled: scrollingAudio || (opacity>0 && opacity<1)
@@ -53,12 +75,16 @@ Item {
     }
     layer.smooth: true
     layer.textureSize: center.layerSize(width,height,1)
-    readonly property real motion: center.reveal + slide
-    Component.onCompleted: { ready=true; opacity=current?1:0; }
+    readonly property real motion: center.reveal + slide + groupScale.xScale
+    function settle() {
+        change.stop();
+        slide=0;
+        tabAlpha=current ? 1 : 0;
+    }
+    Component.onCompleted: { ready=true; settle(); }
     onCurrentChanged: {
         if (!ready) return;
-        change.stop();
-        if (!center.opened || !center.direction) { slide=0; opacity=current?1:0; return; }
+        if (!center.opened || !center.direction || listCurve) { settle(); return; }
         change.begin();
     }
     Timer {
@@ -68,16 +94,16 @@ Item {
         property real fromAlpha: 0
         property real entryOffset: 0
         function begin() {
-            fromAlpha=panel.opacity;
+            fromAlpha=panel.tabAlpha;
             // Reversing a switch keeps the partly visible page where it is.
             var arriving = panel.current && !center.morphing && fromAlpha===0;
-            entryOffset=arriving ? center.direction*104 : panel.slide;
+            entryOffset=Accessibility.reduced ? 0 : arriving ? center.direction*104 : panel.slide;
             panel.slide=entryOffset; started=Date.now(); restart();
         }
         onTriggered: {
             var elapsed=Math.max(0,Date.now()-started);
             var target=panel.current ? 1 : 0;
-            panel.opacity=fromAlpha+(target-fromAlpha)*Motion.at(target ? Motion.tabIn : Motion.tabOut,elapsed);
+            panel.tabAlpha=fromAlpha+(target-fromAlpha)*Motion.at(target ? Motion.tabIn : Motion.tabOut,elapsed);
             if (target) panel.slide=entryOffset*(1-Motion.at(Motion.tabTravel,elapsed));
             if (elapsed>=(target?410:160)) stop();
         }
@@ -90,7 +116,9 @@ Item {
         x: panel.sideMargin; y: panel.topMargin+(pageName==="home" ? 12 : 0); width: 432; height: 600
         scale: pageName==="home" ? panel.center.homeStageScale : 1
         transformOrigin: Item.TopRight
-        active: panel.visible || panel.current
+        asynchronous: pageName==='audio'
+        active: pageName==='controls' || panel.visible || panel.current ||
+                (pageName==='audio' && center.audioPrepared)
         sourceComponent: pageName==='controls' ? controls : pageName==='home' ? homePage : pageName==='profile' ? profile : pageName==='media' ? playing : pageName==='audio' ? audioOutputs : timer
     }
 
@@ -116,6 +144,8 @@ Item {
                                Ui.text(center.device.network.active==='wired' ? 'Ethernet' : 'Network')) :
                               modelData.title ? Ui.text(modelData.title) : ''
                     subtitle: glyph === 'wifi' ? center.device.network.ssid || '' : ''
+                    Accessible.name: label ? [label, subtitle].filter(Boolean).join("   ") :
+                        Ui.text(({game:"Game Controller",accessibility:"Accessibility",restrictions:"Restrictions",search:"Search"})[glyph] || "")
                     selected: panel.current && center.row===index
                     onPointed: if (panel.current && !center.morphing) center.row=index
                     onActivated: if (panel.current && !center.morphing) center.activate()
@@ -126,34 +156,46 @@ Item {
     Component {
         id: profile
         Item {
-            CenterSurface {
-                x:-24; y:0; width:480; height:560; radius:72; continuous:true
-                center:panel.center; motion:panel.motion
-            }
-            Image {
-                x:85; y:32; width:262; height:213
-                source:'../../assets/ui/control-center/account-art.png'; smooth:true; mipmap:true
-            }
-            CenterText {
-                center: panel.center; motion: panel.motion
-                x:25; y:273; width:382; height:84
-                text:Ui.language==='en' ? 'Sign in to your\nApple Account' : Ui.text('Sign in to your Apple Account')
-                horizontalAlignment:Text.AlignHCenter; verticalAlignment:Text.AlignVCenter
-                wrapMode:Text.WordWrap
-                leftPadding:10; rightPadding:10
-                font.pixelSize:32; font.weight:Font.Bold; color:'white'
-            }
-            CenterText {
-                center: panel.center; motion: panel.motion
-                x:22; y:352; width:388; height:72
-                text:Ui.text('Your account is used for iCloud, App Store, and Game Center.')
-                horizontalAlignment:Text.AlignHCenter; verticalAlignment:Text.AlignVCenter; wrapMode:Text.WordWrap
-                font.pixelSize:26; font.weight:Font.Medium; color:'#baffffff'
-            }
-            CenterButton {
-                x:0; y:450; width:432; height:80
-                center:panel.center; motion:panel.motion; nested:1; layout:'center'; label:Ui.text('Sign In')
-                selected:panel.current && center.row===0; onPointed:center.row=0
+            function buttonAt(index) { return people.itemAt(index); }
+            readonly property int scrollRow:Math.max(0,Math.floor(center.row/2)-2)
+            Item {
+                y:12-228*parent.scrollRow
+                Behavior on y { enabled:!Accessibility.reduced; NumberAnimation { duration:250; easing.type:Easing.OutCubic } }
+                Repeater {
+                    id: people
+                    model:center.profiles.length+1
+                    CenterFocus {
+                        id: tile
+                        Accessible.name: profile ? profile.name : Ui.text("Add Profile")
+                        center: panel.center
+                        x:28+202*(index%2); y:228*Math.floor(index/2)
+                        width:172; height:width; radius:width/2
+                        readonly property var profile: center.profiles[index] || null
+                        opacity:Math.floor(index/2)>=parent.parent.scrollRow && Math.floor(index/2)<parent.parent.scrollRow+3 ? 1 : 0
+                        visible:opacity>0
+                        selected:panel.current && center.row===index
+                        pressed:selected && center.confirmHeld
+                        CenterSurface {
+                            visible:!tile.profile
+                            anchors.fill:parent; center:tile.center
+                            motion:panel.motion+tile.scale+tile.parent.y
+                            focusAmount:tile.emphasis
+                        }
+                        ProfileAvatar {
+                            width:parent.width
+                            person:tile.profile
+                            externalFocus:true
+                            plusFocus:tile.emphasis
+                            checked:index===tile.center.activeProfile && !!person
+                            selected:tile.selected
+                        }
+                        MouseArea {
+                            anchors.fill:parent; hoverEnabled:center.pointerEnabled
+                            onEntered:if (center.pointerEnabled) center.row=index
+                            onClicked:{center.row=index;center.activate();}
+                        }
+                    }
+                }
             }
         }
     }
@@ -161,48 +203,113 @@ Item {
         id: audioOutputs
         Item {
             id: audioList
+            function buttonAt(index) {
+                var loader=outputs.itemAt(index);
+                return loader && loader.item ? loader.item.focusTarget : null;
+            }
             y: -panel.center.audioScroll
             readonly property real scroll: -y
             readonly property int split: panel.center.speakerStart
+            // Reconcile by ID. A discovery refresh must not replace the other
+            // buttons, restart their animations or change the focused speaker.
+            ListModel { id: routes }
+            function syncRoutes() {
+                var next=panel.center.device.centerRoutes;
+                var focused=panel.current ? panel.center.row : -1;
+                var keep=focused>=0 && focused<routes.count ? routes.get(focused).routeId : "";
+                for (var i=0; i<next.length; ++i) {
+                    var route=next[i], j=i;
+                    while (j<routes.count && routes.get(j).routeId!==route.id) ++j;
+                    if (j===routes.count) routes.insert(i,{routeId:route.id, routeName:route.label});
+                    else {
+                        if (j!==i) routes.move(j,i,1);
+                        if (routes.get(i).routeName!==route.label) routes.setProperty(i,"routeName",route.label);
+                    }
+                    if (route.id===keep) panel.center.row=i;
+                }
+                if (routes.count>next.length) routes.remove(next.length,routes.count-next.length);
+                readyRows=Math.min(readyRows,routes.count);
+            }
+            Component.onCompleted: syncRoutes()
+            Connections {
+                target: panel.center.device
+                onCenterRoutesChanged: Qt.callLater(audioList.syncRoutes)
+            }
+            // Prepare one visible row per animation tick, starting at the top.
+            // The expanding Audio button already draws the first route.
+            property int readyRows: 0
+            // Draw each newly prepared ink layer before the first visible
+            // frame. Keep the target outside the list it samples.
+            ShaderEffectSource {
+                parent: panel.center
+                x: -4; y: -4; width: 1; height: 1
+                textureSize: Qt.size(8, 16)
+                sourceItem: panel.preparing ? audioList : null
+            }
+            Timer {
+                // While hovering, leave frames for the focus animation and
+                // the previous row's ink upload. Never throttle a real open.
+                interval: panel.current ? 8 : 16; repeat: true
+                running: panel.center.opened && (panel.current || panel.preparing) &&
+                         audioList.readyRows<routes.count &&
+                         panel.center.audioLayout[audioList.readyRows]-audioList.scroll<1010
+                onTriggered: ++audioList.readyRows
+            }
             CenterText {
                 center: panel.center; motion: panel.motion+audioList.scroll
-                visible: panel.center.audioHeader>0 && y+height>audioList.scroll-136
+                visible: opacity>0 && y+height>audioList.scroll-136
                 x: 4; y: panel.center.audioLayout[audioList.split]-panel.center.audioHeader+12
                 width: 424; height: 46; verticalAlignment: Text.AlignVCenter
                 text: Ui.text("Speakers").toUpperCase()
-                font.pixelSize: 24; font.weight: Font.DemiBold; opacity: .8
+                font: Style.face(24, Font.DemiBold)
+                opacity: panel.center.audioHeader>0 ? .8 : 0
+                Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                 Behavior on y { SpeakerReflow {} }
             }
             CenterText {
-                anchors.centerIn:parent; visible:!center.device.outputs.length
-                center:panel.center; text:Ui.text(center.device.readingAudio ? 'Loading…' : 'Unavailable'); font.pixelSize:30
+                anchors.centerIn:parent; visible:!center.device.outputs.length && !panel.center.morphing
+                center:panel.center; text:Ui.text(center.device.readingAudio ? 'Loading…' : 'Unavailable'); font: Style.face(30, Font.Normal)
             }
             Repeater {
-                model:panel.center.device.centerRoutes
-                delegate: Item {
+                id: outputs
+                model:routes
+                delegate: Loader {
+                    id: outputRow
+                    // Leaving Audio focus must not force an in-flight row
+                    // to finish synchronously. Only entering the page can.
+                    asynchronous: !panel.current
+                    readonly property string route: routeId || ""
                     width:432; height:96
-                    y:panel.center.audioLayout[index]
+                    y:panel.center.audioLayout[index] || 0
                     Behavior on y { SpeakerReflow {} }
-                    visible: y-audioList.scroll > -340 && y-audioList.scroll < 1010 &&
-                             !(panel.center.morphing && panel.center.detailRow===index)
-                    SpeakerLevel {
-                        x:0; y:parent.height+5; width:parent.width
-                        device:panel.center.device; route:modelData.id
-                        expanded:device.showSlider(route)
-                        highlighted:panel.current && panel.center.row===index && panel.center.audioSlider.focused
-                        pointerEnabled:panel.current && panel.center.pointerEnabled && !panel.center.morphing
-                        onPointed: { panel.center.row=index; panel.center.audioSlider.enter(true); }
-                    }
-                    CenterButton {
-                        anchors.fill: parent
-                        interactive: parent.y-audioList.scroll >= -36
-                        connecting: center.device.outputPending(modelData.id)
-                        checkOpacity: 1
-                        layout:'list'; glyph:center.outputGlyph(modelData); label:modelData.label
-                        center:panel.center; motion:panel.motion+audioList.scroll+parent.y; selected:panel.current && center.row===index && !center.audioSlider.focused
-                        onPointed:if (panel.current && !center.morphing) {center.row=index;center.audioSlider.focused=false;}
-                        onActivated:if (panel.current && !center.morphing) {center.row=index;center.activate()}
-                        checkLevel:panel.center.device.outputChecked(modelData.id) ? 1 : 0
+                    active: index>=0 && index<audioList.readyRows && y-audioList.scroll > -340 && y-audioList.scroll < 1010
+                    visible: !(panel.center.morphing && panel.center.detailRow===index)
+                    onLoaded: if (panel.opacity>0 && y>=audioList.scroll && y-audioList.scroll<944) appear.start()
+                    NumberAnimation { id: appear; target: outputRow; property: "opacity"; from: 0; to: 1; duration: 150; easing.type: Easing.OutCubic }
+                    sourceComponent: Item {
+                        readonly property Item focusTarget: levelControl.highlighted ? levelControl : routeButton
+                        SpeakerLevel {
+                            id: levelControl
+                            Accessible.name: routeButton.label + (level>=0 ? "   "+Math.round(level)+"%" : "")
+                            x:0; y:parent.height+5; width:parent.width
+                            device:panel.center.device; route:outputRow.route
+                            expanded:device.showSlider(route)
+                            highlighted:panel.current && panel.center.row===index && panel.center.audioSlider.focused
+                            pointerEnabled:panel.current && panel.center.pointerEnabled && !panel.center.morphing
+                            onPointed: { panel.center.row=index; panel.center.audioSlider.enter(true); }
+                        }
+                        CenterButton {
+                            id: routeButton
+                            anchors.fill: parent
+                            interactive: outputRow.y-audioList.scroll >= -36
+                            connecting: center.device.outputPending(outputRow.route)
+                            checkOpacity: 1
+                            layout:'list'; glyph:center.device.outputGlyph(outputRow.route); label:routeName || ""
+                            center:panel.center; motion:panel.motion+audioList.scroll+outputRow.y; selected:panel.current && center.row===index && !center.audioSlider.focused
+                            onPointed:if (panel.current && !center.morphing) {center.row=index;center.audioSlider.focused=false;}
+                            onActivated:if (panel.current && !center.morphing) {center.row=index;center.activate()}
+                            checkLevel:panel.center.device.outputChecked(outputRow.route) ? 1 : 0
+                        }
                     }
                 }
             }
@@ -211,7 +318,9 @@ Item {
     Component {
         id: timer
         Item {
+            function buttonAt(index) { return durations.itemAt(index); }
             Repeater {
+                id: durations
                 model:center.timerChoices
                 delegate:CenterButton {
                     visible: !(center.morphing && center.detailRow===index)

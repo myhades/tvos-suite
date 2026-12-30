@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import "../profiles"
 import "../audio"
 import "../camera"
 import "../design/materials/GlassLighting.js" as Lighting
@@ -19,6 +20,7 @@ Item {
     }
 
     property Item scene
+    property Item controlsPanel: null
     property bool sampledBackground: false
     property Item cameraFeed
     property Item cameraHost
@@ -46,6 +48,16 @@ Item {
     readonly property int homeItemCount: sceneCount + (hasHomeCamera ? 1 : 0)
     readonly property int sceneStart: hasHomeCamera ? 1 : 0
     property bool enteredHome: false
+    // Keep an audio list for this presentation only. Visits to other tabs
+    // should not pay for speaker controls unless the user pauses on Audio.
+    property bool audioPrepared: false
+    readonly property string focusedControl: opened && page==='controls' && controls[row] ? controls[row].icon : ''
+    readonly property bool preparingAudio: focusedControl==='audio'
+    Timer {
+        interval: 80
+        running: center.preparingAudio && !center.audioPrepared
+        onTriggered: center.audioPrepared=true
+    }
     readonly property bool cameraInUse: hasHomeCamera && blocking && enteredHome
     onHomeItemCountChanged: if (page === "home") row = Math.min(row, homeItemCount - 1)
     property string cameraName
@@ -78,6 +90,9 @@ Item {
     property bool doNotDisturb: false
     signal quietRequested()
     property string clockText
+    property var profiles: []
+    property int activeProfile:0
+    signal profileChosen(int index)
     property string initial
     property rect avatarOrigin: Qt.rect(0,0,0,0)
     readonly property bool usesStatusAvatar: blocking && avatarOrigin.width > 0
@@ -140,7 +155,7 @@ Item {
     }
     onPageChanged: {
         confirmHeld=false;
-        if (page==="audio") audioTarget=0;
+        if (page==="audio") { audioTarget=0; audioPrepared=true; }
         if (opened && page==="home") enteredHome=true;
     }
     onRowChanged: { confirmHeld=false; followAudio(); }
@@ -245,6 +260,21 @@ Item {
     onAudioLayoutChanged: followAudio()
     onAudioCountChanged: if (page==='audio' && row>=audioCount) row=Math.max(0,audioCount-1)
     property int detailRow: 0
+    property bool restrictionsEnabled: false
+    readonly property int shortcutCount: page==="accessibility" ? Accessibility.shortcuts.length : 0
+    signal accessibilityToggle(string key)
+    // Expose the actual focused delegate, including its dynamic value and bounds.
+    function hoverItem() {
+        if (cameraExpanded || morphing) return null;
+        if (row<0) return tabIcons.itemAt(tab);
+        if (page==="countdown") return countdown.button;
+        if (detailCard.visible) return detailCard.buttonAt(row);
+        for (var i=0; i<pages.count; ++i) {
+            var panel=pages.itemAt(i);
+            if (panel && panel.current) return panel.buttonAt(row);
+        }
+        return null;
+    }
     property int detailSource: -1
     property string detailName: ''
     readonly property bool morphing: flight.running
@@ -257,18 +287,28 @@ Item {
         property bool entering
         property double started:0
         function begin(forward) {
-            entering=forward; center.detailElapsed=0; center.detailFraction=forward ? 0 : 1; started=Date.now(); restart();
+            entering=forward;
+            if (Accessibility.reduced) {
+                center.detailFraction = forward ? 1 : 0;
+                center.direction = 0;
+                detailFade.restart();
+                return;
+            }
+            center.detailElapsed=0; center.detailFraction=forward ? 0 : 1; started=Date.now(); restart();
         }
         onTriggered: {
             var elapsed=Math.max(0,Date.now()-started);
             center.detailElapsed=elapsed;
-            var sheet=['game','accessibility','restrictions'].indexOf(center.detailName)>=0;
-            var curve=sheet ? (entering ? Motion.infoTravel : Motion.infoReturn) :
-                              (entering ? Motion.detailTravel : Motion.detailReturn);
-            // All detail pages settle together; keep the list spring along that timeline.
             var reference=entering ? Motion.infoTravel : Motion.infoReturn;
             var duration=reference[reference.length-1][0];
-            var p=Motion.at(curve,elapsed*curve[curve.length-1][0]/duration);
+            var p;
+            if (center.detailName==='timer' || center.detailName==='audio') {
+                duration=entering ? Motion.listTravel.duration : Motion.listReturn.duration;
+                p=Motion.listProgress(entering,elapsed);
+            } else if (center.detailName==='countdown') {
+                var curve=entering ? Motion.detailTravel : Motion.detailReturn;
+                p=Motion.at(curve,elapsed*curve[curve.length-1][0]/duration);
+            } else p=Motion.at(reference,elapsed);
             center.detailFraction=entering ? p : 1-p;
             if (elapsed>=duration) {
                 if (!entering) returnShadowDelay.restart();
@@ -276,14 +316,33 @@ Item {
             }
         }
     }
-    readonly property real panelAlpha: cameraView.panelVisibility*Math.max(0,Math.min(1,(reveal-0.16)/0.67))
+    readonly property real panelAlpha: priming ? 1 :
+        cameraView.panelVisibility*Math.max(0,Math.min(1,(reveal-0.16)/0.67))
     readonly property real homeStageScale: 440/432
-    visible: blocking
+    property bool priming: false
+    // Let Qt create the nested text and symbol layers for the tiny offscreen
+    // warmup. A hidden ancestor otherwise suppresses the layers entirely.
+    visible: blocking || priming
     enabled: blocking
+    function resetNavigation() {
+        enteredHome=false;
+        audioPrepared=false;
+        direction=0; flight.stop(); returnShadowDelay.stop();
+        detailFraction=0; detailElapsed=0; detailName=''; detailSource=-1;
+        tab=tabs.indexOf('controls'); row=-1; page='controls'; audioTarget=0;
+    }
+    function releaseSession() {
+        if (blocking) return;
+        resetNavigation();
+        for (var i=0; i<pages.count; ++i) {
+            var panel=pages.itemAt(i);
+            if (panel) panel.settle();
+        }
+        cameraView.resetSession();
+    }
     function open() {
         if (opened) return;
-        enteredHome=false;
-        direction=0; flight.stop(); returnShadowDelay.stop(); detailFraction=0; tab=tabs.indexOf('controls'); page='controls'; row=-1;
+        resetNavigation();
         opened=true;
     }
     function dismiss() { cameraView.close(); opened=false; }
@@ -324,6 +383,7 @@ Item {
         focusContext++;
         if (!opened || morphing || device.saving) return;
         if (row < 0) { row=0; return; }
+        if (page==='profile') { profileChosen(row); return; }
         if (page === 'controls') {
             var name=controls[row].icon;
             if (name==='power') { powerRequested(); return; }
@@ -346,7 +406,8 @@ Item {
         else if (page==='audio' && !speakerFocus.focused) device.chooseOutput(row);
         else if (page==='timer' && timerChoices[row]) device.setTimer(timerChoices[row]);
         else if (page==='countdown') cancelTimer();
-        else if (detailCard.visible) destinationRequested(page);
+        else if (page==='accessibility' && row<shortcutCount) accessibilityToggle(Accessibility.shortcuts[row]);
+        else if (detailCard.visible) destinationRequested(page==="restrictions" && restrictionsEnabled && row===0 ? "restrictionsOff" : page);
     }
     function navigate(key, back, okay, repeat, released) {
         if (released) {
@@ -375,6 +436,17 @@ Item {
         if (row<0) {
             if (axis===1 && (page!=="home" || homeItemCount)) row=0;
             else if (axis===2 || axis===3) chooseTab(tab+(axis===2 ? -1 : 1));
+        } else if (page==='restrictions' && restrictionsEnabled) {
+            if (axis<2) row=axis;
+        } else if (page==='accessibility') {
+            if (axis===0) row=Math.max(0,row-1);
+            if (axis===1) row=Math.min(shortcutCount,row+1);
+        } else if (page==='profile') {
+            if (axis===0) row=row<2 ? -1 : row-2;
+            else if (axis===1 && row+2<=profiles.length) row+=2;
+            else if (axis===1 && row%2 && row+1===profiles.length) row++;
+            else if (axis===2 && row%2) row--;
+            else if (axis===3 && !(row%2) && row<profiles.length) row++;
         } else if (page==='audio') {
             stepAudio(key);
         } else if (page==='controls') row=neighbours[row][axis];
@@ -415,7 +487,7 @@ Item {
         headerRect: Qt.rect(1380+390*(1-center.reveal),40,496-390*(1-center.reveal),80)
         panelRect: Qt.rect(stage.x+stage.width-(stage.width+24)*stage.scale,stage.y,
                            (stage.width+48)*stage.scale,stage.fieldHeight*stage.scale)
-        panelCorner: stage.scale * ((detailCard.visible || countdown.visible) ? 71*center.detailFraction : 72*stage.profileOpacity)
+        panelCorner: stage.scale * (((detailCard.visible && detailCard.inset>0) || countdown.visible) ? 71*center.detailFraction : 72*stage.profileOpacity)
     }
 
     // In the recording the header spreads from the avatar end as the tiles grow below it.
@@ -429,14 +501,16 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             center: header.parent; motion: center.reveal
             text: center.clockText; color: '#d6ffffff'
-            font.pixelSize: 25; font.weight: Font.DemiBold
+            font: Style.centerClock
             anchors.verticalCenterOffset: 1
         }
     }
     Repeater {
+        id: tabIcons
         model: center.tabs
         delegate: Item {
             id: tabIcon
+            Accessible.name: Ui.text(({media:"Now Playing",controls:"Control Center",home:"Home",profile:"Profiles and Accounts"})[role] || "")
             z: header.z
             readonly property string role: modelData
             readonly property bool liveSymbol: role==='home' || role==='media'
@@ -474,7 +548,8 @@ Item {
             y: flyingAvatar ? center.avatarOrigin.y + (center.avatarOrigin.height-height)/2 +
                 (50-center.avatarOrigin.y-(center.avatarOrigin.height-height)/2)*center.reveal : role==='controls' ? 51 : 50
             width: 60; height: 60
-            opacity: role==='profile' ? cameraView.panelVisibility*(flyingAvatar ? 1 : Math.min(1,center.reveal*2)) : center.panelAlpha
+            opacity: center.priming ? 1 : role==='profile' ?
+                cameraView.panelVisibility*(flyingAvatar ? 1 : Math.min(1,center.reveal*2)) : center.panelAlpha
             // On moving down the white focus disc becomes tinted glass. Only its upper arc catches the light.
             ShaderEffect {
                 id: modeDisc
@@ -600,24 +675,28 @@ Item {
                         gl_FragColor=vec4(c.rgb*tint,c.a)*a*qt_Opacity;
                     }"
             }
-            Rectangle {
-                visible: tabIcon.role==='profile' && !!center.initial; anchors.centerIn: parent
-                width: tabIcon.avatarSize; height: width; radius: width/2; color: '#9296a4'
-                CenterText {
-                    center: tabIcon.parent; anchors.centerIn: parent
-                    text: center.initial; solidInk: "white"; font.pixelSize:23; font.weight:Font.DemiBold
-                }
+            ProfileAvatar {
+                visible:tabIcon.role==='profile' && !!center.initial; anchors.centerIn:parent
+                width:tabIcon.avatarSize; person:center.profiles[center.activeProfile] || null; caption:false
             }
             MouseArea { anchors.fill: parent; onClicked: if (center.opened) center.chooseTab(index) }
         }
     }
-    readonly property Item homePageItem: pages.count>5 ? pages.itemAt(5) : null
+    // A Repeater can already report its full count before its last delegate exists.
+    property Item homePageItem: null
     Item {
         id: stage
         readonly property real profileOpacity: pages.count>1 && pages.itemAt(1) ? pages.itemAt(1).opacity : 0
         x: 1414; y: 136; width: 432; height: 650
         transformOrigin: Item.TopRight
-        scale: 0.32+0.68*center.reveal; opacity: center.panelAlpha
+        property real detailAlpha: 1
+        NumberAnimation {
+            id: detailFade
+            target: stage; property: "detailAlpha"
+            from: .2; to: 1; duration: 155; easing.type: Easing.OutQuad
+        }
+        scale: Accessibility.reduced ? 1 : 0.32+0.68*center.reveal
+        opacity: center.panelAlpha * detailAlpha
         // Use the same transition progress as the visible pages and the expanding card.
         readonly property real fieldHeight: {
             if (center.morphing) {
@@ -650,20 +729,31 @@ Item {
             readonly property var route: audio ? center.device.centerRoutes[center.detailRow] : null
             x:(audio ? 0 : 224)*(1-p); y:224+((audio ? (center.audioLayout[center.detailRow] || 0)-center.audioScroll : 90*center.detailRow)-224)*p
             width:208+224*p; height:96-(audio ? 0 : 16)*p
-            inkExtent:Qt.size(432,96)
+            inkExtent:Qt.size(432,audio ? 96 : 80)
+            flightShadow: visible ? Motion.at(center.detailEntering ? Motion.listIn : Motion.listOut,center.detailElapsed) : 0
             scale:center.morphSourceScale+(1.025-center.morphSourceScale)*p
-            listFraction:p
-            fixedFocus:true; selected:true; glyph:audio ? 'audio' : 'timer'; layout:'row'
-            alternateGlyph:audio && route ? center.outputGlyph(route) : ''
-            connecting:audio && !!route && center.device.outputPending(route.id)
-            checkOpacity:audio && route ? labelBlend : 0
-            checkLevel:audio && route && center.device.outputChecked(route.id) ? labelBlend : 0
-            timerAccent: !audio && center.device.minutes ? 1-labelBlend : 0
-            label:audio ? Ui.text('Audio') : center.device.timerText; alternateLabel:audio ? (route ? route.label : Ui.text('Loading…')) : center.durationLabel(center.timerChoices[center.detailRow] || 0)
-            labelBlend: Math.min(1,Math.max(0,(center.detailFraction-0.35)/0.32))
+            // Only the glass changes width. Switch between the two resting
+            // layouts while the ink is invisible, including the route checkmark.
+            readonly property bool listLabel: center.detailEntering && p>=Motion.listSwap
+            readonly property bool showRoute: listLabel && !!route
+            fixedFocus:true; selected:true
+            layout:listLabel ? 'list' : 'row'
+            layoutWidth:listLabel ? 432 : 208
+            glyph:showRoute ? center.outputGlyph(route) : audio ? 'audio' : 'timer'
+            connecting:showRoute && center.device.outputPending(route.id)
+            checkOpacity:showRoute ? 1 : 0
+            checkLevel:showRoute && center.device.outputChecked(route.id) ? 1 : 0
+            timerAccent: !listLabel && !audio && center.device.minutes ? 1 : 0
+            label: !listLabel ? (audio ? Ui.text('Audio') : center.device.timerText) :
+                   audio ? (route ? route.label : Ui.text('Loading…')) : center.durationLabel(center.timerChoices[center.detailRow] || 0)
+            inkOpacity: Motion.listInk(p, center.detailEntering)
         }
         Repeater {
             id: pages
+            onItemAdded: {
+                if (item.pageName==='controls') center.controlsPanel=item;
+                if (item.pageName==='home') center.homePageItem=item;
+            }
             model: ['controls','profile','timer','audio','media','home']
             delegate: CenterPanel { center: stage.parent; pageName: modelData }
         }

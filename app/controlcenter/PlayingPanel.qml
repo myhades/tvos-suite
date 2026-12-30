@@ -18,6 +18,7 @@ Item {
         interval: 250; running: panel.visible && panel.center.opened && !!panel.media.playing && panel.center.hasMediaTime
         repeat: true; onTriggered: panel.now = Date.now()
     }
+    function buttonAt(index) { return !index && media.app ? song : transport.itemAt(1); }
     onMediaChanged: now = Date.now()
     CenterSurface {
         x: -24; width: 480; height: panel.center.mediaPanelHeight; radius: 64; continuous: true
@@ -25,6 +26,7 @@ Item {
     }
     CenterButton {
         id: song
+        Accessible.name: panel.media.title || Ui.text("Playback")
         x: 0; y: 23; width: 432; height: 96; radius: 38; layout: "center"; nested: 1; rimVisibility: emphasis
         center: panel.center; motion: panel.motion
         selected: !!panel.media.app && center.row===0 && center.page==='media'
@@ -45,21 +47,21 @@ Item {
                 source: panel.media.art || ""
                 visible: status === Image.Ready
             }
-            RoundedImage {
+            AppArtwork {
                 x: 33; y: 46; width: 36; height: 22; radius: 5
-                source: panel.media.appIcon || ""
-                visible: status === Image.Ready
+                app: ({ id: panel.media.app, tile: panel.media.appIcon })
+                visible: ready
             }
         }
         Column {
             x: 96; width: 320; anchors.verticalCenter: parent.verticalCenter
             UiText {
-                width: parent.width; textFormat: Text.PlainText; maximumLineCount: 1; elide: Text.ElideRight; font.pixelSize: 26; font.weight: Font.Medium
+                width: parent.width; textFormat: Text.PlainText; maximumLineCount: 1; elide: Text.ElideRight; font: Style.face(26, Font.Medium)
                 color: song.selected ? '#181819' : 'white'
                 text: Ui.spaced(panel.media.title || Ui.text('Playback'))
             }
             UiText {
-                width: parent.width; textFormat: Text.PlainText; maximumLineCount: 1; elide: Text.ElideRight; font.pixelSize: 24; font.weight: Font.Normal
+                width: parent.width; textFormat: Text.PlainText; maximumLineCount: 1; elide: Text.ElideRight; font: Style.face(24, Font.Normal)
                 color: song.selected ? '#85000000' : '#b3ffffff'
                 visible: !!text; text: Ui.spaced(panel.media.artist || panel.media.name || '')
             }
@@ -72,13 +74,15 @@ Item {
             height: parent.height; radius: 3; color: '#e6ffffff'
             width: parent.width * panel.elapsed / Math.max(1,panel.media.duration || 0)
         }
-        UiText { y: 13; text: panel.stamp(panel.elapsed); color: '#b3ffffff'; font.pixelSize: 23 }
-        UiText { y: 13; anchors.right: parent.right; text: '-' + panel.stamp(panel.media.duration-panel.elapsed); color: '#b3ffffff'; font.pixelSize: 23 }
+        UiText { y: 13; text: panel.stamp(panel.elapsed); color: '#b3ffffff'; font: Style.mediaTime }
+        UiText { y: 13; anchors.right: parent.right; text: '-' + panel.stamp(panel.media.duration-panel.elapsed); color: '#b3ffffff'; font: Style.mediaTime }
     }
     Repeater {
+        id: transport
         model: 3
         Item {
             x: 75 + 96 * index; y: panel.center.mediaPanelHeight-112; width: 90; height: 90
+            Accessible.name: available ? Ui.text(panel.media.playing ? "Pause" : "Play") : ""
             readonly property bool available: index===1 && panel.center.canToggleMedia
             readonly property bool selected: available && panel.center.page==='media' &&
                                             panel.center.row===(panel.media.app ? 1 : 0)

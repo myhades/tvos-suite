@@ -1,9 +1,12 @@
 import QtQuick 2.9
+import "../ui"
 import "../design/materials/MaterialStyles.js" as Styles
 import "../design/materials/GlassLighting.js" as Lighting
 
 // Sample the same live picture for every module, including during page and focus motion.
 ShaderEffect {
+    readonly property bool solidPanel: Accessibility.opaque
+    readonly property bool strongInk: Accessibility.contrast
     id: plate
     property Item center
     property real motion
@@ -20,8 +23,9 @@ ShaderEffect {
     property size px: Qt.size(width,height)
     property variant sharp: center.backdrop.sharp
     property variant soft: center.backdrop.soft
+    property bool shortcut: false
     property bool pictureControl: false
-    readonly property var material: pictureControl ? Styles.pictureControls : Styles.control
+    property var material: pictureControl ? Styles.pictureControls : Styles.control
     readonly property real rimBand: material.band
     readonly property real rimBend: material.bend
     readonly property real rimGain: material.rimGain
@@ -49,6 +53,8 @@ ShaderEffect {
         uniform highp vec3 scrim;
         uniform highp float transmissionAmount;
         uniform lowp float qt_Opacity;
+        uniform bool solidPanel;
+        uniform bool strongInk;
         uniform highp vec2 px;
         uniform highp vec2 start;
         uniform highp vec2 end;
@@ -59,6 +65,7 @@ ShaderEffect {
         uniform highp float nested;
         uniform bool continuous;
         uniform bool powerRim;
+        uniform bool shortcut;
         uniform bool pictureControl;
         uniform highp float cornerProgress;
         uniform bool fromPill;
@@ -67,7 +74,7 @@ ShaderEffect {
         uniform lowp float blurProgress;
         uniform sampler2D sharp;
         uniform sampler2D soft;
-        " + Lighting.shader + "
+        " + Lighting.shader + Lighting.panelTone + Lighting.controlRim + "
         void main() {
             highp vec2 p = (qt_TexCoord0-0.5)*px;
             bool pill = !continuous && px.x>px.y+1.0;
@@ -92,6 +99,19 @@ ShaderEffect {
             lowp float a=clamp(0.5-d,0.0,1.0)*qt_Opacity;
             if (a<=0.0) { gl_FragColor=vec4(0.0); return; }
             highp float depth=max(0.0,-d);
+            if (solidPanel && shortcut) {
+                // Solid shortcut rows keep their edge lighting over the dark backing.
+                highp vec3 rim=controlRim(p,n,depth,radius,cornerProgress,rimVisibility,rimGain,rimWidth,powerRim);
+                lowp float level=(strongInk ? .16 : .055)+(pill ? .02 : 0.);
+                level=mix(level,1.,rim.x*rim.z*.23);
+                gl_FragColor=vec4(vec3(mix(level,.955,focusAmount)),1.)*a;
+                return;
+            }
+            if (solidPanel) {
+                lowp float level = mix((strongInk ? .08 : .19)+nested*.08, 1., focusAmount);
+                gl_FragColor = vec4(vec3(level),1.)*a;
+                return;
+            }
             highp vec2 screen = mix(start,end,qt_TexCoord0);
             bool hasBackdrop = sampleMix > 0.0;
             highp vec2 ray;
@@ -105,13 +125,22 @@ ShaderEffect {
                     ray = mix(centre,ray,.20);
                 }
                 frosted = texture2D(soft,ray).rgb;
+                if (shortcut) {
+                    // Keep the underlying settings labels out of the trailing value.
+                    highp vec2 stepUV=vec2(23.,17.)/sampleRect.zw;
+                    frosted=(2.*frosted+texture2D(soft,ray+stepUV).rgb+texture2D(soft,ray-stepUV).rgb
+                            +texture2D(soft,ray+vec2(stepUV.x,-stepUV.y)).rgb
+                            +texture2D(soft,ray+vec2(-stepUV.x,stepUV.y)).rgb)/6.;
+                }
                 if (blurProgress<1.0)
                     frosted = mix(texture2D(sharp,ray).rgb,frosted,blurProgress);
             }
-            lowp float luma = dot(frosted,vec3(0.213,0.715,0.072));
+            lowp float luma = panelLuma(frosted);
             mediump vec3 grade = mix(tone, nestedTone, nested);
-            lowp vec3 body = clamp(grade.x*luma + (frosted-luma)*grade.z + grade.y, 0.0, 1.0);
+            lowp vec3 body = clamp(transmitPanel(frosted,grade), 0.0, 1.0);
             lowp vec3 selected=clamp(vec3(0.922)+0.18*frosted-0.02*luma,0.0,1.0);
+            if (shortcut && strongInk)
+                body=clamp(body+.09,.15,.57);
             if (pictureControl) {
                 if (pill) body *= .84;
                 else {
@@ -121,29 +150,12 @@ ShaderEffect {
                 selected = vec3(.912,.91,.922)+.045*frosted;
             }
             if (depth<3.5*rimWidth) {
-                // The round and oblong controls reflect two crescents. The power tile
-                // also reflects along its vertical sides, equally on the left and right.
-                highp float vertical=mix(max(0.0,(n.y*n.y-0.25)/0.75),abs(n.y),cornerProgress);
-                highp vec3 direction=rimDirections(n.y,vertical);
-                highp float strength=rimVisibility*rimGain*dot(direction,mix(vec3(1.0,0.035,0.39),vec3(1.0,0.50,0.39),cornerProgress));
-                highp float thickness=rimWidth*dot(direction,mix(vec3(2.12,1.9,1.46),vec3(2.86,2.83,2.0),cornerProgress));
-                if (powerRim && p.y>0.0) {
-                    // Along either lower arc the reflected band narrows and dims
-                    // before the diagonal, then widens again along the base.
-                    highp float arc=(p.y-abs(p.x))/radius;
-                    highp float trough=smoothstep(-1.14,-0.48,arc)*(1.0-smoothstep(-0.48,0.72,arc));
-                    strength*=1.0-0.30*trough;
-                    thickness*=1.0-0.29*trough;
-                }
-                highp float slope=dot(direction,mix(vec3(0.31,0.08,0.43),vec3(0.205,0.29,0.47),cornerProgress));
-                highp float lip=rimCoverage(depth,thickness)*clamp(1.0-slope*(depth-0.5),0.0,1.0);
+                highp vec3 rim=controlRim(p,n,depth,radius,cornerProgress,rimVisibility,rimGain,rimWidth,powerRim);
+                highp float strength=rim.x, thickness=rim.y, lip=rim.z;
                 mediump vec3 reflection = vec3(1.0);
                 highp float reflectionOpacity = lip*strength*flatRimOpacity;
                 if (hasBackdrop) {
-                    lowp vec3 transmitted = mix(frosted,texture2D(sharp,ray).rgb,rimClarity);
-                    lowp float intensity = dot(transmitted,vec3(0.213,0.715,0.072));
-                    mediump vec3 lift = 0.151+0.17*intensity+1.74*(transmitted-intensity);
-                    reflection = min(vec3(1.0),body+lift);
+                    reflection = controlReflection(body,frosted,texture2D(sharp,ray).rgb,rimClarity);
                     reflectionOpacity = lip*strength;
                 }
                 if (pictureControl) {
@@ -154,8 +166,8 @@ ShaderEffect {
                 selected=mix(selected,vec3(1.0),strength*rimCoverage(depth,thickness));
             }
             lowp float materialAlpha = 1.0;
-            highp vec3 ink = mix(body,selected,focusAmount);
-            if (sampled && hasBackdrop) {
+            highp vec3 ink = mix(strongInk && !shortcut ? body*.56 : body,selected,focusAmount);
+            if (sampled && hasBackdrop && !shortcut) {
                 // Let the graphics plane carry actual background information through
                 // the glass. Subtract the expected underlying contribution to keep its tint.
                 // The lip has its own reflected colour. Blending the app through

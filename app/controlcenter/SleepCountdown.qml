@@ -3,6 +3,7 @@ import "../ui"
 
 Item {
     id: card
+    readonly property alias button: cancelButton
     property Item center
     readonly property bool cancelling: !center.device.minutes && center.morphing
     readonly property real p: center.detailFraction
@@ -40,8 +41,8 @@ Item {
                 }"
             CenterText {
                 anchors.centerIn:parent; anchors.verticalCenterOffset:-17
-                center:card.center; motion:card.p; font.weight:Font.Light
-                opacity:.72; font.pixelSize:card.center.device.deadline || card.cancelling ? 74 : 38
+                center:card.center; motion:card.p; opacity:.72
+                font:card.center.device.deadline || card.cancelling ? Style.timerDigits : Style.timerActive
                 text:card.cancelling ? card.center.lastCountdown : card.center.device.deadline ? card.center.device.timerText : Ui.text('Timer Active')
             }
             Row {
@@ -49,10 +50,11 @@ Item {
                 anchors.verticalCenterOffset:45; spacing:8
                 visible:!!card.center.device.deadline || (card.cancelling && !!card.center.lastEndTime)
                 SymbolIcon { glyph:'power'; width:30; height:30; opacity:.7 }
-                CenterText { center:card.center; motion:card.p; font.pixelSize:26; text:card.cancelling ? card.center.lastEndTime : card.center.endTimeText }
+                CenterText { center:card.center; motion:card.p; font: Style.face(26, Font.Normal); text:card.cancelling ? card.center.lastEndTime : card.center.endTimeText }
             }
         }
         CenterButton {
+            id: cancelButton
             anchors.horizontalCenter:parent.horizontalCenter; y:472*card.p
             width:432; height:80; layout:'center'; nested:1; center:card.center; motion:card.p
             label:Ui.text('Cancel Timer'); selected:card.center.page==='countdown' && card.center.row===0
