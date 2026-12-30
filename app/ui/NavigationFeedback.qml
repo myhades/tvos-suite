@@ -32,6 +32,8 @@ Loader {
     onStandbyChanged: if (!standby && player) player.setAudible(true)
     onScreenSaverAudioChanged: if (screenSaverAudio && player) player.setAudible(false)
     onLoaded: item.directory = Qt.binding(function () { return feedback.directory; })
+    onDirectoryChanged: if (typeof previewNavigationSounds !== "undefined")
+        previewNavigationSounds.setMono(Accessibility.mono)
     onRouteChanged: Qt.callLater(settle)
     onMenuDepthChanged: Qt.callLater(settle)
     onSelectionChanged: Qt.callLater(settle)
@@ -52,6 +54,10 @@ Loader {
         // level after a pause. These tuning values are local to the launcher.
         var t = interval < 0 ? 1 : Math.max(0, Math.min(1, (interval - 65) / 355));
         var gain = Math.pow(10, -5 * (1 - t * t * (3 - 2 * t)) / 20);
+        if (Accessibility.mono) {
+            player.play(cue, gain, gain);
+            return;
+        }
         if (route === '' && (cue === 'focus_change_app_icon' || cue === 'focus_change_large')) {
             var angle = Math.PI / 2 * Math.max(0, Math.min(1, .5 + (x - .5) * panWidth));
             // Match the RMS of the bundled stereo recordings by attenuating the louder channel.
