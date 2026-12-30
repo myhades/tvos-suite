@@ -11,6 +11,7 @@ Item {
     property MarqueeMotion motion
     property real gap: 40
     property real fadeWidth: 12
+    property real minimumResolution: 1
     implicitWidth: Math.ceil(label.implicitWidth)
     implicitHeight: label.implicitHeight
     readonly property real travel: highlighted && width > 0 && implicitWidth > width ? implicitWidth + gap : 0
@@ -33,7 +34,8 @@ Item {
             clip: true
             layer.enabled: true
             layer.smooth: true
-            readonly property real resolution: Window.window ? Math.max(1, Window.window.width * Screen.devicePixelRatio / 1920) : 1
+            readonly property real resolution: Math.max(line.minimumResolution,
+                Window.window ? Window.window.width * Screen.devicePixelRatio / 1920 : 1)
             layer.textureSize: Qt.size(Math.ceil(width * resolution), Math.ceil(height * resolution))
             layer.effect: ShaderEffect {
                 property real leading: Math.min(1, line.scrollX / Math.max(1, line.fadeWidth))
