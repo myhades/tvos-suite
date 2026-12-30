@@ -42,7 +42,7 @@ ShaderEffect {
         uniform lowp float lit;
         uniform bool decorate;
 
-        " + Lighting.shader + "
+        " + Lighting.appShader + "
         void main() {
             highp vec2 p = qt_TexCoord0 * px;
             highp vec2 c = vec2(px.x * 0.5, iconCenterY);
@@ -54,9 +54,8 @@ ShaderEffect {
             lowp vec4 icon = (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) ? texture2D(tex, uv) : vec4(0.0);
             lowp vec3 col = icon.rgb + ground * (1.0 - icon.a);
 
-            highp vec2 lighting = decorate ? tileLighting(p, px, radius, lit, false) : vec2(1.0, 0.0);
-            col += (1.0 - col) * lighting.y;
-            gl_FragColor = vec4(col, 1.0) * lighting.x * qt_Opacity;
+            lowp vec4 art = vec4(col, 1.0);
+            gl_FragColor = (decorate ? lightIcon(art, qt_TexCoord0, px, radius, lit) : art) * qt_Opacity;
         }
     "
 }

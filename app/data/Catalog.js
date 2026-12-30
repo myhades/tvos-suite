@@ -7,6 +7,18 @@ var COLS = 6;
 
 // Keep existing tile delegates alive when an app is moved, added or removed.
 function syncAppModel(model, ids) {
+    // Retire missing IDs first. Moving the first icon into a folder would
+    // otherwise move every remaining delegate past that icon, one at a time.
+    if (model.count) {
+        var keep = Object.create(null);
+        ids.forEach(function (id) { keep[id] = true; });
+        for (var end = model.count; end > 0;) {
+            var start = end;
+            while (start > 0 && !keep[model.get(start - 1).aid]) --start;
+            if (start < end) model.remove(start, end - start);
+            end = start - 1;
+        }
+    }
     for (var i = 0; i < ids.length; ++i) {
         if (i < model.count && model.get(i).aid === ids[i]) continue;
         var j = i + 1;
@@ -14,12 +26,13 @@ function syncAppModel(model, ids) {
         if (j < model.count) model.move(j, i, 1);
         else model.insert(i, {aid: ids[i]});
     }
-    if (model.count > ids.length) model.remove(ids.length, model.count - ids.length);
 }
 
-var OWN_ID = 'com.myhades.tvossuite';
+var OWN_ID = 'io.github.myhades.tvossuite';
 var APP_DIR = '/media/developer/apps/usr/palm/applications/' + OWN_ID;
 var DATA_DIR = '/var/lib/tvos-suite';
+var LOCAL_API = 'http://127.0.0.1:47991';
+var BACKUP_DIR = '/media/internal/Backups';
 // Transparent line artwork provided by webOS. Keep port branding and baked backgrounds out.
 var INPUT_ICON_DIR = '/usr/palm/plugins/inputapps/assets/small/light';
 var inputIcons = {
@@ -34,6 +47,7 @@ function inputIcon(key) {
 var SETTINGS_ID = 'tvos-suite.settings';
 var ESCAPE_ID = 'com.webos.app.home';
 var APP_STORE_ID = 'com.webos.app.discovery';
+var SEARCH_ID = 'com.webos.app.voice';
 
 // Presentation defaults and initial Dock order. webOS determines the group of each installed app.
 var KNOWN = [
@@ -74,6 +88,13 @@ function tmdbApps(installedApps) {
     return out;
 }
 function knownApp(id) { for (var i = 0; i < KNOWN.length; i++) if (KNOWN[i].id === id) return KNOWN[i]; return null; }
+function inventory(text) {
+    var parsed = JSON.parse(text);
+    if (!parsed || !Array.isArray(parsed.apps)) return null;
+    var map = {};
+    parsed.apps.forEach(function (a) { map[a.id] = a; });
+    return map;
+}
 function dataUrl(path) { return 'file://' + DATA_DIR + '/' + path; }
 
 /* An app as the Home Screen draws it: the catalog entry (if any) plus what the TV says about it. `tile` is a
@@ -94,9 +115,10 @@ function withArt(base, info, opts) {
     if (custom && custom.icon) {
         delete app.tile;
         app.icon = custom.icon + revision;
+        if (custom.tile) app.gridIcon = custom.tile + revision;
         app.iconSource = 'Custom';
         if (custom.background) { delete app.shelfIcon; app.shelf = custom.background + revision; }
-        else app.shelfIcon = app.icon;
+        else app.shelfIcon = app.gridIcon || app.icon;
         return app;
     }
     if (artwork && artwork.tile) {
@@ -109,7 +131,8 @@ function withArt(base, info, opts) {
         app.tile = dataUrl(info.storeTile);
         app.tileSource = 'App Store';
     }
-    if (!app.tile && info.tileIcon) app.icon = dataUrl(info.tileIcon);
+    // Keep the system icon available if a banner fails to decode.
+    if (info.tileIcon) app.icon = dataUrl(info.tileIcon);
     if (app.tileSource === 'Built-in') {
         if (app.id === APP_STORE_ID) app.tileGradient = 'store';
         if (app.id === SETTINGS_ID) app.tileGradient = 'settings';
@@ -117,6 +140,15 @@ function withArt(base, info, opts) {
     if (artwork && artwork.planes) {
         app.planes = artwork.planes.map(artworkUrl);
         if (artwork.mark) app.brand = { colors: artwork.colors, mark: artworkUrl(artwork.mark) };
+    }
+    // 5:3 adaptation of the macOS 27 Spotlight magnifier and lens vectors.
+    // The built-in layers yield to custom art, replacement packs and flat mode.
+    if (app.id === SEARCH_ID && !artwork) {
+        var searchRoot = (opts.uiRoot || '') + 'search/';
+        if (opts.layers) app.planes = ['background', 'lens', 'magnifier'].map(function (layer) {
+            return searchRoot + layer + '.png' + revision;
+        });
+        app.brand = { colors: ['#202020', '#101011'], mark: searchRoot + 'mark.png' + revision };
     }
     // The supplied Settings tile can also be used when its original planes are unavailable.
     if (app.id === SETTINGS_ID && opts.layers && !app.brand)
@@ -146,8 +178,13 @@ function arrange(installed, store, ownIds, opts) {
         Object.keys(installed).forEach(function (id) {
             var info = installed[id];
             var airplay = id === 'airplay';
-            if (sourceIds.indexOf(id) >= 0 || id === ESCAPE_ID || (!info.visible && !airplay) || ownIds.indexOf(id) >= 0 || knownApp(id)) return;
+            if (sourceIds.indexOf(id) >= 0 || id === ESCAPE_ID || (!info.visible && !airplay && id !== SEARCH_ID) || ownIds.indexOf(id) >= 0 || knownApp(id)) return;
             var base = byTitle(id, info.title);
+            if (id === SEARCH_ID) {
+                base.name = 'Search';
+                base.tile = 'search.png';
+                base.shelf = ['#6e6e73', '#1c1c1e'];
+            }
             if (airplay) {
                 // SAM's ordinary launch only starts the receiver. This endpoint opens its settings.
                 base.open = 'luna://airplay.service/showAirplayPage';
@@ -159,7 +196,7 @@ function arrange(installed, store, ownIds, opts) {
         pool.forEach(function (app) {
             if (app.id === SETTINGS_ID) return; // Local launcher action, outside the webOS inventory.
             // Keep LG's store in Apps. Artwork and TMDB presets do not override webOS classification.
-            app.systemEntry = app.id !== APP_STORE_ID && (app.id === 'airplay' || !!installed[app.id].systemApp);
+            app.systemEntry = app.id !== APP_STORE_ID && (app.id === 'airplay' || app.id === SEARCH_ID || !!installed[app.id].systemApp);
             if (store.seen[app.id]) return;
             var placed = savedOrder.indexOf(app.id) >= 0 || (opts.folders || []).some(function (folder) {
                 return folder.members.indexOf(app.id) >= 0;
@@ -167,18 +204,27 @@ function arrange(installed, store, ownIds, opts) {
             store.seen[app.id] = app.systemEntry && !placed ? 'hidden' : 'shown';
         });
     }
-    sources.forEach(function (source) {
-        var pref = sourcePrefs[source.id] || {};
-        if (pref.mode === 'Off' || (pref.mode !== 'On' && !source.connected)) return;
-        var input = withArt({ id: source.id, name: pref.name || source.label, builtin: true, input: true },
-                            installed && installed[source.id], opts);
+    // Recent tasks can outlive a connection or a Home Screen placement.
+    var inputs = {};
+    function inputArtwork(id, label) {
+        var pref = sourcePrefs[id] || {};
+        var input = withArt({ id: id, name: pref.name || label, builtin: true, input: true },
+                            installed && installed[id], opts);
         var icon = inputIcon(pref.icon);
         if (icon) {
             delete input.tile;
             delete input.planes;
             input.icon = input.shelfIcon = icon;
         }
-        pool.push(input);
+        return input;
+    }
+    sources.forEach(function (source) {
+        var pref = sourcePrefs[source.id] || {};
+        var input = inputs[source.id] = inputArtwork(source.id, source.label);
+        if (pref.mode !== 'Off' && (pref.mode === 'On' || source.connected)) pool.push(input);
+    });
+    Object.keys(sourcePrefs).forEach(function (id) {
+        if (!inputs[id] && installed && installed[id]) inputs[id] = inputArtwork(id);
     });
     pool.forEach(function (a) { byId[a.id] = a; });
     var grouped = {};
@@ -195,6 +241,7 @@ function arrange(installed, store, ownIds, opts) {
     var order = savedOrder.filter(function (id, i) { return byId[id] && savedOrder.indexOf(id) === i; });
     var all = order.map(function (id) { return byId[id]; }).concat(pool.filter(function (a) { return order.indexOf(a.id) < 0; }));
     return {
+        inputs: inputs,
         candidates: all.filter(function (a) { return !a.input && !a.folder; }),
         apps: all.filter(function (a) { return !grouped[a.id] && (a.input || !isHidden(a.id, store)); })
     };

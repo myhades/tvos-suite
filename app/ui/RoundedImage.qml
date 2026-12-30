@@ -1,5 +1,6 @@
 import QtQuick 2.9
 import "../design/materials/TileLighting.js" as Lighting
+import "../design/focus/FocusMotion.js" as FocusMotion
 
 // Apply the shared tile lighting to image artwork in one pass.
 ShaderEffect {
@@ -10,6 +11,7 @@ ShaderEffect {
     property real radius: 28
     property real lit: 0
     property bool poster: false
+    property bool appIcon: false
     property string tileGradient: ""
     property variant alternateTexture: null
     property variant tex: alternateTexture || img
@@ -21,7 +23,9 @@ ShaderEffect {
         asynchronous: true
         smooth: true
         fillMode: Image.PreserveAspectCrop
-        sourceSize: Qt.size(Math.round(root.width * 2), Math.round(root.height * 2))
+        // Keep the focused gear aligned to texels at 2x, including its 2% zoom.
+        readonly property real artworkScale: root.tileGradient === "settings" ? FocusMotion.tileFocusScale * 1.02 : 1
+        sourceSize: Qt.size(2 * Math.round(root.width * artworkScale), 2 * Math.round(root.height * artworkScale))
     }
 
     fragmentShader: "
@@ -33,13 +37,13 @@ ShaderEffect {
         uniform lowp float lit;
         uniform bool poster;
 
-        " + Lighting.shader + "
+        " + (appIcon ? Lighting.appShader : Lighting.shader) + "
         void main() {
+            " + Lighting.sampleArtwork(tileGradient) + "
+            " + (appIcon ? "gl_FragColor = lightIcon(col, qt_TexCoord0, px, radius, lit) * qt_Opacity;" : "
             highp vec2 lighting = tileLighting(qt_TexCoord0 * px, px, radius, lit, poster);
-            lowp vec4 col = texture2D(tex, qt_TexCoord0);
-            " + Lighting.gradientShader(tileGradient) + "
             col.rgb += (col.a - col.rgb) * lighting.y;
-            gl_FragColor = col * lighting.x * qt_Opacity;
+            gl_FragColor = col * lighting.x * qt_Opacity;") + "
         }
     "
 }
