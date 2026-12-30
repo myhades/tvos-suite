@@ -2,27 +2,59 @@ import QtQuick 2.9
 import "../ui"
 import "NoticeTypography.js" as Typography
 import "../design/materials"
+import "../design/materials/GlassLighting.js" as Lighting
 import "../camera"
 import "../ui/SymbolVariants.js" as Symbols
 
 Item {
     id: notice
+    property bool centerBusy: false
+    property real exposure: centerBusy && !expanded ? 0 : 1
+    Behavior on exposure {
+        NumberAnimation { duration: notice.centerBusy ? 155 : 230; easing.type: Easing.OutCubic }
+    }
+    property double pausedMs: -1
+    onCenterBusyChanged: {
+        // Opening Control Center fulfills the profile hint, even before it enters.
+        if (centerBusy && pending && pending.kind === "profile") {
+            pending = null;
+            if (phase === "waiting") phase = "idle";
+        }
+        if (!showing) return;
+        if (centerBusy) {
+            if (profile) { leave(); return; }
+            // Other notices count only visible time and resume with at least 5 seconds.
+            pausedMs=Math.max(0,deadline-Date.now());
+            hold.stop();
+        } else if (pausedMs>=0) {
+            arm(Math.max(5000,pausedMs));
+        }
+    }
     property string kind: ''
+    property var profileInfo:null
+    property real startWidth:0
+    readonly property bool profile:kind==='profile'
+    readonly property bool morph:!Accessibility.reduced && startWidth>0
+    readonly property bool sliding:!Accessibility.reduced && profile && !morph && phase==="entering"
+    readonly property real slotProgress:startWidth>0 && phase!=="idle" ? (phase==="leaving" ? 1 : reveal) : -1
     property string location: ''
     property string title: ''
     readonly property bool titled: companion && title.length > 0
     property string glyph: ''
     readonly property string companionSymbol: Symbols.names.indexOf(glyph) >= 0 ? glyph : ""
-    property bool multiline: false
     readonly property bool hasBody: companion && location.length > 0
     readonly property int minimumHeight: 66
     readonly property int minimumCompanionWidth: Math.round(minimumHeight * 4.5)
-    readonly property int maximumCompanionWidth: 600
-    readonly property int iconInset: companion ? 23 : 18
-    readonly property int copyInsets: iconInset + 43 + 12 + 22
+    // The lock banner already scrolls at 578 × 112, or 392 × 76 in Home coordinates.
+    readonly property int maximumCompanionWidth: 392
+    // At 76 px tall the lock banner has a 43 px house with equal side gaps.
+    readonly property int iconSize: 43
+    readonly property int iconInset: companion ? 13 : 18
+    readonly property int iconGap: companion ? iconInset : 12
+    readonly property int copyInsets: iconInset + iconSize + iconGap + 22
     // The title fades out 20 px before the body's trailing edge.
     readonly property int titleInset: 20
-    MarqueeMotion { id: copyMotion; distance: Math.max(heading.travel, singleBody.travel) }
+    MarqueeMotion { id: copyMotion; distance: singleBody.travel || heading.travel }
     property bool backdropPending: false
     property Item sceneSource
     property Item photo
@@ -42,14 +74,16 @@ Item {
     readonly property string fullScreenCameraId: expanded && viewer.item.layout==="full" ?
         (viewer.item.center.device ? viewer.item.center.device.id : cameraId) : ""
     onExpandedChanged: if (!expanded && viewer.active && showing) {
-        arm(Math.max(0, deadline - Date.now()) + 5000);
+        arm((pausedMs>=0 ? pausedMs : Math.max(0,deadline-Date.now())) + 5000);
         Qt.callLater(function() { if (!notice.expanded) viewer.active = false; });
     }
     property bool openedCamera: false
     property double deadline: 0
     function arm(milliseconds) {
-        deadline = Date.now() + milliseconds;
         hold.stop();
+        pausedMs = centerBusy ? milliseconds : -1;
+        if (centerBusy) return;
+        deadline = Date.now() + milliseconds;
         if (!expanded) {
             hold.interval = milliseconds;
             hold.start();
@@ -63,6 +97,8 @@ Item {
             entry.stop();
             phase = "holding";
             reveal = 1;
+            // An early press takes over an in-flight incubation immediately.
+            viewer.asynchronous = false;
             viewer.active = true;
             if (!viewer.item) return false;
             openedCamera = true;
@@ -96,11 +132,18 @@ Item {
     property bool slotReady: true
     readonly property bool ownsSlot: phase !== 'idle'
     property string phase: 'idle'
+    // Prepare the full-screen controls only after the banner has settled.
+    // The viewer is transparent in tile mode and reuses the doorbell decoder.
+    onPhaseChanged: if (phase === "holding" && door && !viewer.active) {
+        viewer.asynchronous = true;
+        viewer.active = true;
+    }
     property var pending: null
     property real reveal: 0
 
-    function present(type, label, picture, video, id, icon, seconds, homeAssistantEvent, entityId, headingText, wrapBody) {
-        if (type !== 'screenshot' && type !== 'doorbell' && type !== 'companion') return;
+    function present(type, label, picture, video, id, icon, seconds, homeAssistantEvent, entityId, headingText) {
+        if (type !== 'profile' && type !== 'screenshot' && type !== 'doorbell' && type !== 'companion') return;
+        if (type === 'profile' && centerBusy) return;
         if (homeAssistantEvent && doNotDisturb) return;
         var camera = "";
         if (homeAssistantEvent && type === 'doorbell') {
@@ -122,12 +165,14 @@ Item {
         }
         if (pending && pending.photo) pending.photo.destroy();
         var nextPhoto = type === 'doorbell' && picture ? thumbnail.createObject(notice, {source: picture}) : null;
-        pending = {kind: type, entityId: entityId || "", id: id || "", camera: camera, location: label || '', photo: nextPhoto, stream: video || '',
-                   title: (headingText || "").trim(), multiline: !!wrapBody, icon: (icon || "").trim(), seconds: seconds || 10, fromHomeAssistant: !!homeAssistantEvent};
+        pending = {kind: type, profileInfo:type==="profile" ? picture : null, entityId: entityId || "", id: id || "", camera: camera, location: label || '', photo: nextPhoto, stream: video || '',
+                   title: (headingText || "").trim(), icon: (icon || "").trim(), seconds: seconds || 10, fromHomeAssistant: !!homeAssistantEvent};
         if (expanded) return;
         if (phase === 'idle' || phase === 'waiting') {
+            var home=cameraHost && !cameraHost.away && cameraHost.surface;
+            startWidth=home && type!=="doorbell" && !cameraHost.pickerOpen ? home.statusWidth : 0;
             phase = 'waiting';
-            if (slotReady && pending) showPending();
+            if ((slotReady || startWidth>0) && pending) showPending();
         } else if (type === kind) {
             showPending();
         } else if (phase !== 'leaving') {
@@ -146,17 +191,17 @@ Item {
 
     function showPending() {
         var next = pending;
-        pending = null;
         departure.stop();
         openedCamera = false;
         eventId = next.id;
         activeCamera = next.camera;
         cameraId = next.entityId;
+        profileInfo=next.profileInfo;
         kind = next.kind;
+        if (door) startWidth=0;
         fromHomeAssistant = next.fromHomeAssistant;
         location = next.location;
         title = next.title;
-        multiline = next.multiline;
         copyMotion.reset();
         glyph = next.icon;
         stream = next.stream;
@@ -165,13 +210,18 @@ Item {
         if (previousPhoto) previousPhoto.destroy();
         if (reveal < 1 && !entry.running) {
             phase = 'entering';
-            expand.duration = Math.max(1, Math.round(317 * (1 - reveal)));
+            // tvOS 26 power banner, frames 25–47 at 30 fps. The icon
+            // replaces the avatar, then travels with the outgoing clock.
+            const duration = Accessibility.reduced ? 220 : sliding ? 475 : profile ? 560 : morph ? 740 : 317;
+            expand.duration = Math.max(1, Math.round(duration * (1 - reveal)));
             entry.start();
         } else if (!entry.running) {
             phase = 'holding';
         }
+        // Keep the waiting banner alive until the visible phase owns it.
+        pending = null;
         arm((next.camera || next.kind === 'companion') ? next.seconds * 1000 :
-            next.stream && !(doorLoader.item && doorLoader.item.liveReady) ? 7500 : 2917);
+            next.stream && !(doorLoader.item && doorLoader.item.liveReady) ? 7500 : profile ? 4000 : 2917);
     }
 
     function leave() {
@@ -186,23 +236,30 @@ Item {
     onSlotReadyChanged: if (slotReady && phase === 'waiting' && pending) showPending()
     readonly property bool door: kind === 'doorbell'
     readonly property bool companion: kind === 'companion'
-    width: door ? 444 : companion
+    readonly property real fullWidth: profile ? (profileBody.item ? profileBody.item.implicitWidth : 340) : door ? 444 : companion
         ? Math.max(minimumCompanionWidth, Math.min(maximumCompanionWidth,
                    Math.ceil(Math.max(hasBody ? singleBody.implicitWidth : 0, titled ? heading.implicitWidth + titleInset : 0)) + copyInsets)) : 320
-    readonly property int extraLines: multiline && hasBody ? Math.max(0, message.lineCount - 1) : 0
-    readonly property real copyPadding: 24 + Math.min(12, 6 * extraLines)
-    height: door ? width * 9 / 16 + 72 : companion
-        ? Math.max(minimumHeight, copyBlock.implicitHeight + copyPadding) : minimumHeight
-    visible: reveal > 0
-    scale: 0.80 + 0.20 * reveal
-    opacity: reveal
+    readonly property real travel:morph && phase==="entering" ? 1-reveal : 0
+    readonly property bool exchanging: !profile && travel > 0 && reveal > 0
+    readonly property Item outgoingStatus: exchanging ? statusOrigin : null
+    width:fullWidth-(fullWidth-Math.max(startWidth,1))*travel
+    readonly property real statusHeight: 60
+    height: fullHeight - (fullHeight - statusHeight) * travel
+    readonly property real fullHeight: profile ? 78 : door ? width * 9 / 16 + 72 : companion
+        ? Math.max(minimumHeight, copyBlock.implicitHeight + 24) : minimumHeight
+    visible: reveal > 0 && exposure > 0
+    scale: Accessibility.reduced ? 1 : (1 - .12*(1-exposure)) * (sliding || travel>0 ? 1 : .8+.2*reveal)
+    opacity: exposure * (sliding || exchanging ? 1 : travel>0 ? Math.min(1,reveal*4) : reveal)
     transformOrigin: Item.Right
     // At 60 fps the capture reaches ~73% opacity / 95% size five frames into entry.
     SequentialAnimation {
         id: entry
         NumberAnimation {
             id: expand; target: notice; property: 'reveal'; to: 1
-            easing.type: Easing.Bezier; easing.bezierCurve: [0.21, 0.88, 0.39, 0.97, 1, 1]
+            easing.type: Easing.Bezier
+            easing.bezierCurve: notice.sliding ? [0.17, 0.76, 0.50, 1, 1, 1] :
+                                notice.profile ? [0.25, 0.79, 0.37, 1, 1, 1] :
+                                notice.morph ? [0.28, 0.90, 0.26, 1, 1, 1] : [0.21, 0.88, 0.39, 0.97, 1, 1]
         }
         ScriptAction { script: notice.phase = 'holding' }
     }
@@ -215,6 +272,8 @@ Item {
         ScriptAction { script: {
             if (notice.pending) notice.showPending();
             else {
+                notice.startWidth=0;
+                notice.profileInfo=null;
                 notice.phase = 'idle';
                 if (notice.photo) notice.photo.destroy();
                 notice.photo = null;
@@ -223,86 +282,127 @@ Item {
         } }
     }
     Timer { id: hold; interval: 2917; onTriggered: notice.leave() }
-    Loader {
+    NotificationGlass {
+        // Reuse the material but never hold a sampler on an idle notice.
         anchors.fill: parent
-        active: !notice.door && notice.visible
-        sourceComponent: NotificationGlass {
-            foreground: noticeContent
-            radius: height / 2
-            visible: !!sceneSource || !notice.backdropPending
-            sceneSource: notice.sceneSource
-            sceneScale: notice.scale
-            sceneOrigin: Qt.point(notice.x + notice.width * (1 - sceneScale),
-                                  notice.y + notice.height * (1 - sceneScale) / 2)
-        }
+        readonly property bool drawing: !notice.door && notice.visible
+        sampleSize:Qt.size(notice.fullWidth,notice.fullHeight)
+        foreground: drawing && notice.hasBody ? singleBody : null
+        inkOpacity: noticeContent.opacity
+        inkOrigin: Qt.point(noticeContent.x + copyBlock.x, copyBlock.y + (foreground ? foreground.y : 0))
+        radius: height / 2
+        visible: drawing && (!!sceneSource || !notice.backdropPending)
+        sceneSource: drawing ? notice.sceneSource : null
+        sceneScale: notice.scale
+        sceneOrigin: Qt.point(notice.x + notice.width * (1 - sceneScale),
+                              notice.y + notice.height * (1 - sceneScale) / 2)
     }
-    Row {
-        id: noticeContent
-        visible: !notice.door; x:notice.iconInset; height:notice.height; spacing:12
-        SymbolIcon { visible: !notice.companion; anchors.verticalCenter:parent.verticalCenter; glyph:"notice-screenshot" }
-        Item {
-            visible: notice.companion
-            anchors.verticalCenter: parent.verticalCenter
-            width: 43; height: 43
-            SymbolIcon {
-                id: requestedIcon
-                anchors.centerIn: parent
-                width: 35; height: width
-                profile: "notice"; mode: "mono"
-                symbol: notice.companionSymbol
-            }
-            SymbolIcon {
-                anchors.centerIn: parent
-                anchors.alignWhenCentered: false
-                anchors.verticalCenterOffset: -2
-                visible: !requestedIcon.ready
-                width: 43; height: width
-                glyph: "home-tab"
-            }
+    Item {
+        id: bannerContents
+        width:notice.fullWidth; height:notice.fullHeight
+        layer.enabled:notice.travel>0
+        layer.smooth:true
+        layer.effect:ShaderEffect {
+            property variant source
+            property size extent:Qt.size(notice.fullWidth,notice.fullHeight)
+            property size bounds:Qt.size(notice.width,notice.height)
+            fragmentShader:"
+                varying highp vec2 qt_TexCoord0;
+                uniform sampler2D source;
+                uniform highp vec2 extent;
+                uniform highp vec2 bounds;
+                uniform lowp float qt_Opacity;
+                " + Lighting.contour + "
+                void main() {
+                    highp vec2 p=qt_TexCoord0*extent-.5*bounds;
+                    highp float r=min(bounds.x,bounds.y)*.5;
+                    highp float dist=roundDistance(abs(p)-.5*bounds+r,r);
+                    gl_FragColor=texture2D(source,qt_TexCoord0)*clamp(.5-dist,0.,1.)*qt_Opacity;
+                }"
         }
-        Column {
-            id: copyBlock
-            // At 22 px Han glyphs leave less whitespace inside the same line box.
-            spacing: notice.titled && notice.hasBody && (heading.han || singleBody.han) ? 2 : 0
-            anchors.verticalCenter: parent.verticalCenter
-            width: notice.width - notice.copyInsets
-            MarqueeText {
-                id: heading
-                visible: notice.titled
-                width: parent.width - notice.titleInset
-                text: notice.titled ? notice.title.replace(/[\r\n]+/g, " ") : ""
-                highlighted: notice.titled && notice.visible
-                motion: copyMotion
-                readonly property bool han: Typography.containsHan(text)
-                color: "white"; font.pixelSize: 22
-                font.weight: han ? Font.DemiBold : Font.Bold
-                font.letterSpacing: han ? .15 : .7
+        Loader {
+            id:profileBody
+            active:notice.profile && !!notice.profileInfo
+            width:notice.fullWidth; height:notice.height
+            sourceComponent:ProfileNotice { info:notice.profileInfo; preference:notice.buttonHint }
+        }
+        // Keep both rows inside one mask. The old clock must not be sampled
+        // as part of the glass, or it refracts back through the moving rim.
+        Item {
+            id: statusOrigin
+            x: noticeContent.x + notice.iconSize / 2
+            height: notice.statusHeight
+            opacity: notice.travel
+        }
+        Row {
+            id: noticeContent
+            visible: !notice.door && !notice.profile
+            readonly property real origin: notice.startWidth - statusOrigin.height / 2 - notice.iconSize / 2
+            x: notice.iconInset + (origin - notice.iconInset) * notice.travel
+            opacity: notice.exchanging ? Math.min(1, .10 + notice.reveal * 1.04) : 1
+            height: notice.fullHeight
+            spacing: notice.iconGap
+            SymbolIcon { visible: !notice.companion; anchors.verticalCenter:parent.verticalCenter; glyph:"notice-screenshot" }
+            Item {
+                visible: notice.companion
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.alignWhenCentered: false
+                width: notice.iconSize; height: width
+                SymbolIcon {
+                    id: requestedIcon
+                    anchors.centerIn: parent
+                    width: 35; height: width
+                    profile: "notice"; mode: "mono"
+                    symbol: notice.companionSymbol
+                }
+                SymbolIcon {
+                    anchors.centerIn: parent
+                    anchors.alignWhenCentered: false
+                    visible: !requestedIcon.ready
+                    width: parent.width; height: width
+                    glyph: "home-tab"
+                }
             }
-            MarqueeText {
-                id: singleBody
-                visible: notice.hasBody && !notice.multiline
-                width: parent.width
-                text: notice.companion ? notice.location.replace(/[\r\n]+/g, " ") : ""
-                highlighted: visible && notice.visible
-                motion: copyMotion
-                readonly property bool han: Typography.containsHan(text)
-                color: Typography.bodyColor; font.pixelSize: Typography.bodySize
-                font.weight: Typography.bodyWeight(text)
-                font.letterSpacing: Typography.bodySpacing(text)
-            }
-            UiText {
-                id: message
-                visible: !notice.companion || (notice.hasBody && notice.multiline)
-                width: parent.width
-                text: notice.companion ? (notice.multiline ? notice.location : "") : Ui.text('Screenshot Taken')
-                textFormat: Text.PlainText
-                color: notice.companion ? singleBody.color : "white"
-                font.pixelSize: notice.companion ? singleBody.font.pixelSize : 23
-                font.weight: notice.companion ? singleBody.font.weight : Font.DemiBold
-                font.letterSpacing: notice.companion ? singleBody.font.letterSpacing : 0
-                wrapMode: notice.companion ? Text.Wrap : Text.NoWrap
-                maximumLineCount: notice.companion ? 32 : 1
-                elide: Text.ElideRight
+            Column {
+                id: copyBlock
+                // At 22 px Han glyphs leave less whitespace inside the same line box.
+                spacing: notice.titled && notice.hasBody && (heading.han || singleBody.han) ? 2 : 0
+                y: Math.round((notice.fullHeight - height) / 2)
+                width: notice.fullWidth - notice.copyInsets
+                MarqueeText {
+                    id: heading
+                    minimumResolution: 2
+                    visible: notice.titled
+                    width: parent.width - notice.titleInset
+                    text: notice.titled ? notice.title.replace(/[\r\n]+/g, " ") : ""
+                    // A scrolling body takes priority. MarqueeText elides the idle title.
+                    highlighted: notice.titled && notice.visible && !singleBody.travel
+                    motion: copyMotion
+                    readonly property bool han: Style.hasHan(text)
+                    color: "white"; font: Style.face(Typography.bodySize, Font.Bold, han ? Typography.hanSpacing : .08)
+                }
+                MarqueeText {
+                    id: singleBody
+                    minimumResolution: 2
+                    visible: notice.hasBody
+                    width: parent.width
+                    text: notice.companion ? notice.location.replace(/[\r\n]+/g, " ") : ""
+                    highlighted: visible && notice.visible
+                    motion: copyMotion
+                    readonly property bool han: Style.hasHan(text)
+                    color: notice.sceneSource ? "white" : Typography.bodyColor
+                    font: Style.face(Typography.bodySize, Typography.bodyWeight, han ? Typography.hanSpacing : Typography.bodySpacing)
+                }
+                UiText {
+                    visible: !notice.companion
+                    width: parent.width
+                    text: Ui.text('Screenshot Taken')
+                    textFormat: Text.PlainText
+                    color: "white"
+                    font: Style.face(23, Font.DemiBold, Style.hasHan(text) ? Typography.hanSpacing : 0)
+                    maximumLineCount: 1
+                    elide: Text.ElideRight
+                }
             }
         }
     }
@@ -317,13 +417,17 @@ Item {
         opacity: !viewer.item ? 1 : viewer.item.layout === "tile" ?
             Math.max(0, 1 - (viewer.item.chrome + viewer.item.gridBackdrop) * 5) : viewer.item.panelVisibility
         anchors.fill: parent
-        active: notice.door && notice.phase !== 'idle' && notice.phase !== 'waiting'
+        // Incubate the banner while the status capsule leaves its slot.
+        // Never start a decoder on a pending (possibly replaced) event.
+        asynchronous: notice.phase === 'waiting'
+        active: notice.phase === 'waiting' ? !!notice.pending && notice.pending.kind === 'doorbell' :
+                                            notice.door && notice.phase !== 'idle'
         sourceComponent: DoorbellNotice {
             enlarged: notice.expanded
             buttonHint: notice.buttonHint
             sharedFeed: notice.sharedFeed
             playerComponent: notice.cameraPlayer
-            stream: notice.stream
+            stream: notice.phase === 'waiting' ? "" : notice.stream
             onLiveReadyChanged: if (!notice.fromHomeAssistant && liveReady && notice.ownsSlot && notice.phase !== 'leaving') {
                 if (!notice.openedCamera) notice.arm(2917);
             }

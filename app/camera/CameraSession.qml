@@ -9,6 +9,20 @@ Item {
     readonly property var companionCameras: host ? host.companionCameras : []
     readonly property bool cameraInUse: !!center && center.cameraInUse
     function clear() { cameraSnapshots = ({}); offlineCameras = ({}); }
+    onCompanionCamerasChanged: {
+        var ids = companionCameras.map(function(camera) { return camera.id; });
+        cameraSnapshots = retainCameras(cameraSnapshots, ids);
+        offlineCameras = retainCameras(offlineCameras, ids);
+    }
+    function retainCameras(entries, ids) {
+        var next = entries;
+        Object.keys(entries).forEach(function(id) {
+            if (ids.indexOf(id) >= 0) return;
+            if (next === entries) next = Object.assign({}, entries);
+            delete next[id];
+        });
+        return next;
+    }
     onCameraInUseChanged: if (cameraInUse) {
         refreshCameraSnapshot();
         companionCameras.forEach(function(camera) {

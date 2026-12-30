@@ -142,7 +142,7 @@ Item {
         departure=current; initialChrome=oldChrome; initialGrid=oldGrid;
         returningFromPin=!!origin;
         travel=0; mode=target; layout=target;
-        flight.path=path; flight.started=started; flight.start();
+        flight.path=path; flight.started=started; flight.elapsed=0; flight.start();
     }
     function open() {
         if (frame.offline || waitingStep) return;
@@ -156,6 +156,15 @@ Item {
     function close() {
         pinLeadIn.stop();
         if (layout!=="tile" && mode!=="pinned") transition("tile",Motion.contract);
+    }
+    // The pinned view owns its copy of the still after the handoff.
+    function resetSession() {
+        ++snapshotTicket;
+        stillDeadline.stop(); turn.stop(); pinLeadIn.stop(); flight.stop();
+        waitingStep=0; turnDirection=0; turnProgress=1; turnBadgeOpacity=1;
+        outgoingStill=null; outgoingSource=""; outgoingBadges=null; pinStill=null;
+        returningFromPin=false; action=0; gridIndex=0;
+        mode="tile"; layout="tile"; travel=1; initialChrome=0; initialGrid=0;
     }
     function selectAction(index) {
         if (flight.running || index < 0 || index >= actions.length) return;
@@ -228,8 +237,9 @@ Item {
         interval:8; repeat:true
         property var path: Motion.expand
         property double started:0
+        property real elapsed:0
         onTriggered: {
-            var elapsed=Date.now()-started;
+            elapsed=Date.now()-started;
             viewer.travel=Curves.progressAt(path, elapsed / path.duration);
             if (elapsed>=path.duration) {
                 stop();
@@ -257,7 +267,7 @@ Item {
         // Avoid exposing a rectangular backdrop around an opaque, rounded frame.
         visible: opacity > 0 && (fullGrid || frame.needsBackdrop)
         Loader {
-            active: (!!viewer.center.cameraBackground || !!viewer.center.scene) && frostBounds.visible
+            active: !Accessibility.opaque && (!!viewer.center.cameraBackground || !!viewer.center.scene) && frostBounds.visible
             x: -frostBounds.x; y: -frostBounds.y; width:viewer.width; height:viewer.height
             sourceComponent: viewer.center.cameraBackground || !viewer.center.sampledBackground ? homeFrost : sampledFrost
         }
@@ -265,7 +275,7 @@ Item {
             id: homeFrost
             MaterialBlur { scene: viewer.center.cameraBackground || viewer.center.scene; material: Styles.cameraBackdrop }
         }
-        Rectangle { anchors.fill: parent; visible: !viewer.center.scene && !viewer.center.cameraBackground; color: "#29292b" }
+        Rectangle { anchors.fill: parent; visible: Accessibility.opaque || (!viewer.center.scene && !viewer.center.cameraBackground); color: "#29292b" }
         Rectangle { anchors.fill: parent; color: "black"; opacity: frostBounds.fullGrid ? .35 : 0 }
         Component {
             id: sampledFrost
@@ -287,21 +297,49 @@ Item {
                 BlurPass {
                     anchors.fill: parent; visible: true; up: true
                     inputTexture: reduced; textureSize: sampledArt.textureSize
-                    grade: Qt.vector3d(Styles.cameraBackdrop.contrast, Styles.cameraBackdrop.lift, Styles.cameraBackdrop.chroma)
+                    grade: Qt.vector3d(Styles.cameraBackdrop.contrast, Styles.cameraBackdrop.chroma, Styles.cameraBackdrop.lift)
                 }
             }
         }
     }
 
+    // Both strips share a single creation budget. Keep delegates across
+    // camera changes only during this visit. A direct selection never waits
+    // for the next tick, and only the visible grid can request other feeds.
+    Timer {
+        id: prepare
+        property ListModel previews: ListModel {}
+        property ListModel cards: ListModel {}
+        readonly property bool inSession: viewer.inGrid || viewer.layout==="full"
+        readonly property int cameras: inSession ? viewer.cameraCount : 0
+        readonly property int devices: inSession ? viewer.center.cameraAccessories.length : 0
+        readonly property int firstRow: Math.min(9,devices)
+        interval: 16; repeat: true
+        running: viewer.mode==="full" && !flight.running && !accessories.visible &&
+                 (cards.count<firstRow || previews.count<cameras)
+        onTriggered: {
+            if (cards.count<firstRow) cards.append({ordinal:cards.count});
+            else if (previews.count<cameras) previews.append({ordinal:previews.count});
+        }
+        function resize(rows, count, immediate) {
+            if (rows.count>count) rows.remove(count,rows.count-count);
+            if (immediate) while (rows.count<count) rows.append({ordinal:rows.count});
+        }
+        onCamerasChanged: resize(previews,cameras,viewer.inGrid)
+        onDevicesChanged: resize(cards,devices,viewer.mode==="accessories")
+    }
+    onInGridChanged: if (inGrid) prepare.resize(prepare.previews,cameraCount,true)
+    onModeChanged: if (mode==="accessories") prepare.resize(prepare.cards,center.cameraAccessories.length,true)
     Item {
         id: peers
         anchors.fill: parent
+        visible: viewer.inGrid
         readonly property real defocus: viewer.layout==="full" && viewer.initialGrid>0 ?
-                                         Math.min(1,viewer.travel*3) : 0
+                                         Curves.progressAt(Motion.peerBlur,flight.elapsed/Motion.peerBlur.duration) : 0
         opacity: viewer.gridBackdrop * (1-defocus)
         Repeater {
             id: slots
-            model: viewer.inGrid ? viewer.center.cameraChoices : 0
+            model: prepare.previews
             delegate: Item {
                 id: slot
                 readonly property var device: viewer.center.cameraDevices[index] || null
@@ -313,21 +351,20 @@ Item {
                 Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
                 PosterFocusMotion {
                     id: lift
-                    focused: viewer.gridIndex===index
+                    focused: (viewer.inGrid ? viewer.gridIndex : viewer.center.cameraIndex)===index
                     Component.onCompleted: { stop(); amount=focused ? 1 : 0; }
                 }
                 Shadow {
-                    x: -blur; y: -blur+dy
                     shapeW: slot.width; shapeH: slot.height; radius: 32
                     blur: 55; dy: 17; strength: .32; opacity: lift.amount
                 }
                 CameraFrame {
                     anchors.fill: parent; corner: 32; gridBadge: true
                     visible: index !== viewer.center.cameraIndex
-                    videoFeed: visible ? viewer.center.gridFeed(index) : null
+                    videoFeed: viewer.inGrid && visible ? viewer.center.gridFeed(index) : null
                     cameraName: slot.device ? slot.device.title : ""
                     cameraSymbol: slot.device ? slot.device.symbol || "" : ""
-                    imageSource: slot.snapshot.url || ""
+                    imageSource: viewer.inGrid ? slot.snapshot.url || "" : ""
                     snapshotTime: Number(slot.snapshot.timestamp || 0)
                     matte: "#30000000"
                 }
@@ -362,7 +399,7 @@ Item {
         }
     }
     Shadow {
-        x: viewer.surface.x - blur; y: viewer.surface.y - blur + dy
+        x: viewer.surface.x - extent; y: viewer.surface.y - extent + dy
         shapeW: viewer.surface.width; shapeH: viewer.surface.height; radius: 40
         blur: 55; dy: 17; strength: .32
         opacity: Math.max(0, Math.min(1,(viewer.focusScale-1)/.035)) * viewer.panelVisibility
@@ -380,6 +417,7 @@ Item {
         CameraFrame {
             id: frame; anchors.fill:parent
             preparedStill: viewer.preparedStill
+            bottomCorner: viewer.fromDoorbell && !viewer.inGrid && viewer.layout!=="pip" ? 0 : corner
             corner: viewer.layout==="pip" ? 22*viewer.travel :
                 (viewer.inGrid ? 32 : viewer.returningFromPin ? 22 : viewer.fromDoorbell ? viewer.tileWidth * .1 : 40)*(1-viewer.chrome)
             matte: viewer.layout==="pip" ? Qt.rgba(0,0,0,viewer.travel) : Qt.rgba(0,0,0,.18*(1-viewer.chrome))
@@ -438,16 +476,16 @@ Item {
                     id: title
                     anchors.left:identityIcon.right; anchors.leftMargin:26; anchors.right:parent.right
                     height:68
-                    text:frame.cameraName; font.pixelSize:54; font.weight:Font.Bold; color:"white"
+                    text:frame.cameraName; font: Style.face(54, Font.Bold); color:"white"
                     verticalAlignment:Text.AlignVCenter; elide:Text.ElideRight
                 }
                 Row {
                     x:title.x; anchors.bottom:parent.bottom; spacing:18
-                    UiText { height:38; verticalAlignment:Text.AlignVCenter; font.pixelSize:30; color:"#b3ffffff"
+                    UiText { height:38; verticalAlignment:Text.AlignVCenter; font: Style.face(30, Font.Normal); color:"#b3ffffff"
                         text:frame.streaming ? Ui.text("Streaming") : frame.hasStill ? Ui.text("Snapshot") : "" }
                     Rectangle {
                         visible:frame.streaming; width:live.implicitWidth+25; height:38; radius:19; color:"#ff9500"
-                        UiText { id:live; anchors.centerIn:parent; text:Ui.text("LIVE"); font.pixelSize:25; font.weight:Font.DemiBold; color:"white" }
+                        UiText { id:live; anchors.centerIn:parent; text:Ui.text("LIVE"); font: Style.face(25, Font.DemiBold); color:"white" }
                     }
                 }
             }
@@ -469,6 +507,7 @@ Item {
             }
             CameraAccessories {
                 id: accessories
+                rows: prepare.cards
                 anchors.fill: parent
                 cameraView: viewer
                 picture: frame.picture

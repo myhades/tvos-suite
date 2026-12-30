@@ -10,6 +10,7 @@ import "../ui"
 Item {
     id: strip
     property Item cameraView
+    property var rows
     property Item picture
     property bool pictureReady
     readonly property Item controller: cameraView.center
@@ -76,7 +77,7 @@ Item {
         x: 90-offset
         y: strip.height+12-280*strip.reveal
         Repeater {
-            model: strip.visible ? strip.devices.length : 0
+            model: strip.rows
             delegate: Item {
                 id: tile
                 readonly property var device: strip.devices[index] || ({})
@@ -131,8 +132,7 @@ Item {
                         delegate: UiText {
                             width: 166; height: 27
                             verticalAlignment: Text.AlignVCenter
-                            font.pixelSize: 20
-                            font.weight: index===1 ? Font.DemiBold : Font.Medium
+                            font: Style.face(20, index===1 ? Font.DemiBold : Font.Medium)
                             color: tile.highlighted ? "#171719" : "white"
                             Behavior on color { ColorAnimation { duration: 135 } }
                             opacity: index===1 ? 1 : .78

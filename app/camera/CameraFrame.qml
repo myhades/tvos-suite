@@ -10,6 +10,7 @@ Item {
     property Item videoFeed
     property url imageSource
     property real corner: 42
+    property real bottomCorner: corner
     property real badgeOpacity: 1
     // Keep the outgoing identity until both labels disappear. Dots stay visible.
     property real turnBadgeOpacity: 1
@@ -68,6 +69,7 @@ Item {
         property real offlineLevel: frame.offlineMix
         property size px: Qt.size(width,height)
         property real corner: frame.corner
+        property real bottomCorner: frame.bottomCorner
         property real outline: frame.selected ? 2.5 : 0
         property real lineAlpha:frame.outlineStrength
         property variant oldPicture: outgoing
@@ -81,14 +83,15 @@ Item {
             frame.still.implicitWidth / Math.max(1, frame.still.implicitHeight)
         property color matte: frame.matte
         fragmentShader: "varying highp vec2 qt_TexCoord0;
-            uniform highp vec2 px; uniform highp float corner; uniform highp float outline; uniform highp float imageAspect;
+            uniform highp vec2 px; uniform highp float corner; uniform highp float bottomCorner; uniform highp float outline; uniform highp float imageAspect;
             uniform sampler2D source; uniform lowp vec4 matte; uniform lowp float lineAlpha; uniform bool available; uniform lowp float offlineLevel; uniform lowp float qt_Opacity;
             uniform sampler2D oldPicture; uniform bool oldAvailable; uniform highp float turn;
             uniform highp float seam; uniform highp float progress; uniform highp float partTravel;
             void main() {
                 highp vec2 p=(qt_TexCoord0-.5)*px;
-                highp vec2 q=abs(p)-px*.5+corner;
-                highp float d=length(max(q,0.))+min(max(q.x,q.y),0.)-corner;
+                highp float radius=p.y>0. ? bottomCorner : corner;
+                highp vec2 q=abs(p)-px*.5+radius;
+                highp float d=length(max(q,0.))+min(max(q.x,q.y),0.)-radius;
                 highp float ratio=px.x/max(1.,px.y*imageAspect);
                 highp vec2 raw=qt_TexCoord0-vec2(turn*(1.-progress)*partTravel,0.);
                 highp vec2 uv=(raw-.5)*max(vec2(1.),vec2(ratio,1./max(.001,ratio)))+.5;
@@ -131,7 +134,7 @@ Item {
         onVisibleChanged: if (visible) now = Date.now()
         Timer { interval: 1000; repeat: true; running: ageGlass.visible; onTriggered: ageGlass.now = Date.now() }
         UiText {
-            id: age; anchors.centerIn: parent; color: "#292b2e"; font.pixelSize: 20; font.weight: Font.Medium
+            id: age; anchors.centerIn: parent; color: "#292b2e"; font: Style.face(20, Font.Medium)
             readonly property double stamp: frame.snapshotTime || frame.lastStamp
             text: frame.outgoingBadges ? frame.outgoingBadges.age : CameraSource.snapshotAge(stamp, ageGlass.now, Ui.language)
         }
@@ -143,7 +146,7 @@ Item {
         property real presence: frame.labelLive && !frame.offline ? 1 : 0
         Behavior on presence { enabled: !frame.turnDirection; NumberAnimation { duration: 160 } }
         opacity: frame.labelOpacity * presence
-        UiText { id:liveLabel; anchors.centerIn:parent; text:Ui.text("LIVE"); color:"white"; font.pixelSize:21; font.weight:Font.DemiBold }
+        UiText { id:liveLabel; anchors.centerIn:parent; text:Ui.text("LIVE"); color:"white"; font: Style.face(21, Font.DemiBold) }
     }
     CameraGlass {
         visible: frame.nameVisible && opacity > 0
@@ -168,8 +171,7 @@ Item {
             elide: Text.ElideRight
             // The grid uses a larger, darker Medium face than the Home tile.
             textFormat: Text.PlainText
-            font.pixelSize: frame.gridBadge ? 23 : 20
-            font.weight: Font.Medium
+            font: Style.face(frame.gridBadge ? 23 : 20, Font.Medium)
             color: frame.gridBadge ? "#09090b" : "#292b2e"
         }
     }

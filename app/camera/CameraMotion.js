@@ -7,6 +7,8 @@
 var expand = Curves.fromPoints([[0,0],[42,.055],[125,.415],[208,.706],[333,.920],[500,.987],[542,.991],[667,.998],[792,1]]);
 var contract = Curves.fromPoints([[0,0],[42,.112],[125,.511],[208,.784],[333,.952],[458,.990],[625,1]]);
 var enlargeGrid = Curves.fromPoints([[0,0],[42,.034],[125,.385],[208,.686],[333,.898],[500,.983],[542,.991],[667,.997],[833,1]]);
+// Seven-camera grid, sampled at 29.97 fps. Keep the primary flight independent.
+var peerBlur = Curves.fromPoints([[0,0],[33,.35],[67,.83],[100,.96],[133,1]]);
 var pin = Curves.fromPoints([[0,0],[42,.227],[125,.697],[208,.904],[333,.983],[375,.992],[458,.998],[542,1]]);
 
 // New Apple TV 4K After 2 Weeks, 15:33. LIVE badge contrast at 23.976 fps,

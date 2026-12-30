@@ -53,6 +53,8 @@ Item {
         smooth: true
     }
     ShaderEffect {
+        // The moving CameraFrame owns all four edges until it lands.
+        visible: !card.enlarged
         width: parent.width; height: card.videoHeight
         property variant cameraTexture: card.thumbnailTexture
         property variant movingTexture: card.liveReady ? card.decoder.texture : card.thumbnailTexture
@@ -99,7 +101,9 @@ Item {
             }"
     }
     NotificationGlass {
-        foreground: footerContent
+        foreground: hint
+        inkGain: 0.305
+        inkOrigin: Qt.point(footerCopy.x, footerCopy.y + hint.y)
         y: card.videoHeight; width: card.width; height: card.height - y
         radius: card.corner
         joinedTop: true
@@ -112,11 +116,11 @@ Item {
         anchors.right: parent.right; anchors.rightMargin: 14
         y: card.videoHeight - height - 13
         width: Math.max(63, liveLabel.implicitWidth + 20); height: 28; radius: height / 2
-        color: '#ff9f0a'; visible: card.liveReady; opacity: card.liveMix
+        color: '#ff9f0a'; visible: !card.enlarged && card.liveReady; opacity: card.liveMix
         UiText {
             id: liveLabel
             anchors.centerIn: parent; text: Ui.text('LIVE')
-            color: 'white'; font.pixelSize: 19; font.weight: Font.DemiBold
+            color: 'white'; font: Style.face(19, Font.DemiBold)
         }
     }
     Item {
@@ -128,32 +132,36 @@ Item {
             glyph: "notice-doorbell"
         }
         Column {
+            id: footerCopy
             x: 78; width: parent.width - x - 20
-            // Optical line centres in the 72 px footer are 23.5 and 49 px.
+            // Full-height Han glyphs need more leading within the same 72 px footer.
+            spacing: Ui.chinese ? 4 : 0
             anchors.verticalCenter: parent.verticalCenter
-            anchors.verticalCenterOffset: 2
+            anchors.verticalCenterOffset: Ui.chinese ? 0 : 1
             UiText {
                 width: parent.width; text: card.title; elide: Text.ElideRight
-                color: 'white'; font.pixelSize: 21; font.weight: Font.Bold
+                color: 'white'; font: Style.face(21, Font.Bold, Ui.chinese ? Typography.hanSpacing : 0)
             }
             Row {
                 id: hint
+                readonly property font instructionFont: Style.face(21, Typography.bodyWeight,
+                    Ui.chinese ? Typography.hanSpacing : Typography.bodySpacing)
                 // The doorbell's keycap and instruction have equal contrast in the reference frame.
-                readonly property color ink: Typography.bodyColor
-                readonly property string copy: card.instruction.join("")
-                spacing: Ui.language.indexOf('zh') === 0 ? 3 : 6
+                readonly property color ink: card.sceneSource ? "white" : Typography.bodyColor
+                spacing: Style.inlineKeySpacing
                 UiText {
                     text: card.instruction[0].trim(); color: hint.ink
-                    font.pixelSize: Typography.bodySize
-                    font.weight: Typography.bodyWeight(hint.copy)
-                    font.letterSpacing: Typography.bodySpacing(hint.copy)
+                    font: hint.instructionFont
                 }
-                HomeKeyHint { preference: card.buttonHint; inkOpacity: hint.ink.a }
+                RemoteKeyHint {
+                    action: "expandDoorbell"
+                    preference: card.buttonHint
+                    inkOpacity: hint.ink.a
+                    anchors.verticalCenterOffset: Ui.chinese ? 0 : -1
+                }
                 UiText {
                     text: card.instruction[1].trim(); color: hint.ink
-                    font.pixelSize: Typography.bodySize
-                    font.weight: Typography.bodyWeight(hint.copy)
-                    font.letterSpacing: Typography.bodySpacing(hint.copy)
+                    font: hint.instructionFont
                 }
             }
         }

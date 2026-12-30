@@ -21,6 +21,8 @@ BlurDismiss {
     property bool pointerEnabled: false
     property int corner: 0
     property int selected: 1
+    readonly property real buttonFocusX: parent && parent.width > 0 ?
+        (x + width / 2 + (selected - 1) * (buttons.diameter + buttons.spacing)) / parent.width : .5
     property bool confirmHeld: false
     property string cameraName
     property string cameraSymbol
@@ -111,11 +113,11 @@ BlurDismiss {
             }
             Row {
                 id: copy
-                anchors.centerIn: parent; spacing: 7
+                anchors.centerIn: parent; spacing: Style.inlineKeySpacing
                 readonly property var parts: Ui.text("Press %1 for Options", "\ufffc").split("\ufffc")
-                UiText { text:copy.parts[0].trim(); font.pixelSize:23; font.weight:Font.Medium; font.letterSpacing:.45; color:"white" }
-                HomeKeyHint { width:23; preference:pip.buttonHint }
-                UiText { text:(copy.parts[1] || "").trim(); font.pixelSize:23; font.weight:Font.Medium; font.letterSpacing:.45; color:"white" }
+                UiText { text:copy.parts[0].trim(); font:Style.pipInstruction; color:"white" }
+                RemoteKeyHint { width:23; preference:pip.buttonHint }
+                UiText { text:(copy.parts[1] || "").trim(); font:Style.pipInstruction; color:"white" }
             }
         }
         Item {
@@ -150,7 +152,7 @@ BlurDismiss {
                 anchors.horizontalCenter:buttons.horizontalCenter
                 anchors.horizontalCenterOffset:(pip.selected-1)*(buttons.diameter+buttons.spacing)
                 text:Ui.text(pip.actions[pip.selected].caption || pip.actions[pip.selected].name)
-                font.pixelSize:21; font.weight:Font.Medium; font.letterSpacing:.35; color:"white"
+                font:Style.face(21, Font.Medium, .35); color:"white"
             }
         }
     }
