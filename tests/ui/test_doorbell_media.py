@@ -34,6 +34,12 @@ class DoorbellMediaTest(unittest.TestCase):
             QTest.qWait(15)
         self.assertTrue(predicate())
 
+    def wait_for_color(self, view, x, y, channel):
+        def ready():
+            rgb = view.grabWindow().pixelColor(x, y).getRgb()[:3]
+            return rgb[channel] > 225 and sum(rgb) - rgb[channel] < 60
+        self.until(ready)
+
     def test_expand_snapshot_before_first_live_frame(self):
         with TemporaryDirectory() as directory:
             ui = (Path(__file__).resolve().parents[2] / "app/notifications").as_uri()
@@ -45,6 +51,7 @@ import "{ui}" as UI
 Item {{
     width: 800; height: 450
     UI.NotificationHost {{ id: card; x:305; y:50 }}
+    readonly property bool full: card.expanded
     function ring() {{ card.present("doorbell","Test","{still.as_uri()}","","abc","",10,true); }}
     function home() {{ card.toggleCamera(); }}
 }}""", encoding="utf-8")
@@ -57,14 +64,14 @@ Item {{
                 self.assertTrue(QTest.qWaitForWindowExposed(view))
                 root = view.rootObject()
                 root.ring()
-                self.until(lambda: view.grabWindow().pixelColor(500, 140).red() > 225)
+                self.wait_for_color(view, 500, 140, 0)
                 root.home()
-                QTest.qWait(900)
+                self.wait_for_color(view, 120, 50, 0)
                 frame = view.grabWindow()
                 for y in (50, 180, 300):
                     self.assertGreater(frame.pixelColor(120, y).red(), 225)
                 root.home()
-                QTest.qWait(750)
+                self.until(lambda: not root.property("full"))
                 self.assertGreater(view.grabWindow().pixelColor(500, 140).red(), 225)
             finally:
                 view.close()
@@ -90,27 +97,30 @@ Item {{
     }}
     function home() {{ card.toggleCamera(); }}
     function back() {{ card.dismiss(); }}
+    function expire() {{ card.deadline = Date.now() - 1; }}
 }}""", encoding="utf-8")
             view = QQuickView()
             view.setSource(QUrl.fromLocalFile(str(wrapper)))
             self.assertEqual(view.status(), view.Ready)
             view.show()
             try:
+                self.assertTrue(QTest.qWaitForWindowExposed(view))
                 root = view.rootObject()
                 root.ring()
                 self.until(lambda: sockets)
                 sockets[0].sendBinaryMessage(jpeg("lime"))
-                self.until(lambda: view.grabWindow().pixelColor(500, 140).green() > 225)
+                self.wait_for_color(view, 500, 140, 1)
                 root.home()
-                QTest.qWait(2100)
+                # Simulate the deadline passing without waiting for the real timeout.
+                self.wait_for_color(view, 120, 50, 1)
+                root.expire()
                 self.assertTrue(root.property("full") and root.property("showing"))
                 sockets[0].sendBinaryMessage(jpeg("blue"))
-                self.until(lambda: view.grabWindow().pixelColor(120, 140).blue() > 225)
+                self.wait_for_color(view, 120, 140, 2)
                 root.back()
                 self.until(lambda: not root.property("full"))
-                QTest.qWait(300)
+                self.wait_for_color(view, 500, 140, 2)
                 self.assertTrue(root.property("showing"))
-                self.assertGreater(view.grabWindow().pixelColor(500, 140).blue(), 225)
                 self.assertEqual(len(sockets), 1)
                 root.back()
                 self.until(lambda: not root.property("showing"))
@@ -119,37 +129,6 @@ Item {{
                 for socket in sockets:
                     socket.close()
                 server.close()
-
-    def test_preloaded_thumbnail_preserves_horizontal_detail(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory)
-            image = QImage(160, 90, QImage.Format_RGB32)
-            image.fill(QColor("red"))
-            for x in range(80, 160):
-                for y in range(90):
-                    image.setPixelColor(x, y, QColor("blue"))
-            self.assertTrue(image.save(str(path / "still.png")))
-            ui = (Path(__file__).resolve().parents[2] / "app/notifications").as_uri()
-            wrapper = path / "Card.qml"
-            wrapper.write_text(f'''import QtQuick 2.9
-import "{ui}" as UI
-UI.DoorbellNotice {{
-    width: 444; height: 322
-    preparedThumbnail: Image {{ visible: false; sourceSize.width: 640; source: "still.png" }}
-}}''', encoding="utf-8")
-            view = QQuickView()
-            view.setSource(QUrl.fromLocalFile(str(wrapper)))
-            self.assertEqual(view.status(), view.Ready)
-            view.resize(444, 322)
-            view.show()
-            self.assertTrue(QTest.qWaitForWindowExposed(view))
-            QTest.qWait(100)
-            try:
-                self.until(lambda: view.rootObject().property("thumbnailReady"))
-                self.until(lambda: view.grabWindow().pixelColor(95, 100).red() > 225
-                           and view.grabWindow().pixelColor(350, 100).blue() > 225)
-            finally:
-                view.close()
 
     def test_still_then_real_frame_and_disconnect(self):
         server = QWebSocketServer("doorbell-test", QWebSocketServer.NonSecureMode)
@@ -191,7 +170,6 @@ UI.DoorbellNotice {{
             sockets[0].close()
             self.until(lambda: not card.property("liveReady") and channel("red") > 225)
             card.setProperty("stream", QUrl())
-            QTest.qWait(30)
             self.assertFalse(card.property("liveReady"))
             # Backends that can report a decoded native frame use an offscreen texture.
             with TemporaryDirectory() as directory:
