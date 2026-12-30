@@ -2,6 +2,7 @@ import QtQuick 2.9
 
 QtObject {
     id: client
+    property bool polling: true
     property string address
     property bool busy: false
     property string visibleNotice: ""
@@ -21,6 +22,7 @@ QtObject {
     property string dismissedPairing: ""
     property var catalog: null
     property string catalogKey: ""
+    property var software: null
     property var settings: null
     readonly property var environment: settings && settings.enabled && settings.paired && settings.connected &&
                                        catalog && catalog.environment || ({})
@@ -67,6 +69,8 @@ QtObject {
             var challenge = state.pairing && state.pairing.id !== dismissedPairing ? state.pairing : null;
             if ((pairing || {}).id !== (challenge || {}).id) pairing = challenge;
             if (JSON.stringify(state.settings) !== JSON.stringify(settings)) settings = state.settings || null;
+            if ((state.software || software) && JSON.stringify(state.software || null) !== JSON.stringify(software))
+                software = state.software || null;
             var key = JSON.stringify(state.catalog);
             if (key !== catalogKey) { catalogKey = key; catalog = state.catalog; }
             (state.events || []).forEach(function(event) {
@@ -77,8 +81,8 @@ QtObject {
         });
     }
 
-    function configure(field, value, complete) {
-        updateSettings("/ui/settings", {field: field, value: value}, complete);
+    function setIntegrationEnabled(value, complete) {
+        updateSettings("/ui/settings", {field: "enabled", value: value}, complete);
     }
 
     function unpair(complete) {
@@ -122,7 +126,7 @@ QtObject {
 
     property Timer poll: Timer {
         interval: 400
-        running: client.address !== ""
+        running: client.polling && client.address !== ""
         repeat: true
         triggeredOnStart: true
         onTriggered: client.update()
