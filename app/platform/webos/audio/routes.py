@@ -14,7 +14,7 @@ from maintenance import airplay_state
 from luna import POWER, stream
 from bus import DATA, ADAPTER, bridge, call, current
 
-APP = "com.myhades.tvossuite"
+APP = "io.github.myhades.tvossuite"
 OUTPUT_PROVIDER = airplay_state.ROOT / "adapter/start.sh"
 SETTINGS = "com.webos.settingsservice/"
 KEY = {"category":"tvos-suite", "app_id":APP}

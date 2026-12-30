@@ -10,6 +10,7 @@ import "../design/materials"
 
 Item {
     id: hud
+    readonly property alias barMaterial: material
     property Item sceneSource
     property string outputGlyph: "tv-speakers"
     property real level: -1

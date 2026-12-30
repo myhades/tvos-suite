@@ -4,7 +4,8 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 out=$(realpath -m "${1:-$repo/dist/airplay.zip}")
 mkdir -p "$(dirname "$out")"
-work=$(mktemp -d)
+mkdir -p "$repo/.preview/tmp"
+work=$(mktemp -d "$repo/.preview/tmp/airplay-XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
 uv python install cpython-3.12.12-linux-aarch64-gnu --no-bin -i "$work/uvpy"
