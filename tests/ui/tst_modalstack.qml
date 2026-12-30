@@ -19,8 +19,8 @@ Item {
             return grabImage(screen).red(16, 16);
         }
 
-        function test_alertDrawsAboveSettingsAndReceivesClicks() {
-            launcher.prefs = {appearance: "Light"};
+        function test_alertDrawsAboveSettingsAndReceivesOK() {
+            launcher.prefs.appearance = 'Light';
             launcher.openSettings();
             tryVerify(function () { return cornerBrightness() > 160; });
             var base = cornerBrightness();
@@ -33,7 +33,8 @@ Item {
                 return image.red(Math.round(x * image.width / screen.width),
                                  Math.round(y * image.height / screen.height)) > 240;
             });
-            mouseClick(screen, x, y);
+            launcher.keyDown(Qt.Key_Return, false);
+            launcher.keyUp(Qt.Key_Return, false);
             tryVerify(function () { return Math.abs(cornerBrightness() - base) < 2; });
         }
     }

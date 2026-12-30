@@ -171,14 +171,17 @@ Item {
         }
         function test_openMembersPaintAboveBackdrop() {
             var movies = group(5);
-            movies.members[4].color = '#00ff00';
+            // Missing icons deliberately display the neutral grid, regardless of app.color.
+            movies.members[4].tile = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAD0lEQVR4nGNg+M+AQMRxAJ6jD/Flt2QIAAAAAElFTkSuQmCC";
             grid.folder = movies;
             grid.open();
             tryCompare(grid, 'canNavigate', true);
+            tryCompare(grid.tileAt(4), 'artReady', true);
+            waitForRendering(grid.tileAt(4), 500);
             var point = grid.tileAt(4).mapToItem(screen, 28, 75);
             var image = grabImage(screen);
             var x = Math.round(point.x), y = Math.round(point.y);
-            verify(image.green(x, y) - image.red(x, y) > 100);
+            verify(image.green(x, y) - image.red(x, y) > 100, [image.red(x,y),image.green(x,y),image.blue(x,y)].join(","));
         }
     }
 }
