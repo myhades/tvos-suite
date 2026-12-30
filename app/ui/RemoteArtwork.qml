@@ -24,14 +24,16 @@ QtObject {
         accessibility: 'accessibility', accessibilityShortcuts: 'accessibility'
     })
 
-    function hintSource(action, preference) {
-        return sourceFor(action, preference === "Siri Remote" ? "siri-3" : "lg-magic");
+    function keyFor(action, preference) {
+        var keys = preference === "Siri Remote" ? siriRemote3 : lgMagic;
+        return Object.prototype.hasOwnProperty.call(keys, action) ? keys[action] : '';
     }
 
-    function sourceFor(action, remote) {
-        if (remote === undefined) remote = 'lg-magic';
-        var keys = remote === 'siri-3' ? siriRemote3 : remote === 'lg-magic' ? lgMagic : null;
-        if (!keys || !Object.prototype.hasOwnProperty.call(keys, action)) return '';
-        return Qt.resolvedUrl('../../assets/ui/remote/' + remote + '/' + keys[action] + (action === 'expandDoorbell' ? '.png' : '.svg'));
+    function hintSource(action, preference) {
+        var key = keyFor(action, preference);
+        if (!key) return '';
+        var remote = preference === "Siri Remote" ? "siri-3" : "lg-magic";
+        var extension = key === 'home' || key === 'tv' ? '.png' : '.svg';
+        return Qt.resolvedUrl('../../assets/ui/remote/' + remote + '/' + key + extension);
     }
 }
