@@ -7,8 +7,9 @@ import tempfile
 import time
 
 from app_frames import call
+import chooser
 
-APP = "com.myhades.tvossuite"
+APP = "io.github.myhades.tvossuite"
 STOCK = "com.webos.app.home"
 INSTALL = Path("/media/developer/apps/usr/palm/applications") / APP
 PROFILE = Path("/var/webos-profile/override") / (APP + ".json")
@@ -46,18 +47,13 @@ def effective():
 
 
 def select(app):
+    if app == APP and chooser.installed():
+        return
     checked(SAM + "setDefaultApp", {"category": "home", "appId": app})
 
 
 def rescan():
     checked(PROFILES + "debug/rescan")
-
-
-def remove_home_hooks():
-    sys.path.insert(0, str(DATA.parent / "lifecycle"))
-    import recover
-    for name in recover.HOME_SERVICES:
-        (recover.INIT / recover.SERVICE_HOOKS[name]).unlink(missing_ok=True)
 
 
 def absent():
@@ -66,17 +62,21 @@ def absent():
     result = call(SAM + "getAppInfo", {"id": APP})
     message = str(result.get("errorText", "")).lower()
     return (result.get("returnValue") is False
-            and any(word in message for word in ("not exist", "not found", "not installed")))
+            and (any(word in message for word in ("not exist", "not found", "not installed"))
+                 or message == "invalid appid specified or unsupported application type: " + APP))
 
 
 def status():
     record, default, idle = effective()
-    return {"selection": record, "home": default["categories"].get("home"),
+    return {"homeChooser": chooser.installed(), "selection": record, "home": default["categories"].get("home"),
             "idle": idle.get("appId") if idle.get("support") else None,
             "owned": PROFILE.is_file(), "enabled": STATE.is_file()}
 
 
 def enable():
+    if chooser.installed():
+        disable()
+        return
     info = checked(SAM + "getAppInfo", {"id": APP})["appInfo"]
     if "home" not in info.get("appCategory", []) or not (INSTALL/"app/main.qml").is_file():
         raise RuntimeError("Launcher missing or not a registered Home app")
@@ -91,10 +91,13 @@ def enable():
     cats["home"] = APP
     body = {"defaultApps": {"support": True, "categories": cats},
             "idleApp": {"support": True, "appId": APP}}
-    changed = not PROFILE.exists() or json.loads(PROFILE.read_text()) != body
+    try:
+        changed = json.loads(PROFILE.read_text()) != body
+    except (FileNotFoundError, ValueError):
+        changed = True
     if changed:
         atomic(PROFILE, body, 0o644)
-    if changed or default["categories"].get("home") != APP or idle.get("appId") != APP:
+    if changed or default["categories"].get("home") != APP or not idle.get("support") or idle.get("appId") != APP:
         rescan()
     if record != APP:
         select(APP)
@@ -108,7 +111,8 @@ def disable():
         return
     previous = json.loads(STATE.read_text())["previous"]
     record, _, _ = effective()
-    if record == APP:
+    # Home Chooser may have selected this same app. Never reverse its choice.
+    if record == APP and not chooser.PROFILE.exists():
         if not call(SAM + "getAppInfo", {"id": previous}).get("returnValue"):
             previous = STOCK
         select(previous)
@@ -123,7 +127,6 @@ if __name__ == "__main__":
             time.sleep(15)
             if absent():
                 disable()
-                remove_home_hooks()
                 raise SystemExit(0)
         enable()
     elif sys.argv[1:] == ["enable"]:

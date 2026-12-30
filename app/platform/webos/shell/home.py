@@ -11,10 +11,11 @@ import sys
 import time
 
 from app_frames import CACHE, call
-from cards import RUNNING, launch, primary_card
+from cards import RUNNING, launch, primary_card, system_settings
 from channel import CORE, SHELL, HOME_TIMEOUT, SETTINGS, endpoint, init_cache, receive, send, Subscriptions, watch_directory
 from remote import replace_volume
-from selection import APP, INSTALL, STATE, STOCK, enable, select
+from selection import APP, INSTALL, STATE, STOCK, disable, enable, select
+import chooser
 from volume import RELAY_VOLUME
 import saver_policy
 
@@ -129,10 +130,18 @@ class Activation:
             self.deadline = time.monotonic() + HOME_TIMEOUT
             if not delivered:
                 self.finish(token, "", None)
-        elif not delivered and kind in ("volume-up", "volume-down"):
-            call("com.webos.audio/" + ("volumeUp" if kind == "volume-up" else "volumeDown"))
-        elif not delivered and kind == "recents":
-            launch(APP, "recents")
+        elif not delivered:
+            try:
+                if kind in ("volume-up", "volume-down"):
+                    call("com.webos.audio/" + ("volumeUp" if kind == "volume-up" else "volumeDown"))
+                elif kind in ("quick", "settings"):
+                    system_settings(kind)
+                elif kind == "recents":
+                    launch(APP, "recents")
+                elif kind == "center":
+                    system_settings("quick")
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                print("Gesture unavailable:", kind, error, flush=True)
 
     def finish(self, token, owner, frame):
         if not self.token or token != self.token or self.attempts:
@@ -194,16 +203,28 @@ class Activation:
 def run():
     init_cache()
     (CACHE / "remote-ready").unlink(missing_ok=True)
+    if chooser.installed():
+        disable()
+        return
     warm = WarmHome()
     remote = device = relay_fd = None
     asleep = True
     power_state = {}
     windows = []
     running = None
-    inputs_fd = watch_directory("/dev/input")
+    remote_failed = False
+    try:
+        inputs_fd = watch_directory("/dev/input")
+    except OSError:
+        inputs_fd = None
     selection_fd = watch_directory(STATE.parent)
+    try:
+        apps_fd = watch_directory(chooser.APPLICATIONS)
+    except OSError:
+        apps_fd = None
     with selectors.DefaultSelector() as sel, Subscriptions(sel) as bus, endpoint(CORE) as sock, concurrent.futures.ThreadPoolExecutor(2) as jobs:
         bypass = False
+        selected = False
 
         def fallback():
             nonlocal bypass
@@ -216,7 +237,7 @@ def run():
         native_marker = CACHE / "commands/active.native-saver"
         def connect_relay():
             nonlocal relay_fd
-            if relay_fd is None:
+            if selected and relay_fd is None:
                 relay_fd = relay_input()
                 if relay_fd is not None:
                     sel.register(relay_fd, selectors.EVENT_READ, "relay")
@@ -239,35 +260,48 @@ def run():
                     remote.wait(timeout=.5)
                 except subprocess.TimeoutExpired:
                     remote.terminate()
-                    remote.wait()
+                    try:
+                        remote.wait(timeout=.5)
+                    except subprocess.TimeoutExpired:
+                        remote.kill()
+                        remote.wait()
                 remote = None
             (CACHE/"remote-ready").unlink(missing_ok=True)
 
         def hook():
-            nonlocal remote, device
-            if remote or bypass:
+            nonlocal remote, device, remote_failed
+            if remote or bypass or remote_failed or not selected:
                 return
-            device, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             try:
-                remote = subprocess.Popen([sys.executable, str(REMOTE), str(child.fileno())],
-                                          pass_fds=(child.fileno(),))
-            finally:
-                child.close()
-            sel.register(device, selectors.EVENT_READ, "remote")
+                parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+                with child:
+                    sel.register(parent, selectors.EVENT_READ, "remote")
+                    device = parent
+                    remote = subprocess.Popen([sys.executable, str(REMOTE), str(child.fileno())],
+                                              pass_fds=(child.fileno(),))
+            except OSError as error:
+                remote_failed = True
+                unhook()
+                print("Remote unavailable:", error, flush=True)
 
 
         def action(kind, home_single=False):
             if kind == "ready":
                 (CACHE / "remote-ready").touch()
-            elif not asleep and not native_marker.exists() and STATE.is_file():
+            elif selected and not asleep and not native_marker.exists() and STATE.is_file():
                 if kind == "home":
                     warm.generation += 1
                 activation.request(kind, home_single, primary_card(windows))
 
         try:
             sel.register(selection_fd, selectors.EVENT_READ, "selection")
+            if apps_fd is not None:
+                sel.register(apps_fd, selectors.EVENT_READ, "applications")
+            else:
+                bus.add("com.webos.applicationManager/listApps")
             sel.register(sock, selectors.EVENT_READ, "response")
-            sel.register(inputs_fd, selectors.EVENT_READ, "inputs")
+            if inputs_fd is not None:
+                sel.register(inputs_fd, selectors.EVENT_READ, "inputs")
             connect_relay()
             for method in (POWER, WINDOWS, RUNNING):
                 bus.add(method)
@@ -291,7 +325,17 @@ def run():
                 timeout = max(0, min(deadlines) - time.monotonic()) if deadlines else None
                 for key, reply in bus.events(timeout):
                     which = key if isinstance(key, str) else key.data
-                    if which == "selection":
+                    if which in ("applications", "com.webos.applicationManager/listApps"):
+                        if which == "applications":
+                            os.read(apps_fd, 65536)
+                        if chooser.installed():
+                            activation.cancel()
+                            unhook()
+                            disconnect_relay()
+                            profile.result()
+                            disable()
+                            return
+                    elif which == "selection":
                         os.read(selection_fd, 65536)
                         if not STATE.is_file():
                             return
@@ -301,10 +345,13 @@ def run():
                             activation.finish(*reply)
                     elif which == "inputs":
                         os.read(inputs_fd,65536)
+                        remote_failed = False
                         connect_relay()
                         if not asleep and not native_marker.exists() and remote is None:
                             hook()
                     elif which == "relay":
+                        if relay_fd is None or key.fd != relay_fd:
+                            continue
                         from remote import EVENT
                         try:
                             events = os.read(relay_fd, EVENT.size * 32)
@@ -335,7 +382,10 @@ def run():
                     elif which == "remote":
                         if device is None or key.fileobj is not device:
                             continue
-                        msg = device.recv(40)
+                        try:
+                            msg = device.recv(40)
+                        except OSError:
+                            msg = b""
                         if msg:
                             kind = msg.decode("ascii")
                             prefix, separator, mapped = kind.partition(":")
@@ -345,6 +395,8 @@ def run():
                                 action(kind)
                         else:
                             unhook()
+                            # Retry only on hotplug or wake, never on every window event.
+                            remote_failed = True
                             print("Magic Remote unavailable; Home is handled by SAM", flush=True)
                     else:
                         if reply is None:
@@ -361,12 +413,24 @@ def run():
                             running = any(a.get("id") == APP for a in reply.get("running", []))
                         elif which == SETTINGS:
                             defaults = reply.get("settings", {}).get("defaultApps")
+                            if isinstance(defaults, dict):
+                                selected = defaults.get("home") == APP
+                                if selected:
+                                    connect_relay()
+                                    if not asleep and not native_marker.exists():
+                                        hook()
+                                else:
+                                    activation.cancel()
+                                    unhook()
+                                    disconnect_relay()
                             if isinstance(defaults, dict) and not defaults.get("home") and profile.done():
                                 jobs.submit(select, APP)
                         elif which == POWER:
                             power_state = reply
                             if reply.get("state") == "Active Standby":
                                 bypass = False
+                            if asleep and reply.get("state") == "Active":
+                                remote_failed = False
                             asleep = reply.get("state") != "Active"
                         elif which == WINDOWS:
                             windows = reply.get("foregroundAppInfo", [])
@@ -386,15 +450,18 @@ def run():
                 now = time.monotonic()
                 activation.expire(now)
                 card = primary_card(windows)
-                eligible = (card and card != APP and not bypass and not activation.token and
-                            not any(v.get("appId") == APP for v in windows) and
+                eligible = (selected and card and card != APP and not bypass and not activation.token and
+                            not any(v.get("appId") in (APP, APP + ".cover") for v in windows) and
                             not native_marker.exists() and (INSTALL / "app/main.qml").is_file())
                 warm.update(now, asleep, running, eligible)
                 warm.fire(now, jobs)
         finally:
             disconnect_relay()
             unhook()
-            os.close(inputs_fd)
+            if inputs_fd is not None:
+                os.close(inputs_fd)
+            if apps_fd is not None:
+                os.close(apps_fd)
             os.close(selection_fd)
 
 

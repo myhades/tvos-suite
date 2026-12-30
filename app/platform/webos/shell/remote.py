@@ -22,7 +22,7 @@ DOUBLE = .26
 SETTINGS_KEYS = (139, 793)  # IR_KEY_MENU and IR_KEY_QMENU in the LG keymap
 DEFAULTS = {"home": ("home", "center", "recents"), "settings": ("quick", "settings", "none")}
 ACTIONS = frozenset(("none", "home", "recents", "center", "quick", "settings"))
-DB = (Path.home() / ".local/share/com.myhades.tvossuite/QML/OfflineStorage/Databases" /
+DB = (Path.home() / ".local/share/io.github.myhades.tvossuite/QML/OfflineStorage/Databases" /
       (hashlib.md5(b"tvos-suite").hexdigest() + ".sqlite"))
 
 _last_mapping = {}
@@ -74,7 +74,7 @@ def replace_volume():
             return False
         with closing(sqlite3.connect(DB.as_uri()+"?mode=ro", uri=True, timeout=.025)) as connection:
             row = connection.execute("SELECT v FROM kv WHERE k='prefs'").fetchone()
-        return bool(row and json.loads(row[0]).get("replaceVolumeSlider") is True)
+        return not row or json.loads(row[0]).get("replaceVolumeSlider") is not False
     except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, AttributeError):
         return False
 
@@ -142,8 +142,13 @@ class Gestures:
 
 
 def device(name):
-    matches = [d for d in Path("/sys/class/input").glob("event*")
-               if (d / "device/name").read_text().strip() == name]
+    matches = []
+    for d in Path("/sys/class/input").glob("event*"):
+        try:
+            if (d / "device/name").read_text().strip() == name:
+                matches.append(d)
+        except OSError:  # unrelated input device disappeared during enumeration
+            continue
     if len(matches) != 1:
         raise RuntimeError("Dedicated Magic Remote unavailable: " + name)
     return Path("/dev/input") / matches[0].name
@@ -208,8 +213,12 @@ def run(channel):
         def emit(action):
             channel.send(action.encode("ascii"))
 
+        def home_single(action):
+            if not notice_key(HOME):
+                emit("home-single:" + action)
+
         gestures = {
-            "home": Gestures(emit, "home", lambda action: emit("home-single:" + action)),
+            "home": Gestures(emit, "home", home_single),
             "settings": Gestures(emit, "settings"),
         }
         pointer = PointerFilter()
@@ -242,7 +251,7 @@ def run(channel):
                             raise OSError("Remote event overflow")
                         button = "home" if code == HOME else "settings" if code in SETTINGS_KEYS else None
                         intercepted = False
-                        if kind == 1 and value == 1 and code in NOTICE_KEYS and notice_key(code):
+                        if kind == 1 and value == 1 and code != HOME and code in NOTICE_KEYS and notice_key(code):
                             notice_owned.add(code)
                         if kind == 1 and code in notice_owned:
                             intercepted = True
@@ -264,7 +273,7 @@ def run(channel):
                             g = gestures[button]
                             if value == 1 and code not in owned:
                                 enabled,actions = mapping(button)
-                                owned[code] = enabled or g.single is not None
+                                owned[code] = enabled or g.single is not None or (code == HOME and notice_key(code, probe=True))
                                 if g.single is None: g.actions = actions
                             intercepted = owned.get(code,False)
                             if intercepted: g.key(value,time.monotonic())
