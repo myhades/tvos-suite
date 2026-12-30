@@ -1,51 +1,70 @@
 import QtQuick 2.9
+import "../shell"
+import "../data/Catalog.js" as Catalog
+import "../platform/webos/MaintenanceRequest.js" as Maintenance
+import "../data/Store.js" as Store
 
-// No page order or automatic navigation. The setup view owns when to load and advance.
-QtObject {
-    id: setup
-    property var host
-    property var status: null
-    property bool busy: false
-    readonly property bool ready: !!status && !!status.ready
-    readonly property bool pending: ready && !status.complete
-    readonly property bool preview: !!host && (!host.onTv || !!host.previewReturn)
-
-    function request(action, data, done) {
-        if (busy) { if (done) done(false, "busy"); return; }
-        busy = true;
-        function receive(reply, error) {
-            busy = false;
-            if (reply && !reply.error) {
-                var next = {};
-                for (var key in status) next[key] = status[key];
-                for (var field in reply) next[field] = reply[field];
-                status = next;
-                if (done) done(true, "");
-            } else if (done) done(false, error || (reply && reply.error) || "unavailable");
+// The webOS receiver is already running. Pairing never owns its lifetime.
+Item {
+    id: service
+    property var luna
+    property string appId
+    property var state: ({})
+    property bool reading: false
+    property var archive: null
+    signal listening(string address, string host)
+    signal verified(string result)
+    signal imported(bool ok)
+    signal committed(bool ok)
+    CompanionClient { id: client; address:Catalog.LOCAL_API; polling:false }
+    function call(uri,data,done) { luna.call(uri,data,done); }
+    function request(action,data,done) {
+        Maintenance.send(client,appId,call,action,data,done);
+    }
+    function scan() {
+        if (!reading) {
+            reading=true;
+            client.request("/ui/setup",null,function(reply) {
+                reading=false;
+                if (reply) service.state=reply;
+            });
         }
-        if (!preview) {
-            host.maintenanceRequest(action, data, receive);
-            return;
-        }
-        // Preview state stays in memory. Never read or write device backups here.
-        Qt.callLater(function() {
-            if (action === "info") receive(status || {ready:true, complete:false, step:"",
-                imported:false, selected:false, useHome:false, backups:[], automatic:false, privacy:host.privacyEnabled});
-            else if (action === "setup-save") receive(data);
-            else if (action === "setup-finish") receive({complete:true, selected:data.useHome,
-                useHome:data.useHome, step:"", imported:false});
-            else if (action === "auto-setting") receive({automatic:data.enabled});
-            else receive(null, "unavailable");
+        return state.backups || [];
+    }
+    function is_paired() { return !!state.paired; }
+    function prepare_receiver() {
+        if (is_paired()) { listening(client.address, ""); return; }
+        client.request("/ui/setup/address",{},function(reply) {
+            var host=reply && reply.host || "";
+            service.listening(host ? client.address : "",host);
         });
     }
-    function load(done) { request("info", {page:"setup"}, done); }
-    function save(step, useHome, done) {
-        request("setup-save", {step:step, useHome:useHome}, done);
+    function cancel_pairing() {
+        client.request("/ui/setup/cancel",{},function() {});
     }
-    function finish(useHome, done) { request("setup-finish", {useHome:useHome}, done); }
-    function setAutomatic(enabled, done) { request("auto-setting", {enabled:enabled}, done); }
-    // Success restarts the launcher. The next load returns the saved continuation.
-    function restore(file, password, resumeStep, done) {
-        request("import", {file:file, password:password, resumeStep:resumeStep}, done);
+    function verify(file,password) {
+        archive=null;
+        request("setup-verify",{file:file,password:password},function(reply) {
+            var result=reply && reply.verification || "invalid";
+            if (result==="ready") archive={file:file,password:password,finishSetup:true};
+            service.verified(result);
+        });
+    }
+    function apply() {
+        // A successful import replaces the webOS process. Only failure is
+        // delivered to the old UI. Do not claim success before the handoff.
+        var data=archive;
+        archive=null;
+        if (!data) { service.imported(false); return; }
+        request("import",data,function(reply) {
+            if (!reply || !reply.imported) service.imported(false);
+        });
+    }
+    function finish(choices) {
+        request("setup-finish",choices,function(reply) {
+            if (reply && reply.unavailable) console.warn("Unavailable setup options:",reply.unavailable.join(", "));
+            if (reply && reply.complete) Store.reloadSetup();
+            service.committed(!!reply && !!reply.complete);
+        });
     }
 }

@@ -1,0 +1,167 @@
+"""Desktop onboarding uses the same archives and TLS receiver as webOS, in a separate profile."""
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+
+from PyQt5.QtCore import QObject, QProcess, pyqtSignal, pyqtSlot
+
+from launcher_service import LauncherService
+from maintenance import backup_archive, user_data
+from preview_paths import REOPEN_PROFILE
+
+
+class PreviewSetupService(QObject):
+    listening = pyqtSignal(str, str, arguments=["address", "host"])
+    verified = pyqtSignal(str, arguments=["result"])
+    imported = pyqtSignal(bool, arguments=["ok"])
+
+    def __init__(self, directory, app, backups=None):
+        super().__init__(app)
+        self.directory = directory
+        self.DATA = directory / "data"
+        self.backups = backups or directory / "Backups"
+        self.backups.mkdir(parents=True, exist_ok=True)
+        self.worker = ThreadPoolExecutor(max_workers=1)
+        self.document = None
+        self.receiver = None
+        self.imported.connect(self._restart_on_success)
+        app.aboutToQuit.connect(self.close)
+
+    def close(self):
+        self.worker.shutdown(wait=True)
+        self.stop_receiver()
+
+    def stop_receiver(self):
+        if self.receiver:
+            self.receiver.close()
+            self.receiver = None
+
+    @pyqtSlot(result=bool)
+    def is_paired(self):
+        # The bridge commits the token only after HA sends its first catalog.
+        # Don't start a listener or expose credentials just to choose a page.
+        try:
+            state = json.loads((self.DATA / "companion/device.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return isinstance(state, dict) and bool(state.get("token"))
+
+    @pyqtSlot()
+    def prepare_receiver(self):
+        # The first TLS identity can take longer to generate than the page turn.
+        self.worker.submit(self._start_receiver)
+
+    def _start_receiver(self):
+        try:
+            address = self.listen()
+            host = self.receiver.begin_pairing()
+        except OSError:
+            address = host = ""
+        self.listening.emit(address, host)
+
+    @pyqtSlot()
+    def cancel_pairing(self):
+        self.worker.submit(self.end_pairing)
+
+    def end_pairing(self):
+        if self.receiver:
+            self.receiver.end_pairing()
+
+    def _finish_receiver(self):
+        address = self.listen()
+        self.end_pairing()
+        self.listening.emit(address, "")
+
+    def resume(self):
+        return self.listen()
+
+    def listen(self):
+        if not self.receiver:
+            self.receiver = LauncherService(self.DATA / "companion", "tvOS Suite Preview", ui_port=0)
+        return f"http://127.0.0.1:{self.receiver.local_port}"
+
+    @pyqtSlot(result="QStringList")
+    def scan(self):
+        return backup_archive.backups(self.backups)
+
+    @staticmethod
+    def require(condition, error):
+        if not condition:
+            raise ValueError(error)
+
+    @staticmethod
+    def atomic(path, content):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+            tmp = Path(out.name)
+            try:
+                out.write(content)
+                out.close()
+                tmp.replace(path)
+            finally:
+                tmp.unlink(missing_ok=True)
+
+    @pyqtSlot(str, str)
+    def verify(self, name, password):
+        self.worker.submit(self._verify, name, password)
+
+    def _verify(self, name, password):
+        self.document = None
+        try:
+            self.require(name in self.scan(), "Missing backup")
+            path = self.backups / name
+            self.require(path.stat().st_size <= 64 * 1024**2, "Oversized backup")
+            doc = backup_archive.unseal(path.read_bytes(), password)
+            user_data.validate(self, doc)
+            self.document = doc
+        except backup_archive.AuthenticationError:
+            self.verified.emit("password")
+        except Exception:
+            self.verified.emit("invalid")
+        else:
+            self.verified.emit("ready")
+
+    @pyqtSlot("QVariantMap", result=bool)
+    def finish(self, choices):
+        self.worker.submit(self._finish_receiver)
+        database = self.directory / "state" / "Databases" / user_data.DB.name
+        try:
+            with closing(sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)) as db, db:
+                user_data.apply_setup(db, choices)
+        except sqlite3.Error:
+            return False
+        return True
+
+    @pyqtSlot()
+    def apply(self):
+        self.worker.submit(self._apply)
+
+    def _apply(self):
+        try:
+            self.stop_receiver()
+            db = self.directory / "state" / "Databases" / user_data.DB.name
+            user_data.restore(self, self.document, db)
+        except Exception:
+            self.imported.emit(False)
+        else:
+            self.imported.emit(True)
+        finally:
+            self.document = None
+
+    @pyqtSlot(bool)
+    def _restart_on_success(self, ok):
+        if not ok:
+            return
+        if os.environ.get("TVOS_SUITE_RESET_DEMO"):
+            self.parent().exit(REOPEN_PROFILE)
+            return
+        args = [str(Path(__file__).with_name("preview.py")), "--restored-setup", "--windowed"]
+        if QProcess.startDetached(sys.executable, args):
+            self.parent().quit()
+        else:
+            self.imported.emit(False)

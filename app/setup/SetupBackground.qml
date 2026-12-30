@@ -5,6 +5,7 @@ import QtQuick 2.9
 Item {
     id: scene
     property url poster
+    readonly property alias posterItem: still
     property url movie
     property Component player
     property int tailGuard: 450
@@ -18,9 +19,17 @@ Item {
     property var second: null
     readonly property var primary: current === 0 ? first : second
     readonly property var next: current === 0 ? second : first
-    readonly property bool ready: !!primary && !!primary.item && primary.item.frameReady
+    property bool failed:false
+    function retire() {
+        failed=true;
+        mixing=false;
+        warming=false;
+        blend=0;
+    }
+    readonly property bool ready: !failed && !!primary && !!primary.item && primary.item.frameReady
 
     Image {
+        id: still
         anchors.fill: parent
         source: scene.poster
         fillMode: Image.PreserveAspectCrop
@@ -35,22 +44,27 @@ Item {
             readonly property bool front: scene.current === index
             readonly property int playhead: item ? item.position : 0
             readonly property bool prepared: !!item && item.frameReady
-            onPlayheadChanged: if (front) scene.advance(); else scene.blendFrames()
+            onPlayheadChanged: {
+                if (front) scene.advance(); else scene.blendFrames();
+            }
+            onStatusChanged: if (status===Loader.Error) Qt.callLater(scene.retire)
+            readonly property bool decoderFailed: !!item && item.failed===true
+            onDecoderFailedChanged: if (decoderFailed) Qt.callLater(scene.retire)
             onPreparedChanged: if (prepared) scene.advance()
-            active: !!scene.player && !!String(scene.movie) && (front || scene.warming)
+            active: !scene.failed && !!scene.player && !!String(scene.movie) && (front || scene.warming)
             sourceComponent: scene.player
             z: front ? 1 : 2
             opacity: !prepared ? 0 : front ? 1 : scene.blend
             onLoaded: {
                 item.source = scene.movie;
                 item.playing = Qt.binding(function() {
-                    return front ? (!item.duration || item.position < item.duration - scene.tailGuard) : scene.mixing;
+                    return !!item && (front ? (!item.duration || item.position < item.duration - scene.tailGuard) : scene.mixing);
                 });
             }
         }
     }
     function advance() {
-        if (!primary || !primary.item || !primary.item.duration || mixing) return;
+        if (failed || !primary || !primary.item || !primary.item.duration || mixing) return;
         var left = primary.item.duration - primary.item.position - tailGuard;
         if (left <= dissolve + preroll) warming = true;
         if (left <= dissolve && next && next.item && next.item.frameReady) {
