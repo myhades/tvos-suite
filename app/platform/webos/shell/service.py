@@ -11,12 +11,12 @@ import sys
 import time
 
 from app_frames import CACHE, HOME, SAM, call, publish, update_recents
-from center_frames import CenterFrames
-from selection import APP, INSTALL, STATE, absent, disable, remove_home_hooks
-from cards import RUNNING, external, launch, primary_card, safe_sample
+from selection import APP, STATE
+import chooser
+from cards import RUNNING, external, launch, primary_card, safe_sample, system_settings
 from saver import request_screen_saver, saver_settings
 from remote import DB
-from channel import CORE, SHELL, HOME_TIMEOUT, SETTINGS, endpoint, init_cache, receive, send, Subscriptions, watch_directory
+from channel import CORE, SHELL, HOME_TIMEOUT, SETTINGS, endpoint, init_cache, receive, send, Subscriptions
 from volume import adjust_volume, arc_marker
 import saver_policy
 
@@ -103,19 +103,6 @@ def request_reboot(token, previous, asleep):
         print("Device restart refused:", error, flush=True)
 
 
-def begin_reload(token, previous, asleep):
-    if not fresh_home_request(token, previous, asleep, "reload"):
-        return None
-    try:
-        if call(SAM).get("appId") != APP:
-            return None
-        if call("com.webos.applicationManager/closeByAppId", {"id": APP}).get("returnValue"):
-            return time.monotonic() + 6
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print("Reload refused:", error, flush=True)
-    return None
-
-
 def request_standby(token, previous, asleep):
     # The first settings reply is persisted state. Never replay it at boot.
     if (previous is None or token == previous or asleep or not isinstance(token, str)
@@ -132,9 +119,11 @@ def request_standby(token, previous, asleep):
 ARC_VOLUME = "com.webos.service.eim/getArcVolume"
 # EIM expects Qt keys, not evdev codes. It emits both CEC press and release.
 def run():
+    if chooser.installed():
+        return
     init_cache()
     requests = CACHE / "commands"
-    for pattern in ("*.return", "*.center", "*.volume", "*.arc-level", "*.hud", "*.panel", "*.saver", "*.wake"):
+    for pattern in ("*.return", "*.center", "*.volume", "*.arc-level", "*.hud", "*.panel", "*.saver", "*.saver.mapped", "*.wake"):
         for path in requests.glob(pattern):
             path.unlink()
     volume_marker = None
@@ -145,7 +134,28 @@ def run():
     camera_marker = None
     jobs = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     idle_jobs = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-    center_frames = CenterFrames()
+    try:
+        from center_frames import CenterFrames
+        center_frames = CenterFrames(jobs)
+    except Exception as error:
+        print("Overlay sampling unavailable:", error, flush=True)
+        center_frames = None
+
+    def sample_center(method, *args):
+        nonlocal center_frames
+        if center_frames is None:
+            return
+        try:
+            getattr(center_frames, method)(*args)
+        except Exception as error:
+            print("Stopping overlay sampling:", error, flush=True)
+            failed, center_frames = center_frames, None
+            if method != "close":
+                try:
+                    failed.close()
+                except Exception as close_error:
+                    print("Overlay cleanup failed:", close_error, flush=True)
+
     tasks = read_tasks()
     try:
         initial = update_recents() or []
@@ -156,17 +166,18 @@ def run():
     publish(CACHE/"tasks.json", {"apps": tasks, "visits": visits})
     active = ""
     prepared = None
+    prepared_at = 0
     capture = None
     pending_app = ""
     launcher_running = None
     asleep = True
     power_state = {}
     windows_state = []
-    recent_due = missing_due = verify_center = None
+    recent_due = verify_center = None
     command = None
     closing_center = False
     saver_token = None
-    installed_fd = watch_directory(INSTALL.parent)
+    saver_owner = None
     idle_config = 0
     idle_due = time.monotonic()
     idle_attempt = None
@@ -209,7 +220,7 @@ def run():
                     path.unlink(missing_ok=True)
 
         def refresh_center_frames():
-            nonlocal saver_token
+            nonlocal saver_token, saver_owner
             card = primary_card(windows_state)
             overlay = any(w.get("appId") == APP and w.get("displayId", 0) == 0
                           and w.get("windowType") == "_WEBOS_WINDOW_TYPE_OVERLAY" for w in windows_state)
@@ -218,28 +229,32 @@ def run():
             # Recents excludes the stock Home, but its graphics follow the same
             # per-card capture decision as any other background for our HUD.
             owner = card if card and card != APP and re.fullmatch(r"[a-zA-Z0-9_.-]+", card) else None
-            if not overlay or asleep:
+            if not overlay or blocked() or (saver_token and card != saver_owner):
                 if saver_token:
+                    (requests/(saver_token+".mapped")).unlink(missing_ok=True)
                     (requests/saver_token).unlink(missing_ok=True)
                     (requests/(saver_token+".wake")).unlink(missing_ok=True)
                 saver_token = None
+                saver_owner = None
             elif not saver_token:
                 try:
                     saver = json.loads((CACHE/"saver.json").read_text())
                     token = saver.get("token", "")
                     if (re.fullmatch(r"[0-9]+\.saver", token) and saver.get("app") == card and
                             saver.get("expires", 0) >= round(time.time()*1000)):
-                        saver_token = token
+                        (requests/(token+".mapped")).touch()
+                        saver_token, saver_owner = token, card
                         # Each request may claim a single overlay.
                         (CACHE/"saver.json").unlink(missing_ok=True)
                 except (OSError, ValueError, TypeError):
                     pass
-            center_frames.observe(owner if not asleep else None, overlay, floating)
+            sample_center("observe", owner if not asleep else None, overlay, floating)
 
         def foreground(app):
-            nonlocal active, tasks, recent_due
+            nonlocal active, tasks, recent_due, prepared_at
             if app == active:
                 return
+            prepared_at = 0
             active = app
             if external(app):
                 tasks = ([app] + [v for v in tasks if v != app])[:MAX_TASKS]
@@ -250,6 +265,7 @@ def run():
                 recent_due = time.monotonic()+.35
 
         def action(token, kind, home_single):
+            nonlocal prepared_at
             nonlocal prepared, capture, pending_app, command, verify_center, closing_center
             nonlocal volume_marker, camera_marker
             if blocked() or not STATE.is_file():
@@ -283,8 +299,7 @@ def run():
                         prepared = None
                         return
             if kind in ("quick", "settings"):
-                app = "com.webos.app.quicksettings" if kind == "quick" else "com.palm.app.settings"
-                call("com.webos.applicationManager/launch", {"id":app,"params":{} if kind=="quick" else {"target":"general"}})
+                system_settings(kind)
                 return
             if kind == "none":
                 return
@@ -298,6 +313,7 @@ def run():
             if returning.deadline is not None and kind in ("prepare", "home"):
                 return
             if kind == "prepare":
+                prepared_at = time.monotonic()
                 pending_app = primary_card(windows_state) or active
                 prepared = None
                 if external(pending_app) and (capture is None or capture.done()):
@@ -333,10 +349,16 @@ def run():
                 if command:
                     (requests/command).unlink(missing_ok=True)
                 command = f"{time.monotonic_ns()}.center"
+                # The Home key-down already requested an app-scoped capture.
+                # Only a successful sample from this hold can serve the panel.
+                sample = prepared if (prepared_at and pending_app == card and
+                                      time.monotonic() - prepared_at < .7) else None
+                prepared_at = 0
                 pending_app = card
-                publish(CACHE/"center.json", {"token": command, "app": card, "expires": round(time.time()*1000)+12000})
+                publish(CACHE/"center.json", {"token": command, "app": card, "closing": closing_center,
+                                              "expires": round(time.time()*1000)+12000})
                 if external(card) and not closing_center:
-                    center_frames.prepare(card, command)
+                    sample_center("prepare", card, command, sample)
                 if launcher_running is False and card != APP and not closing_center:
                     launch(APP, "shellCenter")
                     verify_center = None
@@ -355,13 +377,11 @@ def run():
             prepared = None
 
         try:
-            sel.register(installed_fd, selectors.EVENT_READ, "install")
             for method in (SAM, POWER, RUNNING, WINDOWS, ARC_VOLUME):
                 bus.add(method)
             bus.add("saver-timing", SETTINGS, category="option", keys=["screenSaverTimer"])
             power_scope = {"app_id": APP, "category": "tvos-suite"}
             last_power = None
-            reload_deadline = None
             try:
                 call("com.webos.settingsservice/setSystemSettings",
                      {**power_scope, "settings": {"powerRequest": "idle"}})
@@ -369,7 +389,7 @@ def run():
                 print("Power request initialization failed:", error, flush=True)
             bus.add("standby", SETTINGS, **power_scope, keys=["powerRequest"])
             while STATE.is_file():
-                deadlines = [d for d in (recent_due, missing_due, verify_center, idle_due, returning.deadline, reload_deadline) if d is not None]
+                deadlines = [d for d in (recent_due, verify_center, idle_due, returning.deadline) if d is not None]
                 timeout = max(0,min(deadlines)-time.monotonic()) if deadlines else None
                 for key, reply in bus.events(timeout):
                     which = key if isinstance(key, str) else key.data
@@ -388,7 +408,7 @@ def run():
                             last_power = None
                         elif which == WINDOWS:
                             windows_state = []
-                            center_frames.observe(None, False)
+                            refresh_center_frames()
                         elif which == POWER:
                             asleep = True
                             idle_due = time.monotonic()
@@ -403,19 +423,13 @@ def run():
                         continue
                     if which == "standby":
                         token = reply.get("settings", {}).get("powerRequest", "")
-                        if reload_deadline is None:
-                            if isinstance(token, str) and token.startswith("reboot:"):
-                                request_reboot(token, last_power, asleep)
-                            else:
-                                reload_deadline = begin_reload(token, last_power, asleep)
-                                if reload_deadline is None:
-                                    request_standby(token, last_power, asleep)
+                        if isinstance(token, str) and token.startswith("reboot:"):
+                            request_reboot(token, last_power, asleep)
+                        else:
+                            request_standby(token, last_power, asleep)
                         last_power = token
                         continue
-                    if which == "install":
-                        os.read(installed_fd,65536)
-                        missing_due = time.monotonic()+15 if not (INSTALL/"app/main.qml").is_file() else None
-                    elif which == ARC_VOLUME:
+                    if which == ARC_VOLUME:
                         arc_level = arc_marker(requests, arc_level, reply.get("Volume"))
                     elif which == "saver-idle":
                         if reply.get("status") in ("expired", "removed"):
@@ -429,6 +443,8 @@ def run():
                     else:
                         if which == WINDOWS:
                             windows_state = reply.get("foregroundAppInfo", [])
+                            if prepared_at and primary_card(windows_state) != pending_app:
+                                prepared_at = 0
                             refresh_center_frames()
                         elif which == SAM:
                             foreground(reply.get("appId",""))
@@ -440,30 +456,14 @@ def run():
                             power_state = reply
                             if reply.get("state") and asleep != (reply["state"] != "Active"):
                                 asleep = reply["state"] != "Active"
+                                prepared_at = 0
                                 idle_due = time.monotonic()
                                 refresh_center_frames()
                 now = time.monotonic()
                 returning.observe(now, windows_state, blocked() or bool(saver_token))
-                # Wait for the old process to leave SAM before relaunching.
-                # Never reuse a previous settings request after sleep or restart.
-                if reload_deadline is not None:
-                    if asleep or not STATE.is_file():
-                        reload_deadline = None
-                    elif launcher_running is False or now >= reload_deadline:
-                        reload_deadline = None
-                        try:
-                            launch(APP, "reload")
-                        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-                            print("Reload failed:", error, flush=True)
                 if now >= idle_due:
                     configure_idle()
                     idle_due = now+5
-                if missing_due is not None and now >= missing_due:
-                    if absent():
-                        disable()
-                        remove_home_hooks()
-                        return
-                    missing_due = None if (INSTALL/"app/main.qml").is_file() else now+15
                 if recent_due is not None and now >= recent_due:
                     jobs.submit(update_recents)
                     recent_due = None
@@ -473,12 +473,14 @@ def run():
                     (requests/command).unlink(missing_ok=True)
                     if (not blocked() and launcher_running is False
                             and not closing_center and external(active) and pending_app == active):
-                        launch(APP, "shellCenter")
+                        try:
+                            launch(APP, "shellCenter")
+                        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                            print("Control Center launch failed:", error, flush=True)
                     verify_center = None
         finally:
-            center_frames.close()
+            sample_center("close")
             stop_idle()
-            os.close(installed_fd)
             jobs.shutdown(wait=True)
             audio_jobs.shutdown(wait=True)
             idle_jobs.shutdown(wait=True)

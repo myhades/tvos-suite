@@ -19,11 +19,16 @@ SETTINGS = "com.webos.settingsservice/"
 SAM = "com.webos.applicationManager/"
 APPS = ("netflix", "amazon", "com.disney.disneyplus-prod", "youtube.leanback.v4", "com.apple.appletv")
 # Do not include contentminer, rec-info-adapter, LG Home, voice, or discovery.
+# Leave admanager available. Some video apps wait for getAdid at launch.
+# Keep LivePick and LG Channels untouched: both can provide user-facing features.
 GROUPS = {
-    "ads": ((), ("acr2", "admanager", "adoverlay-service", "livepick-plus", "sportsalarm")),
-    "reports": (("remotelogger", "service-logger", "rdxd", "uploadd"), ("uploadd",)),
-    "channels": (("dmost",), ()),
+    "recognition": ((), ("acr2",)),
+    "ads": ((), ("adoverlay-service",)),
+    "sports": ((), ("sportsalarm",)),
+    "reports": (("remotelogger", "service-logger"), ()),
+    "diagnostics": (("rdxd", "uploadd"), ("uploadd",)),
 }
+FAILURES = (OSError, RuntimeError, ValueError, subprocess.SubprocessError)
 OPTIONS = {
     "option": dict(livePlus="off", livePromotion="off", webOSPromotionVideo="off",
                    promotionStreamer="off", lgChannelAutoStart="off"),
@@ -54,41 +59,83 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
-def supported():
-    info = luna("com.webos.service.tv.systemproperty/getSystemInfo",
-                {"keys": ["firmwareVersion", "sdkVersion", "modelName"]})
-    return (info.get("sdkVersion") == "11.2.0" and info.get("firmwareVersion") == "43.21.96"
-            and info.get("modelName", "").startswith("OLED77C5PCA"))
-
-
 def settings(category, keys):
-    return luna(SETTINGS + "getSystemSettings", {"category": category, "keys": list(keys)}).get("settings", {})
+    result = luna(SETTINGS + "getSystemSettings", {"category": category, "keys": list(keys)})
+    values = result.get("settings") if isinstance(result, dict) else None
+    return values if isinstance(values, dict) else {}
 
 
-def once():
-    if (DATA / "configured").exists():
-        return
+def available_options(category, target):
+    # Some releases reject an entire query when one of the keys is missing.
+    try:
+        values = settings(category, target)
+    except FAILURES:
+        return {}
+    if not values and len(target) > 1:
+        for key in target:
+            try:
+                values.update(settings(category, [key]))
+            except FAILURES:
+                continue
+    return {k: v for k, v in values.items() if k in target and v in ("on", "off")}
+
+
+def supported():
+    if DISABLE.exists():
+        return False
+    # No model or firmware list. This read-only check also works after a Re:New upgrade.
+    if any(path.is_file() and not path.is_symlink() and (not mounted(path) or (BLOCK.exists() and path.samefile(BLOCK)))
+           for path in (Path("/usr/sbin") / name for name in ("acr2", "adoverlay-service"))):
+        return True
+    if any((Path(folder) / (unit + ".service")).is_file()
+           for folder in ("/lib/systemd/system", "/usr/lib/systemd/system")
+           for unit in ("remotelogger", "service-logger", "rdxd", "uploadd")):
+        return True
+    return any(available_options(category, target) for category, target in OPTIONS.items())
+
+
+def configure(before=None):
+    # These are user preferences. Respect subsequent edits on boot and disable.
+    applied = 0
     for category, target in OPTIONS.items():
-        current = settings(category, target)
-        changes = {k: v for k, v in target.items() if current.get(k) != v}
-        if changes:
-            require(set(changes) <= current.keys(), "unsupported setting in " + category)
-            luna(SETTINGS + "setSystemSettings", {"category": category, "settings": changes})
-            require(settings(category, changes) == changes, "setting not applied in " + category)
-    (DATA / "configured").touch()
+        current = available_options(category, target)
+        for key, old in current.items():
+            value = target[key]
+            if old != value:
+                try:
+                    luna(SETTINGS + "setSystemSettings", {"category": category, "settings": {key: value}})
+                    require(settings(category, [key]).get(key) == value, "change not applied")
+                    if key == "contentRecommendation" and before:
+                        try:
+                            check_feeds(before)
+                        except FAILURES:
+                            # Keep third-party app shelves when the firmware couples
+                            # this switch to both LG Home and app recommendations.
+                            luna(SETTINGS + "setSystemSettings", {"category": category, "settings": {key: old}})
+                            raise
+                except FAILURES as error:
+                    print("Skipping", category, key, error, file=sys.stderr)
+                    continue
+            applied += 1
+    if applied:
+        (DATA / "configured").touch()
+    return applied
 
 
-def baseline():
+def baseline(apps=APPS):
     sizes = {}
-    for app in APPS:
-        result = luna(SAM + "getContents", {"launchPointId": app + "_default"})
-        if result.get("returnValue") and isinstance(result.get("contents"), list):
+    for app in apps:
+        try:
+            result = luna(SAM + "getContents", {"launchPointId": app + "_default"})
+        except FAILURES:
+            continue
+        if isinstance(result, dict) and result.get("returnValue") and isinstance(result.get("contents"), list):
             sizes[app] = len(result["contents"])
     return sizes
 
 
 def check_feeds(before):
-    after = baseline()
+    after = baseline(before) if before else {}
     lost = [app for app, count in before.items() if app not in after or (count and not after[app])]
     require(not lost, "missing recommendations: " + ", ".join(lost))
     return after
@@ -99,9 +146,9 @@ def active(unit):
 
 
 def healthy():
-    return (active("tvos-suite-shell")
-            and all(active(n) for n in ("ls-hubd", "sam", "surface-manager-daemon", "settings-service",
-                                        "contentminer", "rec-info-adapter")))
+    # Privacy can be enabled during setup, including with the system Home.
+    # Only the OS services used by this policy must be running.
+    return all(active(n) for n in ("ls-hubd", "sam", "surface-manager-daemon", "settings-service"))
 
 
 def record(changes):
@@ -119,13 +166,16 @@ def restrict(group, changes):
     # Some Luna services can be activated even when their systemd unit is masked.
     for name in dynamic:
         path = Path("/usr/sbin") / name
-        require(path.is_file() and not path.is_symlink() and not mounted(path), "unexpected executable: " + name)
+        if not path.is_file() or path.is_symlink() or mounted(path):
+            continue
         changes["mounts"].append(name)
         record(changes)
         run("mount", "--bind", str(BLOCK), str(path))
         require(path.samefile(BLOCK), "mount failed: " + name)
     owned = []
     for unit in units:
+        if unit in dynamic and unit not in changes["mounts"]:
+            continue
         state = run("systemctl", "show", unit+".service", "-p", "LoadState", "--value").stdout.strip()
         if state in ("masked", "not-found"):
             continue
@@ -144,16 +194,17 @@ def restrict(group, changes):
                     os.kill(int(pid), signal.SIGTERM)
             except FileNotFoundError:
                 pass
+    if not (any(name in changes["mounts"] for name in dynamic) or owned):
+        return
     time.sleep(.6)
-    require(not any(active(u) for u in units), "still active: " + group)
+    require(not any(active(u) for u in units if u in changes["units"]), "still active: " + group)
     for name in dynamic:
+        if name not in changes["mounts"]:
+            continue
         require(not run("pidof", name, check=False).stdout.strip(), "still running: " + name)
 
 
-def restore():
-    if not JOURNAL.exists():
-        return
-    changes = json.loads(JOURNAL.read_text())
+def undo(changes):
     errors = []
     for name in reversed(changes["mounts"]):
         path = Path("/usr/sbin") / name
@@ -165,14 +216,42 @@ def restore():
         run("systemctl", "start", "--no-block", *restart)
     # LS2 starts its dynamic executables on demand with their proper service identity.
     require(not errors, "restore failed: " + ", ".join(errors))
-    JOURNAL.unlink()
+
+
+def restore():
+    if JOURNAL.exists():
+        undo(json.loads(JOURNAL.read_text()))
+        JOURNAL.unlink()
     (RUN / "active").unlink(missing_ok=True)
+
+
+def apply_groups(before):
+    protected = [u for u in ("contentminer", "rec-info-adapter") if active(u)]
+    changes = {"units": {}, "mounts": []}
+    for group in GROUPS:
+        # Keep a complete crash journal, but only undo this group on failure.
+        prior = {"units": changes["units"].copy(), "mounts": changes["mounts"][:]}
+        try:
+            restrict(group, changes)
+            if changes == prior:
+                continue
+            require(healthy() and all(active(u) for u in protected), "system service unavailable")
+            if group in ("ads", "sports", "recognition"):
+                check_feeds(before)
+        except FAILURES as error:
+            undo({"units": {k:v for k,v in changes["units"].items() if k not in prior["units"]},
+                  "mounts": changes["mounts"][len(prior["mounts"]):]})
+            changes = prior
+            record(changes)
+            print("Skipping", group, error, file=sys.stderr)
+    require(healthy() and all(active(u) for u in protected), "system service unavailable")
+    return bool(changes["units"] or changes["mounts"])
 
 
 def execute(action):
     if action == "audit":
         print(json.dumps({"supported": supported(), "healthy": healthy(), "feeds": baseline(),
-                          "options": {c: settings(c, keys) for c, keys in OPTIONS.items()}}))
+                          "options": {c: available_options(c, keys) for c, keys in OPTIONS.items()}}))
         return
     if action == "status":
         print(json.dumps({"enabled": ENABLED.exists() and not DISABLE.exists(),
@@ -190,21 +269,17 @@ def execute(action):
     PENDING.touch()
     try:
         require(not DISABLE.exists() and supported() and healthy(), "unsupported or not ready")
-        before = baseline()
-        require(bool(before), "recommendation API unavailable")
-        if not (RUN / "active").exists():
+        runtime = (RUN / "active").exists()
+        before = baseline() if not runtime or action == "enable" else {}
+        if not runtime:
             restore()
             BLOCK.touch(mode=0o600)
-            changes = {"units": {}, "mounts": []}
-            for group in GROUPS:
-                restrict(group, changes)
-                require(healthy(), "system service unavailable")
-                print(group, check_feeds(before), flush=True)
-            require(not any(active(u) for units, _ in GROUPS.values() for u in units), "service restarted")
-            (RUN / "active").touch()
+            runtime = apply_groups(before)
+            if runtime:
+                (RUN / "active").touch()
         if action == "enable":
-            once()
-            check_feeds(before)
+            configured = configure(before)
+            require(configured or runtime, "No supported privacy controls")
             ENABLED.touch()
         PENDING.unlink()
     except BaseException:

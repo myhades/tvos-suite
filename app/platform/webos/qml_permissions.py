@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 
-APP_ID = "com.myhades.tvossuite"
+APP_ID = "io.github.myhades.tvossuite"
 BASE = Path("/var/luna-service2-dev")
 
 

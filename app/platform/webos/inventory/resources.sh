@@ -1,6 +1,6 @@
 #!/bin/sh
 DATA=/var/lib/tvos-suite
-RESOURCES=/media/developer/apps/usr/palm/applications/com.myhades.tvossuite/app/platform/webos/maintenance/resources.py
+RESOURCES=/media/developer/apps/usr/palm/applications/io.github.myhades.tvossuite/app/platform/webos/maintenance/resources.py
 
 # Kodi receives focus after the QML launcher has saved a fresh play request. The foreground
 # subscription also works on a clean install where "kodiPlay" has never been written.
@@ -17,7 +17,7 @@ kodi_watch() {
 aerial_watch() {
   while :; do
     timeout 300 luna-send -i luna://com.webos.settingsservice/getSystemSettings \
-      '{"app_id":"com.myhades.tvossuite","category":"tvos-suite","keys":["aerial"],"subscribe":true}' 2>/dev/null |
+      '{"app_id":"io.github.myhades.tvossuite","category":"tvos-suite","keys":["aerial"],"subscribe":true}' 2>/dev/null |
     while IFS= read -r line; do
       req=$(printf '%s\n' "$line" | sed -n 's/.*"aerial": *"\([A-Za-z0-9-]*:[0-9]*\)".*/\1/p')
       [ -n "$req" ] && [ "$req" != "$(cat "$DATA/screensaver/last-request" 2>/dev/null)" ] || continue
@@ -34,7 +34,7 @@ aerial_watch() {
 aerial_cancel_watch() {
   while :; do
     timeout 300 luna-send -i luna://com.webos.settingsservice/getSystemSettings \
-      '{"app_id":"com.myhades.tvossuite","category":"tvos-suite","keys":["aerialCancel"],"subscribe":true}' 2>/dev/null |
+      '{"app_id":"io.github.myhades.tvossuite","category":"tvos-suite","keys":["aerialCancel"],"subscribe":true}' 2>/dev/null |
     while IFS= read -r line; do
       token=$(printf '%s\n' "$line" | sed -n 's/.*"aerialCancel": *"\([0-9]*\)".*/\1/p')
       [ -n "$token" ] && [ "$token" != "$(cat "$DATA/screensaver/last-aerial-cancel" 2>/dev/null)" ] || continue
@@ -48,7 +48,7 @@ aerial_cancel_watch() {
 shelf_cache_watch() {
   while :; do
     timeout 300 luna-send -i luna://com.webos.settingsservice/getSystemSettings \
-      '{"app_id":"com.myhades.tvossuite","category":"tvos-suite","keys":["shelfCache"],"subscribe":true}' 2>/dev/null |
+      '{"app_id":"io.github.myhades.tvossuite","category":"tvos-suite","keys":["shelfCache"],"subscribe":true}' 2>/dev/null |
       python3 "$DATA/shelf/providers.py" --watch-cache
     sleep 2
   done
@@ -68,5 +68,6 @@ while :; do
   fi
   # Refresh personalized shelves independently of inventory changes, once per watch cycle.
   ( flock -n 6 || exit 0; python3 "$DATA/shelf/providers.py" ) 6>/tmp/tvos-suite-shelf.lock &
-  sleep 300
+  # The webOS shell builtin can return early when a background worker exits.
+  /bin/sleep 300
 done

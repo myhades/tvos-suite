@@ -37,8 +37,9 @@ try:
 except Exception:
     store = {}
 
-# Hidden LG apps tvos-suite still shows as tiles, with the TV own icons.
-shown_hidden = {"com.webos.app.hdmi1", "com.webos.app.hdmi2", "com.webos.app.hdmi3", "com.webos.app.hdmi4", "airplay"}
+# Inputs can appear in Recents even if LG hides their Home tiles.
+shown_hidden = {"com.webos.app.hdmi1", "com.webos.app.hdmi2", "com.webos.app.hdmi3", "com.webos.app.hdmi4",
+                "com.webos.app.livetv", "airplay"}
 
 out, keep = [], set()
 for a in apps:
@@ -93,7 +94,7 @@ handle_refetch() {
 refetch_watch() {
   while :; do
     timeout 300 luna-send -i luna://com.webos.settingsservice/getSystemSettings \
-      '{"app_id":"com.myhades.tvossuite","category":"tvos-suite","keys":["refetch"],"subscribe":true}' 2>/dev/null |
+      '{"app_id":"io.github.myhades.tvossuite","category":"tvos-suite","keys":["refetch"],"subscribe":true}' 2>/dev/null |
     while read -r line; do
       req=$(echo "$line" | sed -n 's/.*"refetch": *"\([^"]*\)".*/\1/p')
       handle_refetch "$req"

@@ -5,6 +5,7 @@ import socket
 import sys
 from urllib.parse import urlsplit
 
+UI_PORT = 47991
 MAX_BODY = 6 * 1024 * 1024
 
 

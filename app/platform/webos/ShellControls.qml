@@ -13,6 +13,21 @@ WebOSWindow {
     property string lastToken: ''
     property string saverToken: ''
     property bool saverMounted: false
+    property bool saverMapped: false
+    property bool saverPresented: false
+    // show() only requests a surface. Wait for the compositor and a rendered
+    // frame of the actual saver, not the transparent loading window.
+    Connections {
+        target: overlay.saverMounted && overlay.saverMapped && !overlay.saverPresented ? overlay : null
+        onFrameSwapped: if (overlay.saverMounted && overlay.saverMapped && overlay.home &&
+                            overlay.home.screenSaver.phase === 'playing') overlay.saverPresented = true
+    }
+    Timer {
+        interval: 2500
+        running: overlay.saverMounted && !overlay.saverPresented && !!overlay.home &&
+                 (overlay.home.screenSaver.entering || overlay.home.screenSaver.phase === 'playing')
+        onTriggered: overlay.home.screenSaver.finish('overlay-not-presented')
+    }
     property bool pinMounted: false
     property string lastCameraToken: ''
     property url saverSnapshot
@@ -34,7 +49,7 @@ WebOSWindow {
     FolderListModel {
         id: commands
         folder: 'file:///tmp/tvos-suite-app-frames/commands'
-        nameFilters: ['*.return', '*.notice-key', '*.center', '*.camera-key', '*.saver', '*.wake', '*.native-saver', '*.native-saver-time']
+        nameFilters: ['*.return', '*.notice-key', '*.center', '*.camera-key', '*.saver', '*.saver.mapped', '*.wake', '*.native-saver', '*.native-saver-time']
         showDirs: false
         onCountChanged: Qt.callLater(overlay.deliver)
         onStatusChanged: if (status === FolderListModel.Ready) Qt.callLater(overlay.deliver)
@@ -50,6 +65,17 @@ WebOSWindow {
     function deliver() {
         if (!home) return;
         home.nativeSaverActive = hasCommand('active.native-saver');
+        if (saverMounted && commands.status === FolderListModel.Ready) {
+            var mapped = hasCommand(saverToken + '.mapped');
+            if (saverMapped && !mapped) {
+                home.screenSaver.finish('overlay-lost');
+                return;
+            }
+            if (mapped && !saverMapped) {
+                saverMapped = true;
+                overlay.update();
+            }
+        }
         for (var i = 0; i < commands.count; ++i) {
             var press = /^([a-f0-9]+)\.(\d+)\.(\w+)\.notice-key$/.exec(commands.get(i,'fileName'));
             if (press && press[2] > lastNoticeKey && noticeKeys[press[3]]) {
@@ -88,7 +114,8 @@ WebOSWindow {
         deliverSaver(false);
         var record = home.frameRecord('center');
         if (!record.token || record.token === lastToken || !(record.expires >= Date.now())) return;
-        if (!hasCommand(record.token)) return;
+        // A newly preloaded process can still see the previous window's close request.
+        if (!hasCommand(record.token) || (record.closing && !visible)) return;
         lastToken = record.token;
         if (saverMounted) { home.wakeScreenSaver(); return; }
         if (visible) {
@@ -97,15 +124,29 @@ WebOSWindow {
             else home.toggleControlCenter();
             return;
         }
-        if (record.app === home.appId) { home.toggleControlCenter(); return; }
+        // A fresh background preload can see a local toggle left by the
+        // previous Home. Never replay it in the hidden window.
+        if (record.app === home.appId) {
+            if (!home.away) home.toggleControlCenter();
+            return;
+        }
         present();
     }
     function openRequested() {
         if (!home || visible) return;
         var record = home.frameRecord('center');
         if (!record.token || record.token === lastToken || !(record.expires >= Date.now())) return;
+        if (record.closing) return;
         lastToken = record.token;
         present();
+    }
+    function stillForeground(reply, app) {
+        var windows = reply.foregroundAppInfo || [];
+        if (windows.some(function(w) { return !w.displayId &&
+                (w.windowType === '_WEBOS_WINDOW_TYPE_SCREENSAVER' || w.appId === 'com.webos.app.screensaver'); })) return false;
+        return windows.some(function(w) {
+            return !w.displayId && w.primary && w.appId === app && w.windowType === '_WEBOS_WINDOW_TYPE_CARD';
+        });
     }
     function openSaverRequested() { deliverSaver(true); }
     function deliverSaver(fromLaunch) {
@@ -117,14 +158,7 @@ WebOSWindow {
         // Verify the requested owner still has the primary card before mapping above it.
         home.call('luna://com.webos.surfacemanager/getForegroundAppInfo', {}, function(reply) {
             if (overlay.visible || home.nativeSaverActive || saverToken !== record.token || !reply || !reply.returnValue) return;
-            var windows = reply.foregroundAppInfo || [];
-            if (windows.some(function(window) { return !window.displayId &&
-                    (window.windowType === '_WEBOS_WINDOW_TYPE_SCREENSAVER' || window.appId === 'com.webos.app.screensaver'); })) return;
-            var foreground = windows.some(function(window) {
-                return !window.displayId && window.primary && window.appId === record.app &&
-                       window.windowType === '_WEBOS_WINDOW_TYPE_CARD';
-            });
-            if (foreground) {
+            if (stillForeground(reply, record.app)) {
                 if (record.app === home.appId) {
                     if (home.screenSaver.canIdle) home.tryScreenSaver('', record.mediaPlaying);
                     return;
@@ -137,6 +171,8 @@ WebOSWindow {
         });
     }
     function mountSaver() {
+        saverPresented = false;
+        saverMapped = false;
         saverMounted = true;
         show();
         controlsItem.forceActiveFocus();
@@ -144,7 +180,29 @@ WebOSWindow {
     function unmountSaver() {
         if (saverMounted) hide();
     }
+    // A cold shellCenter request may arrive before the default Home reply.
+    // Keep only the latest token. Never reopen over a different foreground app.
+    property string pendingCenter: ""
+    Connections {
+        target: overlay.home
+        onHomeSelectionChanged: if (overlay.pendingCenter) Qt.callLater(overlay.resumeCenter)
+    }
+    function resumeCenter() {
+        if (!pendingCenter || !home || home.homeSelection === null) return;
+        var token = pendingCenter;
+        pendingCenter = "";
+        if (!home.remoteAvailable || visible || token !== lastToken) return;
+        var record = home.frameRecord('center');
+        if (record.token !== token || !(record.expires >= Date.now())) return;
+        home.call('luna://com.webos.surfacemanager/getForegroundAppInfo', {}, function(reply) {
+            if (overlay.visible || home.nativeSaverActive || token !== lastToken ||
+                    record.expires < Date.now() || !reply || !reply.returnValue) return;
+            if (stillForeground(reply, record.app)) overlay.present();
+        });
+    }
     function present() {
+        pendingCenter = home.homeSelection === null ? lastToken : "";
+        if (!home.remoteAvailable) return;
         pinMounted = false;
         session.present(false);
     }
@@ -194,6 +252,8 @@ WebOSWindow {
             pinMounted = false;
             if (saverMounted) {
                 saverMounted = false;
+                saverMapped = false;
+                saverPresented = false;
                 saverSnapshot = '';
                 if (home && home.screenSaver.external) home.screenSaver.finish();
             }
@@ -225,6 +285,7 @@ WebOSWindow {
             event.accepted=true;
         }
         Keys.onReleased: {
+            if (event.key===Qt.Key_Home && !event.isAutoRepeat) overlay.home.homeUp();
             if (overlay.home.doorbellExpanded) { event.accepted=true; return; }
             if (overlay.pinMounted) overlay.home.externalCenterKey(event.key,event.isAutoRepeat,true);
             else if (!overlay.saverMounted && !overlay.waitingForFrame && overlay.home.isOk(event.key) && !event.isAutoRepeat) {
