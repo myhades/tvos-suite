@@ -4,7 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 device=${1:-booted}
-work=$(mktemp -d)
+scratch=$(cd ../.. && pwd)/.preview/tmp
+mkdir -p "$scratch"
+work=$(mktemp -d "$scratch/symbols-XXXXXXXX")
 app="$work/SymbolExport.app"
 bundle="local.tvossuite.export.$(uuidgen)"
 trap 'rm -rf "$work"' EXIT

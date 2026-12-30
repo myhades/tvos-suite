@@ -4,6 +4,14 @@
 // Keep presentation policy separate from the native symbol variants.
 // Unmapped controls are custom tvOS artwork, at 4 px per layout unit.
 var controls = {
+    "ax-hover": ["ellipsis.bubble", 44, 42],
+    "ax-contrast": ["circle.lefthalf.filled", 42, 42],
+    "ax-opaque": ["square.on.square", 42, 42],
+    "ax-reduced": ["figure.walk.motion", 44, 43],
+    "ax-bold": ["bold", 36, 39],
+    "ax-focus": ["viewfinder", 42, 42],
+    "ax-mono": ["speaker.wave.2", 44, 40],
+    "ax-settings": ["gear", 44, 44],
     "tv-speakers": ["tv.and.hifispeaker.fill", 55, 42],
     speakerPod: ["hifispeaker.and.homepod.fill",52,44],
     speakerMini: ["hifispeaker.and.homepodmini.fill",52,44],
