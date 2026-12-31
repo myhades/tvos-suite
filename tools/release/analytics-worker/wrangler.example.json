@@ -1,0 +1,15 @@
+{
+  "name": "tvos-suite-diagnostics",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {"enabled": false},
+  "triggers": {"crons": ["17 * * * *"]},
+  "ratelimits": [{"name": "RATE", "namespace_id": "9731", "simple": {"limit": 10, "period": 60}}],
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "tvos-suite-diagnostics",
+    "database_id": "REPLACE_WITH_D1_DATABASE_ID"
+  }]
+}

@@ -25,6 +25,7 @@ jobs:
         run: |
           python -B tools/release/screen_resources.py validate
           for test in tests/*/*.test.cjs; do node "$test"; done
+          for test in tests/*/*.test.mjs; do node "$test"; done
           for test in tests/*/test_*.py; do
             if ! grep -q PyQt5 "$test"; then python -B "$test"; fi
           done
