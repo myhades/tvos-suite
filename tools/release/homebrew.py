@@ -15,9 +15,21 @@ NON_FREE_ASSETS = (
 )
 
 
+TRACKING = (
+    "If you opt in, tvOS Suite sends diagnostic reports. Full Analytics may include app names and usage times."
+)
+FEATURES = {"NonFreeAssets": NON_FREE_ASSETS, "Tracking": TRACKING}
+COMPATIBILITY = (
+    "Requires a rooted TV running webOS TV 25 or later, Homebrew Channel and the system QML runner. "
+    "If Home Chooser is installed, select tvOS Suite in Home Chooser. Remote shortcuts, Control Center "
+    "and the App Switcher are unavailable while Home Chooser is installed."
+)
+
+
 def submission(dist, repo, app_id, title, description):
     # This file goes in apps-repo/packages, separate from the download manifest.
     latest = f"https://github.com/{repo}/releases/latest/download"
+    features = "\n".join(f"  {key}: {json.dumps(value)}" for key, value in FEATURES.items())
     packages = dist / "packages"
     packages.mkdir(exist_ok=True)
     (packages / f"{app_id}.yml").write_text(f"""title: {json.dumps(title)}
@@ -26,15 +38,14 @@ manifestUrl: {latest}/{app_id}.manifest.json
 category: launcher
 pool: main
 antiFeatures:
-  NonFreeAssets: {json.dumps(NON_FREE_ASSETS)}
+{features}
 description: |
   {description}
 
-  Requires root, Homebrew Channel and a system QML runner on webOS TV 25 or later.
-  Open the app to finish setup. With Home Chooser installed, select the Home Screen
-  there. Remote shortcuts, Control Center and the App Switcher are unavailable in this mode.
+  {COMPATIBILITY}
 
-  Use Software Updates in tvOS Suite to install updates.
+  Open tvOS Suite to finish setup. Use Software Updates in tvOS Suite to install updates.
+  Backups remain on the TV after you remove the app.
 """, encoding="utf-8")
 
 
@@ -47,7 +58,7 @@ def build(ipk, repo):
     suffix = os.environ.get("TVOS_SUITE_PRERELEASE")
     tag = f"v{version}" + ("-" + suffix if suffix else "")
     url = f"https://github.com/{repo}/releases/download/{tag}"
-    desc = "A native Home Screen for rooted LG webOS TVs, inspired by Apple TV."
+    desc = "A customizable Home Screen for webOS TV with profiles, screen savers and quick access to your apps."
     with ipk.open("rb") as package:
         sha256 = hashlib.file_digest(package, "sha256").hexdigest()
     manifest = {
@@ -60,7 +71,7 @@ def build(ipk, repo):
         "paging": {"page": 1, "count": 1, "maxPage": 1, "itemsTotal": 1},
         "packages": [{
             "id": app_id, "title": info["title"], "shortDescription": desc,
-            "category": "launcher", "antiFeatures": {"NonFreeAssets": NON_FREE_ASSETS},
+            "category": "launcher", "antiFeatures": FEATURES,
             "fullDescriptionUrl": f"{url}/description.html", "iconUri": manifest["iconUri"], "manifest": manifest,
         }],
     }
@@ -69,10 +80,11 @@ def build(ipk, repo):
     submission(dist, repo, app_id, "tvOS Suite", desc)
     shutil.copyfile(ROOT / "assets/ui/launcher/app-icon-large.png", dist / "app-icon-large.png")
     (dist / "description.html").write_text(f"""<h1>tvos-suite {version}</h1>
-<p>{desc} Dock, app grid, Liquid Glass, a Top Shelf with each app's splash or popular shows from TMDB (your own API
-key), Settings, and Home-button takeover. Requires root (Homebrew Channel).</p>
-<p>Requires rooted webOS TV 25 or later. Tested on webOS TV 26 (11.2.0). Open tvOS Suite after installation to finish setup.</p>
-<p>Use Software Updates in tvOS Suite for updates.</p>
+<p>{desc}</p>
+<p>{COMPATIBILITY}</p>
+<p>Open tvOS Suite to finish setup. Use Software Updates in tvOS Suite to install updates.
+Backups remain on the TV after you remove the app.</p>
+<p>{TRACKING}</p>
 <p>{NON_FREE_ASSETS}</p>
 <p>This product uses the TMDB API but is not endorsed or certified by TMDB. Not affiliated with LG or Apple.</p>
 """, encoding="utf-8")

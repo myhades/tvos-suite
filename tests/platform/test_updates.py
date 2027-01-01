@@ -22,6 +22,29 @@ import updates
 import lifecycle as tv
 
 
+class HomebrewMetadata(unittest.TestCase):
+    def test_listing_matches_catalog(self):
+        import tempfile
+        root = Path(__file__).resolve().parents[2]
+        build = runpy.run_path(str(root / "tools/release/homebrew.py"))["build"]
+        info = json.loads((root / "app/appinfo.json").read_bytes())
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            package = dist / f"{info['id']}_{info['version']}_all.ipk"
+            package.write_bytes(b"fixture")
+            build(package, "myhades/tvos-suite")
+            listing = (dist / "packages" / (info["id"] + ".yml")).read_text("utf8")
+            catalog = json.loads((dist / "repo.json").read_bytes())["packages"][0]
+            self.assertEqual(catalog["id"], info["id"])
+            self.assertTrue(catalog["manifest"]["rootRequired"])
+            self.assertEqual(set(catalog["antiFeatures"]), {"NonFreeAssets", "Tracking"})
+            for key, text in catalog["antiFeatures"].items():
+                self.assertIn(f"  {key}: {json.dumps(text)}", listing)
+            self.assertIn("Home Chooser", listing)
+            self.assertNotIn("requiredACG", info)
+            self.assertIn("home", info["appCategory"])
+
+
 class Releases(unittest.TestCase):
     setUp = fixture.setUp
     upload = fixture.upload
