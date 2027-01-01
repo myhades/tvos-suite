@@ -567,9 +567,6 @@
     "repairServices2": "Repair Services?",
     "thisWillRestoreTheServicesAndSystemSettings": "This will restore the services and system settings required by tvOS Suite. Your data will be kept.",
     "repair": "Repair",
-    "notCompatibleWithHomeChooser": "Not Compatible with “Home Chooser”",
-    "tvosSuiteCanNoLongerSetTheDefault": "tvOS Suite can no longer set the default Home Screen or override remote buttons.",
-    "toUseTvOSSuiteAsYourDefaultHome": "To use tvOS Suite as your default Home Screen, remove Home Chooser and try again.",
     "homeChooserHasSetTvOSSuiteAsYour": "Home Chooser has set tvOS Suite as your default Home Screen. This option is unavailable.",
     "setAsDefaultHomeScreen": "Set as Default Home Screen",
     "useTvOSSuiteAsYourDefaultHomeScreen": "Use tvOS Suite as Your Default Home Screen?",
@@ -775,7 +772,11 @@
     "spanish": "Spanish",
     "french": "French",
     "japanese": "Japanese",
-    "value1Minute": "1 Minute"
+    "value1Minute": "1 Minute",
+    "chooserTitle": "Using Home Chooser",
+    "chooserInstalled": "Home Chooser is installed. tvOS Suite has turned off its Home Screen and remote button overrides.",
+    "chooserSelectTitle": "Choose Your Home Screen in Home Chooser",
+    "chooserSelectBody": "Open Home Chooser and select tvOS Suite. To manage your Home Screen here, remove Home Chooser."
   },
   "genres": {
     "12": "Adventure",
@@ -808,8 +809,8 @@
   },
   "setup": {
     "chooser": [
-      "Not Compatible with “Home Chooser”",
-      "You can still use the tvOS Suite Home Screen. To use remote shortcuts, Control Center, and the App Switcher, remove Home Chooser.",
+      "Using Home Chooser",
+      "You can use tvOS Suite as your Home Screen. Remote shortcuts, Control Center, and the App Switcher are unavailable while Home Chooser is installed.",
       "Continue Anyway"
     ],
     "setup": [

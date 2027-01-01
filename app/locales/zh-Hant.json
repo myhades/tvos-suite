@@ -567,9 +567,6 @@
     "repairServices2": "要修復服務嗎？",
     "thisWillRestoreTheServicesAndSystemSettings": "這會回復 tvOS Suite 所需的服務和系統設定。你的資料將會保留。",
     "repair": "修復",
-    "notCompatibleWithHomeChooser": "與「Home Chooser」不相容",
-    "tvosSuiteCanNoLongerSetTheDefault": "tvOS Suite 的預設主畫面設定和遙控器接管功能已停用。",
-    "toUseTvOSSuiteAsYourDefaultHome": "若要將 tvOS Suite 設為預設主畫面，請刪除 Home Chooser 後再試一次。",
     "homeChooserHasSetTvOSSuiteAsYour": "Home Chooser 已將 tvOS Suite 設為預設主畫面。此選項無法使用。",
     "setAsDefaultHomeScreen": "設為預設主畫面",
     "useTvOSSuiteAsYourDefaultHomeScreen": "要將 tvOS Suite 設為預設主畫面嗎？",
@@ -775,7 +772,11 @@
     "spanish": "西班牙文",
     "french": "法文",
     "japanese": "日文",
-    "value1Minute": "1 分鐘"
+    "value1Minute": "1 分鐘",
+    "chooserTitle": "使用 Home Chooser",
+    "chooserInstalled": "已安裝 Home Chooser。tvOS Suite 已關閉預設主畫面設定和遙控器按鍵接管。",
+    "chooserSelectTitle": "在 Home Chooser 中選擇主畫面",
+    "chooserSelectBody": "打開 Home Chooser，選擇 tvOS Suite。若要在此處設定預設主畫面，請刪除 Home Chooser。"
   },
   "genres": {
     "12": "冒險",
@@ -808,8 +809,8 @@
   },
   "setup": {
     "chooser": [
-      "與「Home Chooser」不相容",
-      "你仍可使用 tvOS Suite 主畫面。若要使用遙控器快速指令、控制中心和 App 切換器，請刪除 Home Chooser。",
+      "使用 Home Chooser",
+      "你仍可使用 tvOS Suite 主畫面。安裝了 Home Chooser 時，無法使用遙控器快速指令、控制中心和 App 切換器。",
       "仍要繼續"
     ],
     "setup": [

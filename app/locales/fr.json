@@ -567,9 +567,6 @@
     "repairServices2": "Réparer les services ?",
     "thisWillRestoreTheServicesAndSystemSettings": "Les services et les réglages système nécessaires à tvOS Suite seront rétablis. Vos données seront conservées.",
     "repair": "Réparer",
-    "notCompatibleWithHomeChooser": "Incompatible avec « Home Chooser »",
-    "tvosSuiteCanNoLongerSetTheDefault": "Les options permettant de définir tvOS Suite comme écran d’accueil par défaut et de personnaliser la télécommande ont été désactivées.",
-    "toUseTvOSSuiteAsYourDefaultHome": "Pour utiliser tvOS Suite comme écran d’accueil par défaut, supprimez Home Chooser et réessayez.",
     "homeChooserHasSetTvOSSuiteAsYour": "Home Chooser a défini tvOS Suite comme écran d’accueil par défaut. Cette option n’est pas disponible.",
     "setAsDefaultHomeScreen": "Définir comme écran d’accueil par défaut",
     "useTvOSSuiteAsYourDefaultHomeScreen": "Utiliser tvOS Suite comme écran d’accueil par défaut ?",
@@ -775,7 +772,11 @@
     "spanish": "Espagnol",
     "french": "Français",
     "japanese": "Japonais",
-    "value1Minute": "1 minute"
+    "value1Minute": "1 minute",
+    "chooserTitle": "Utiliser Home Chooser",
+    "chooserInstalled": "Home Chooser est installé. tvOS Suite a désactivé ses réglages d’écran d’accueil par défaut et de personnalisation des boutons de la télécommande.",
+    "chooserSelectTitle": "Choisir l’écran d’accueil dans Home Chooser",
+    "chooserSelectBody": "Ouvrez Home Chooser et sélectionnez tvOS Suite. Pour régler l’écran d’accueil ici, supprimez Home Chooser."
   },
   "genres": {
     "12": "Aventure",
@@ -808,8 +809,8 @@
   },
   "setup": {
     "chooser": [
-      "Incompatible avec « Home Chooser »",
-      "Vous pouvez toujours utiliser l’écran d’accueil de tvOS Suite. Pour utiliser les raccourcis de la télécommande, le centre de contrôle et le sélecteur d’app, supprimez Home Chooser.",
+      "Utiliser Home Chooser",
+      "Vous pouvez toujours utiliser tvOS Suite comme écran d’accueil. Tant que Home Chooser est installé, les raccourcis de la télécommande, le centre de contrôle et le sélecteur d’app ne sont pas disponibles.",
       "Continuer quand même"
     ],
     "setup": [

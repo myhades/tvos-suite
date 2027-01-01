@@ -58,8 +58,8 @@ QtObject {
                 return;
             }
             var alert = pages.dialog;
-            alert.prepare(Ui.text("Not Compatible with “Home Chooser”"),
-                          Ui.text("tvOS Suite can no longer set the default Home Screen or override remote buttons."),
+            alert.prepare(Ui.text("Using Home Chooser"),
+                          Ui.text("Home Chooser is installed. tvOS Suite has turned off its Home Screen and remote button overrides."),
                           Ui.text("OK"), "notice", null);
             alert.keepHomeStatus = true;
             alert.present(false);
@@ -242,8 +242,8 @@ QtObject {
     }
     function homeChooserAlert() {
         if (host.settingsOpenNow())
-            dialog.alert(Ui.text('Not Compatible with “Home Chooser”'),
-                         Ui.text('To use tvOS Suite as your default Home Screen, remove Home Chooser and try again.'));
+            dialog.alert(Ui.text('Choose Your Home Screen in Home Chooser'),
+                         Ui.text('Open Home Chooser and select tvOS Suite. To manage your Home Screen here, remove Home Chooser.'));
     }
     function previewOnly() {
         dialog.alert(Ui.text('Preview'), Ui.text('No changes were made.'));

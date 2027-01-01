@@ -567,9 +567,6 @@
     "repairServices2": "サービスを修復しますか？",
     "thisWillRestoreTheServicesAndSystemSettings": "tvOS Suiteに必要なサービスとシステム設定が復元されます。データは保持されます。",
     "repair": "修復",
-    "notCompatibleWithHomeChooser": "「Home Chooser」と互換性がありません",
-    "tvosSuiteCanNoLongerSetTheDefault": "tvOS Suiteをデフォルトのホーム画面に設定する機能と、リモコンのボタンを変更する機能が無効になりました。",
-    "toUseTvOSSuiteAsYourDefaultHome": "tvOS Suiteをデフォルトのホーム画面として使用するには、Home Chooserを削除してからやり直してください。",
     "homeChooserHasSetTvOSSuiteAsYour": "Home ChooserでtvOS Suiteがデフォルトのホーム画面に設定されています。このオプションは使用できません。",
     "setAsDefaultHomeScreen": "デフォルトのホーム画面に設定",
     "useTvOSSuiteAsYourDefaultHomeScreen": "tvOS Suiteをデフォルトのホーム画面にしますか？",
@@ -775,7 +772,11 @@
     "spanish": "スペイン語",
     "french": "フランス語",
     "japanese": "日本語",
-    "value1Minute": "1分"
+    "value1Minute": "1分",
+    "chooserTitle": "Home Chooserの使用",
+    "chooserInstalled": "Home Chooserがインストールされています。tvOS Suiteによるデフォルトのホーム画面の設定とリモコンのボタンの割り当てはオフになりました。",
+    "chooserSelectTitle": "Home Chooserでホーム画面を選択",
+    "chooserSelectBody": "Home Chooserを開いて、tvOS Suiteを選択してください。ここでホーム画面を設定するには、Home Chooserを削除してください。"
   },
   "genres": {
     "12": "アドベンチャー",
@@ -808,8 +809,8 @@
   },
   "setup": {
     "chooser": [
-      "「Home Chooser」と互換性がありません",
-      "引き続き tvOS Suite のホーム画面を使用できます。リモコンのショートカット、コントロールセンター、Appスイッチャーを使用するには、Home Chooser を削除してください。",
+      "Home Chooserの使用",
+      "引き続きtvOS Suiteのホーム画面を使用できます。Home Chooserがインストールされている間は、リモコンのショートカット、コントロールセンター、Appスイッチャーは使用できません。",
       "このまま続ける"
     ],
     "setup": [

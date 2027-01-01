@@ -567,9 +567,6 @@
     "repairServices2": "¿Reparar los servicios?",
     "thisWillRestoreTheServicesAndSystemSettings": "Se restablecerán los servicios y los ajustes del sistema necesarios para tvOS Suite. Se conservarán tus datos.",
     "repair": "Reparar",
-    "notCompatibleWithHomeChooser": "No compatible con “Home Chooser”",
-    "tvosSuiteCanNoLongerSetTheDefault": "Se han desactivado las opciones para usar tvOS Suite como pantalla de inicio predeterminada y personalizar el mando.",
-    "toUseTvOSSuiteAsYourDefaultHome": "Para usar tvOS Suite como pantalla de inicio predeterminada, elimina Home Chooser y vuelve a intentarlo.",
     "homeChooserHasSetTvOSSuiteAsYour": "Home Chooser ha establecido tvOS Suite como pantalla de inicio predeterminada. Esta opción no está disponible.",
     "setAsDefaultHomeScreen": "Usar como pantalla de inicio predeterminada",
     "useTvOSSuiteAsYourDefaultHomeScreen": "¿Usar tvOS Suite como pantalla de inicio predeterminada?",
@@ -775,7 +772,11 @@
     "spanish": "Español",
     "french": "Francés",
     "japanese": "Japonés",
-    "value1Minute": "1 minuto"
+    "value1Minute": "1 minuto",
+    "chooserTitle": "Usar Home Chooser",
+    "chooserInstalled": "Home Chooser está instalado. tvOS Suite ha desactivado los ajustes de la pantalla de inicio por omisión y la personalización de los botones del mando.",
+    "chooserSelectTitle": "Elige la pantalla de inicio en Home Chooser",
+    "chooserSelectBody": "Abre Home Chooser y selecciona tvOS Suite. Para configurar la pantalla de inicio aquí, elimina Home Chooser."
   },
   "genres": {
     "12": "Aventura",
@@ -808,8 +809,8 @@
   },
   "setup": {
     "chooser": [
-      "No compatible con “Home Chooser”",
-      "Puedes seguir usando la pantalla de inicio de tvOS Suite. Para usar las funciones rápidas del mando, el centro de control y el selector de apps, elimina Home Chooser.",
+      "Usar Home Chooser",
+      "Puedes seguir usando tvOS Suite como pantalla de inicio. Mientras Home Chooser esté instalado, no podrás usar las funciones rápidas del mando, el centro de control ni el selector de apps.",
       "Continuar de todos modos"
     ],
     "setup": [

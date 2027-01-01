@@ -567,9 +567,6 @@
     "repairServices2": "Dienste reparieren?",
     "thisWillRestoreTheServicesAndSystemSettings": "Die für tvOS Suite erforderlichen Dienste und Systemeinstellungen werden wiederhergestellt. Deine Daten bleiben erhalten.",
     "repair": "Reparieren",
-    "notCompatibleWithHomeChooser": "Nicht mit „Home Chooser“ kompatibel",
-    "tvosSuiteCanNoLongerSetTheDefault": "Die Optionen zum Festlegen von tvOS Suite als Standard-Home-Bildschirm und zum Anpassen der Fernbedienung wurden deaktiviert.",
-    "toUseTvOSSuiteAsYourDefaultHome": "Entferne Home Chooser und versuche es erneut, um tvOS Suite als Standard-Home-Bildschirm zu verwenden.",
     "homeChooserHasSetTvOSSuiteAsYour": "Home Chooser hat tvOS Suite als Standard-Home-Bildschirm festgelegt. Diese Option ist nicht verfügbar.",
     "setAsDefaultHomeScreen": "Als Standard-Home-Bildschirm festlegen",
     "useTvOSSuiteAsYourDefaultHomeScreen": "tvOS Suite als Standard-Home-Bildschirm verwenden?",
@@ -775,7 +772,11 @@
     "spanish": "Spanisch",
     "french": "Französisch",
     "japanese": "Japanisch",
-    "value1Minute": "1 Minute"
+    "value1Minute": "1 Minute",
+    "chooserTitle": "Home Chooser verwenden",
+    "chooserInstalled": "Home Chooser ist installiert. tvOS Suite hat die Einstellungen für den Standard-Home-Bildschirm und die Tastenbelegung der Fernbedienung deaktiviert.",
+    "chooserSelectTitle": "Home-Bildschirm in Home Chooser auswählen",
+    "chooserSelectBody": "Öffne Home Chooser und wähle tvOS Suite aus. Entferne Home Chooser, um den Home-Bildschirm hier festzulegen."
   },
   "genres": {
     "12": "Abenteuer",
@@ -808,8 +809,8 @@
   },
   "setup": {
     "chooser": [
-      "Nicht mit „Home Chooser“ kompatibel",
-      "Du kannst den Home-Bildschirm von tvOS Suite weiterhin verwenden. Entferne Home Chooser, um die Kurzbefehle der Fernbedienung, das Kontrollzentrum und den App-Umschalter zu verwenden.",
+      "Home Chooser verwenden",
+      "Du kannst tvOS Suite weiterhin als Home-Bildschirm verwenden. Solange Home Chooser installiert ist, sind Kurzbefehle der Fernbedienung, Kontrollzentrum und App-Umschalter nicht verfügbar.",
       "Trotzdem fortfahren"
     ],
     "setup": [
