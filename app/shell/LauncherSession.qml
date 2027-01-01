@@ -879,6 +879,12 @@ Item {
                 Ui.text("Turn Off"),true,function(){ session.applyAnalytics('off'); });
             return;
         }
+        if (analyticsMode !== "off") {
+            maintenancePages.ask(Ui.text("Change Analytics Settings?"),
+                Ui.text("All analytics data stored on this TV will be deleted."),
+                Ui.text("Change Settings"),true,function(){ session.applyAnalytics(mode); });
+            return;
+        }
         applyAnalytics(mode);
     }
     property var analyticsLogs: null
@@ -891,7 +897,8 @@ Item {
             if (reply && (reply.epoch || reply.files)) complete(reply);
             else {
                 analyticsLogs = null;
-                confirmDialog.alert(Ui.text("Analytics"),Ui.text("Try again later."));
+                if (request.action !== "list" || currentSettingsPage === "analyticsLogs")
+                    confirmDialog.alert(Ui.text("Analytics"),Ui.text("Try again later."));
             }
             if (settings.open) refreshSettings();
         }
@@ -919,9 +926,11 @@ Item {
         });
     }
     function askDeleteLog(file) {
-        maintenancePages.ask(Ui.text("Delete Analytics Log?"),Ui.text("“%1” will be deleted from this TV.", file),
+        var all = file === "";
+        maintenancePages.ask(all ? Ui.text("Delete All Analytics Data?") : Ui.text("Delete Analytics Log?"),
+            all ? Ui.text("All analytics data stored on this TV will be deleted.") : Ui.text("“%1” will be deleted from this TV.", file),
             Ui.text("Delete"),true,function() {
-                manageAnalytics({action:"delete", file:file}, function(reply) {
+                manageAnalytics(all ? {action:"clear"} : {action:"delete", file:file}, function(reply) {
                     if (reply.epoch) {
                         Store.analyticsChanged(analyticsMode, reply.epoch);
                         if (observer) {
@@ -1042,7 +1051,7 @@ Item {
         else maintenancePages.lockSharing();
         ++audioCheck;
         if (legalLoader.item) legalLoader.item.opened = false;
-        if (currentSettingsPage === 'analyticsLogs')
+        if (currentSettingsPage === 'analyticsLogs' || (currentSettingsPage === 'privacy' && !analyticsLogs))
             manageAnalytics({action:"list"},function(reply) { analyticsLogs = reply; });
     }
     readonly property bool inAudioPicker: currentSettingsPage==='audioOutput' || currentSettingsPage==='airplaySpeakers'

@@ -259,13 +259,19 @@ class Journal:
                     if mode not in ("full", "limited", "off"):
                         return None
                     return {"epoch": user_data.set_analytics(db, mode), "directory": str(user_data.analytics_directory(db))}
-                if action not in ("list", "delete"):
+                if action not in ("list", "delete", "clear"):
                     return None
                 directory = user_data.analytics_directory(db)
                 today = date.today()
                 files = retained(directory, today)
                 result = {"directory": str(directory)}
-                if action == "delete":
+                if action == "clear":
+                    result["epoch"] = user_data.advance_epoch(db)
+                    db.execute("DELETE FROM kv WHERE k='analyticsUpload'")
+                    for path in files:
+                        path.unlink()
+                    files.clear()
+                elif action == "delete":
                     path = next((p for p in files if p.name == request.get("file")), None)
                     if not path:
                         return None
@@ -274,6 +280,7 @@ class Journal:
                     path.unlink()
                     files.remove(path)
                 result["files"] = [p.name for p in reversed(files)]
+                result["sizes"] = {p.name: p.stat().st_size for p in files}
                 return result
         except (OSError, sqlite3.Error, ValueError):
             logging.warning("Cannot manage analytics logs")

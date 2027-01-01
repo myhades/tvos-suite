@@ -198,8 +198,8 @@ Item {
         width: 736
         // tvOS 27.2: hint contrast follows page travel (10–90% in ~350 ms).
         opacity: panel.host.adjusting ? 1 : panel.current ? panel.host.progress : 1 - panel.host.progress
-        horizontalAlignment: Text.AlignHCenter; wrapMode: panel.page.directory || noteDelay.row.pathNote ? Text.Wrap : Text.WordWrap
-        text: panel.page.directory ? panel.page.directory.replace(/([\\/])/g, "$1\u200b") :
+        horizontalAlignment: Text.AlignHCenter; wrapMode: noteDelay.row.pathNote ? Text.Wrap : Text.WordWrap
+        text: noteDelay.row.pathNote ? (noteDelay.row.note || "").replace(/([\\/])/g, "$1\u200b") :
               panel.page.hideNotes ? '' : updateFlow ? updateFlow.caption() : noteDelay.row.note || ""
         font: Style.pageHint(text)
         maximumLineCount: 8; elide: Text.ElideRight
@@ -312,7 +312,7 @@ Item {
                         readonly property bool pressed: highlighted && (panel.current ?
                             pointer.pressed || panel.host.heldIndex === itemIndex : panel.departingFromPress)
                         readonly property real focusFill: rowMotion.fill
-                        readonly property bool stacked: Accessibility.large && !info.audioGlyph && !info.aerialStorage
+                        readonly property bool stacked: Accessibility.large && !info.audioGlyph && !info.storageAction
                         readonly property real outset: rowMotion.outset
                         SettingsRowMotion { id: rowMotion; highlighted: row.highlighted; pressed: row.pressed }
                         UiText {
@@ -323,13 +323,13 @@ Item {
                             color: panel.host.groupColor
                         }
                         Shadow {
-                            opacity: row.focusFill; visible: !row.info.aerialStorage && opacity > 0
+                            opacity: row.focusFill; visible: !row.info.storageAction && opacity > 0
                             shapeW: row.width + 2 * row.outset; shapeH: row.height + 2 * row.outset
                             radius: row.stacked ? 28 : row.info.audioGlyph ? 33 + row.outset : shapeH / 2; blur: 62; dy: 22.5; strength: 0.31
                             x: -row.outset - extent; y: -row.outset - extent + dy
                         }
                         Rectangle {
-                            visible: !row.info.aerialStorage
+                            visible: !row.info.storageAction
                             x: -row.outset; y: -row.outset
                             width: row.width + 2 * row.outset; height: row.height + 2 * row.outset
                             radius: row.stacked ? 28 : Math.min(33 + row.outset, height / 2); antialiasing: true
@@ -351,8 +351,8 @@ Item {
                             readonly property real gap: valueText.text ? (row.highlighted ? 8 : 14) : 0
                             readonly property real valueLimit: Math.max(available / 3, available - gap - titleLine.implicitWidth)
                             readonly property bool scrollingFocus: row.highlighted && panel.current && panel.visible &&
-                                !row.info.aerialStorage && !titleLine.twoLines
-                            visible: !row.info.aerialStorage
+                                !row.info.storageAction && !titleLine.twoLines
+                            visible: !row.info.storageAction
                             x: 31 - row.outset * 0.75; width: row.width - 2 * x; height: row.height
                             Loader {
                                 id: leading
@@ -449,7 +449,7 @@ Item {
                         }
                         Loader {
                             anchors.fill: parent
-                            active: !!row.info.aerialStorage
+                            active: !!row.info.storageAction
                             sourceComponent: SettingsStorageRow {
                                 theme: panel.host; info: row.info
                                 outset: row.outset; focusFill: row.focusFill

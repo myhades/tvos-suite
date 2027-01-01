@@ -11,7 +11,7 @@ var copy = {
         "Off",
         "tvOS Suite stops collecting analytics. Changing the sharing level or turning off analytics deletes existing logs from this TV.",
         "Managing Your Data",
-        "Logs are grouped by day and kept on this TV for up to 30 days. When they reach 10 MB in total, the oldest data is removed first. You can delete individual files in Analytics Logs."
+        "Daily reports are sent while your TV is in standby and kept on the server for up to 30 days. Logs are grouped by day and kept on this TV for up to 30 days. When they reach 10 MB in total, the oldest data is removed first. You can delete individual files in Analytics Logs."
     ],
     "zh-Hans": [
         "共享分析数据有助于提升 tvOS Suite 的性能和稳定性。诊断信息可帮助我们了解 App 打开缓慢、动画卡顿或服务无响应的原因。",
@@ -23,7 +23,7 @@ var copy = {
         "关闭",
         "tvOS Suite 将停止收集分析数据。更改共享级别或关闭分析会删除这台电视上已有的分析日志。",
         "管理你的数据",
-        "分析日志按天保存在这台电视上，最长保留 30 天。总大小达到 10 MB 时，系统会优先删除最早的数据。你可以在“分析日志”中单独删除文件。"
+        "电视待机时会发送每日分析报告。报告在服务器上最多保留 30 天。分析日志按天保存在这台电视上，最长保留 30 天。总大小达到 10 MB 时，系统会优先删除最早的数据。你可以在“分析日志”中单独删除文件。"
     ],
     "zh-Hant": [
         "分享分析資料有助於改善 tvOS Suite 的效能和穩定性。診斷資訊可協助我們瞭解 App 開啟緩慢、動畫不順暢或服務沒有回應的原因。",
@@ -35,7 +35,7 @@ var copy = {
         "關閉",
         "tvOS Suite 將停止收集分析資料。更改分享層級或關閉分析會刪除這部電視上現有的分析記錄。",
         "管理你的資料",
-        "分析記錄按日儲存在這部電視上，最多保留 30 天。總大小達到 10 MB 時，系統會優先刪除最早的資料。你可以在「分析記錄」中個別刪除檔案。"
+        "電視待機時會傳送每日分析報告。報告在伺服器上最多保留 30 天。分析記錄按日儲存在這部電視上，最多保留 30 天。總大小達到 10 MB 時，系統會優先刪除最早的資料。你可以在「分析記錄」中個別刪除檔案。"
     ],
     de: [
         "Durch das Teilen von Analysedaten hilfst du, Leistung und Zuverlässigkeit von tvOS Suite zu verbessern. Diagnoseinformationen helfen uns herauszufinden, warum eine App langsam startet, eine Animation ruckelt oder ein Dienst nicht reagiert.",
@@ -47,7 +47,7 @@ var copy = {
         "Aus",
         "tvOS Suite erfasst keine weiteren Analysedaten. Wenn du die Analysestufe änderst oder die Analyse deaktivierst, werden vorhandene Protokolle von diesem Fernseher gelöscht.",
         "Daten verwalten",
-        "Tagesprotokolle bleiben bis zu 30 Tage auf diesem Fernseher. Bei insgesamt 10 MB werden die ältesten Daten zuerst gelöscht. Unter „Analyseprotokolle“ kannst du einzelne Dateien löschen."
+        "Tägliche Berichte werden im Standby gesendet und bis zu 30 Tage auf dem Server gespeichert. Tagesprotokolle bleiben bis zu 30 Tage auf diesem Fernseher. Bei insgesamt 10 MB werden die ältesten Daten zuerst gelöscht. Unter „Analyseprotokolle“ kannst du einzelne Dateien löschen."
     ],
     es: [
         "Compartir datos de análisis ayuda a mejorar el rendimiento y la fiabilidad de tvOS Suite. La información de diagnóstico nos ayuda a entender por qué una app tarda en abrirse, una animación se entrecorta o un servicio deja de responder.",
@@ -59,7 +59,7 @@ var copy = {
         "No",
         "tvOS Suite deja de recopilar datos de análisis. Si cambias el nivel de análisis o lo desactivas, se eliminan los registros de este televisor.",
         "Gestionar tus datos",
-        "Los registros diarios se conservan en este televisor hasta 30 días. Cuando ocupan 10 MB en total, se eliminan primero los datos más antiguos. Puedes eliminar archivos individuales en “Registros de análisis”."
+        "Los informes diarios se envían en reposo y se conservan en el servidor hasta 30 días. Los registros diarios se conservan en este televisor hasta 30 días. Cuando ocupan 10 MB en total, se eliminan primero los datos más antiguos. Puedes eliminar archivos individuales en “Registros de análisis”."
     ],
     fr: [
         "Partager les données d’analyse contribue à améliorer les performances et la fiabilité de tvOS Suite. Les diagnostics nous aident à comprendre pourquoi une app tarde à s’ouvrir, une animation est saccadée ou un service ne répond plus.",
@@ -71,7 +71,7 @@ var copy = {
         "Non",
         "tvOS Suite cesse de recueillir les données d’analyse. Modifier le niveau d’analyse ou désactiver l’analyse supprime les journaux existants de ce téléviseur.",
         "Gestion de vos données",
-        "Les journaux quotidiens sont conservés sur ce téléviseur pendant 30 jours maximum. Lorsque leur taille totale atteint 10 Mo, les données les plus anciennes sont supprimées en premier. Vous pouvez supprimer chaque fichier dans « Journaux d’analyse »."
+        "Les rapports quotidiens sont envoyés en veille et conservés sur le serveur pendant 30 jours maximum. Les journaux quotidiens sont conservés sur ce téléviseur pendant 30 jours maximum. Lorsque leur taille totale atteint 10 Mo, les données les plus anciennes sont supprimées en premier. Vous pouvez supprimer chaque fichier dans « Journaux d’analyse »."
     ],
     ja: [
         "解析データを共有すると、tvOS Suiteのパフォーマンスと信頼性の向上に役立ちます。診断情報は、アプリの起動に時間がかかる、アニメーションが滑らかに動かない、サービスが応答しないといった問題の原因を特定するために使用されます。",
@@ -83,7 +83,7 @@ var copy = {
         "オフ",
         "tvOS Suiteは解析データの収集を停止します。共有範囲を変更するか解析をオフにすると、このテレビに保存されている解析ログが削除されます。",
         "データを管理する",
-        "解析ログは日ごとにこのテレビに最長30日間保存されます。合計が10 MBに達すると、古いデータから削除されます。“解析ログ”でファイルを個別に削除できます。"
+        "テレビの待機中に日次レポートが送信され、サーバに最長30日間保存されます。解析ログは日ごとにこのテレビに最長30日間保存されます。合計が10 MBに達すると、古いデータから削除されます。“解析ログ”でファイルを個別に削除できます。"
     ]
 };
 

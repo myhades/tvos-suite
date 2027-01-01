@@ -1,4 +1,4 @@
-"""Schedule signed updates independently of the selected Home application."""
+"""Schedule updates and standby work independently of the selected Home application."""
 
 import selectors
 from datetime import datetime, timedelta
@@ -26,7 +26,7 @@ def suite_removed(reply):
 
 
 def update_task(script, action):
-    path = (Path(__file__).parent if action == "automatic" else STATE) / script
+    path = (Path(__file__).parent if action in ("automatic", "analytics-upload") else STATE) / script
     if not path.is_file():
         return
     try:
@@ -66,6 +66,20 @@ class NightlyCheck:
             update_task("service.py", "automatic")
 
 
+def stop_file_sharing():
+    # Standby also applies when webOS already reclaimed the launcher window.
+    from http.client import HTTPConnection, HTTPException
+    from launcher_http import UI_PORT
+    client = HTTPConnection("127.0.0.1", UI_PORT, timeout=1)
+    try:
+        client.request("POST", "/ui/file-sharing", b'{"enabled":false}')
+        client.getresponse().read()
+    except (OSError, HTTPException):
+        pass
+    finally:
+        client.close()
+
+
 def run():
     check = NightlyCheck()
     previous = None
@@ -78,6 +92,7 @@ def run():
         if journal.exists():
             bus.add(FOREGROUND)
         while True:
+            entered_standby = False
             for name, reply in bus.events(max(0, check.due - time.monotonic())):
                 if not reply:
                     previous = None if name == POWER else previous
@@ -87,12 +102,11 @@ def run():
                     update_task("transaction.py" if journal.exists() else "recover.py", "external-remove")
                 elif name == POWER:
                     state = reply.get("state")
-                    if (
-                        state == "Active Standby"
-                        and previous != state
-                        and not journal.exists()
-                    ):
-                        update_task("next.py", "standby")
+                    if state == "Active Standby" and previous != state:
+                        entered_standby = True
+                        stop_file_sharing()
+                        if not journal.exists():
+                            update_task("next.py", "standby")
                     previous = state
                 elif (
                     name == FOREGROUND
@@ -102,7 +116,14 @@ def run():
                     update_task("transaction.py", "confirm-trial")
             if FOREGROUND in bus.requests and not journal.exists():
                 bus.remove(FOREGROUND)
-            check.tick(time.monotonic())
+            now = time.monotonic()
+            if (previous == "Active Standby" and (entered_standby or now >= check.due)
+                    and not journal.exists() and not (STATE / "next.py").exists()
+                    and (DATA / "setup.json").is_file()):
+                from maintenance import analytics_upload
+                if analytics_upload.ready():
+                    update_task("analytics_upload.py", "analytics-upload")
+            check.tick(now)
 
 
 if __name__ == "__main__":

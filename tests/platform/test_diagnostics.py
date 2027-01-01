@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "app/platform/webos"))
 import diagnostics as stats
-from maintenance import user_data
+from maintenance import user_data, analytics_upload as upload
 
 
 class JournalTest(unittest.TestCase):
@@ -34,6 +34,71 @@ class JournalTest(unittest.TestCase):
     def events(self):
         return [json.loads(line) for path in self.files() for line in path.read_bytes().splitlines()]
 
+    def test_standby_only_launches_for_due_reports(self):
+        path = self.path.parent / "Databases" / "test.sqlite"
+        path.parent.mkdir()
+        with patch.object(user_data,"DB",path), sqlite3.connect(path) as db:
+            self.addCleanup(db.close)
+            db.execute("CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT)")
+            user_data.set_analytics(db,"limited")
+            stats.append(db,date.today(),[dict(event="rapidRestart")])
+            db.commit()
+            self.assertFalse(upload.ready())
+            stats.append(db,date.today()-timedelta(days=1),[dict(event="rapidRestart")])
+            self.assertTrue(upload.ready())
+            upload.upload(db,lambda b,c: 503)
+            self.assertFalse(upload.ready())
+            user_data.set_analytics(db,"off")
+            db.commit()
+            self.assertFalse(upload.ready())
+
+    def test_delivery_window_redaction_retry_and_dedup(self):
+        today = date.today()
+        sample = dict(event="open/stall", app="Private", time=123, reason="timeout",
+                      durationBucketMs=126, modelName="Private", version="0.2.0", sdkMajor="10")
+        for age in (8,1,0):
+            stats.append(self.db,today-timedelta(days=age),[sample,sample,{"event":"home"}])
+        sent = []
+        def offline(body, current):
+            self.assertTrue(current())
+            sent.append(body)
+            raise TimeoutError()
+        with patch.object(upload.time,"time",return_value=upload.time.time()):
+            upload.upload(self.db, offline)
+            upload.upload(self.db, offline)
+        self.assertEqual(len(sent),1)
+        self.assertEqual(json.loads(sent[0])["rows"],[dict(event="open/stall", reason="timeout",
+            durationBucketMs=250, version="0.2.0",sdkMajor="10",occurrences=2)])
+        with patch.object(upload.time,"time",return_value=upload.time.time()+901):
+            upload.upload(self.db,lambda body,check: sent.append(body) or 204)
+        upload.upload(self.db,offline)
+        self.assertEqual(sent,[sent[0]]*2)
+        self.assertEqual(len(self.files()),3)
+
+    def test_full_chunks_and_consent_during_delivery(self):
+        self.consent("full",2)
+        day = date.today()-timedelta(days=1)
+        sample = dict(event="open",app="App",time=123,secret="Private")
+        stats.append(self.db,day,[sample]*1300)
+        reports = []
+        for _ in range(3):
+            upload.upload(self.db,lambda b,c: reports.append(json.loads(b)) or 204)
+        self.assertEqual([len(r["rows"]) for r in reports],[1024,276])
+        self.assertNotEqual(reports[0]["id"],reports[1]["id"])
+        self.assertEqual(reports[0]["rows"][0],dict(event="open",app="App",time=123))
+        stats.append(self.db,day-timedelta(days=1),[sample])
+        def switch(body,current):
+            self.consent("limited",3)
+            self.assertFalse(current())
+            return 503
+        upload.upload(self.db,switch)
+        self.assertIsNone(self.db.execute("SELECT v FROM kv WHERE k='analyticsUpload'").fetchone())
+        stats.append(self.db,day,[dict(event="rapidRestart")])
+        upload.upload(self.db,lambda b,c: 429)
+        self.consent("off",4)
+        upload.upload(self.db,lambda b,c: self.fail())
+        self.assertFalse(self.files())
+
     def test_manage_logs(self):
         today = date.today()
         yesterday = today - timedelta(days=1)
@@ -42,6 +107,7 @@ class JournalTest(unittest.TestCase):
             stats.append(self.db, today, [{"event":"open/failure"}])
         listing = self.journal.manage({"action":"list"})
         self.assertEqual(listing["files"], [str(today)+".jsonl",str(yesterday)+".jsonl"])
+        self.assertEqual(listing["sizes"], {p.name:p.stat().st_size for p in self.files()})
         self.assertEqual(Path(listing["directory"]), self.files()[0].parent)
         self.assertIsNone(self.journal.manage({"action":"delete","file":"../data.sqlite"}))
         self.assertEqual(len(self.files()), 2)
@@ -51,6 +117,13 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(len(self.files()), 1)
         self.assertTrue(self.journal.receive(dict(scope="limited",epoch=result["epoch"],events=[dict(event="open/failure")])))
         self.assertEqual(len(self.files()), 2)
+        cleared = self.journal.manage({"action":"clear"})
+        self.assertEqual(cleared["files"], [])
+        self.assertFalse(self.files())
+        packet = dict(scope="limited", epoch=result["epoch"], events=[dict(event="open/failure")])
+        self.assertFalse(self.journal.receive(packet))
+        self.assertTrue(self.journal.receive(dict(packet, epoch=cleared["epoch"])))
+        self.assertEqual(len(self.files()), 1)
         self.assertTrue(self.journal.manage({"action":"mode","mode":"off"}))
         self.assertFalse(self.files())
 

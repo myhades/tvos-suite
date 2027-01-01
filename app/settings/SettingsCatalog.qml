@@ -125,7 +125,7 @@ QtObject {
                  busy:aerials.deleting,act:function(){host.askDeleteAerial('');}}
             ].concat(files.map(function(file, index) {
                 return {group:index === 0 ? Ui.text('Downloaded') : '', label:file.label,
-                        value:diskSize(file.bytes / 1e6),aerialStorage:true,
+                        value:diskSize(file.bytes / 1e6),storageAction:true,
                         artworkId:file.key,
                         note:file.automatic ? Ui.text('This aerial was downloaded automatically and can be replaced.') : '',
                         thumbnail:function(){return aerials.thumbnail(file.key);},
@@ -394,7 +394,8 @@ QtObject {
               busy: host.privacySaving, readOnly: host.privacySaving, act: host.togglePrivacy },
             { group:Ui.text('Analytics'), label:Ui.text('Share tvOS Suite Analytics'), page:'analytics',
               value:host.analyticsMode==='full' ? Ui.text('Full Analytics') : host.analyticsMode==='limited' ? Ui.text('Limited Analytics') : Ui.text('Off') },
-            { label:Ui.text('Analytics Logs'), page:'analyticsLogs' },
+            { label:Ui.text('Analytics Logs'), page:'analyticsLogs',
+              note:host.analyticsLogs ? host.analyticsLogs.directory : '', pathNote:true },
             { label:Ui.text('About Analytics & Privacy'), disclosure:true, act:host.openLegal }
         ] };
         if (id === 'analytics') return { title: Ui.text('Share tvOS Suite Analytics'), rows: [
@@ -405,11 +406,19 @@ QtObject {
         if (id === 'analyticsLogs') {
             var logs = host.analyticsLogs;
             var files = logs ? logs.files.map(function(file) {
-                return {label:file, act:function(){host.askDeleteLog(file);}};
+                var bytes = logs.sizes && logs.sizes[file];
+                return {label:file, storageAction:true, readOnly:host.managingAnalytics,
+                        value:bytes === undefined ? '' : bytes < 1000 ? bytes+' B' :
+                              bytes < 1e6 ? (bytes/1000).toFixed(1)+' KB' : (bytes/1e6).toFixed(1)+' MB',
+                        act:function(){host.askDeleteLog(file);}};
             }) : [];
+            var clear = {label:Ui.text('Delete All Analytics Data'), destructive:true,
+                         readOnly:!files.length || host.managingAnalytics, busy:host.managingAnalytics,
+                         act:function(){host.askDeleteLog('');}};
             if (!files.length) files.push({label: Ui.text(logs ? 'No Analytics Logs' : host.managingAnalytics ? 'Loading…' : 'Try again later.'),
                                            plain:true, readOnly:true});
-            return {title:Ui.text('Analytics Logs'), directory:logs ? logs.directory : '', rows:files};
+            files[0].group = Ui.text('Files');
+            return {title:Ui.text('Analytics Logs'), rows:[clear].concat(files)};
         }
         if (id === 'preferences') return { title: Ui.text('General'), rows: [
             { label: Ui.text('About'), page: 'about' },
