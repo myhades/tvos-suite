@@ -298,7 +298,7 @@ def handle(request, data=DATA):
     report("starting")
     try:
         feed = json.loads((data / "shelf-content.json").read_text())["apps"][APP]
-        action = next(item["playAction"] for group in feed["sections"] for item in group["items"]
+        action = next(item["playAction"] for group in feed.get("sections", [feed]) for item in group["items"]
                       if item.get("playAction", {}).get("kodiToken") == match[2])
         state = start_playback(action)
     except Exception:

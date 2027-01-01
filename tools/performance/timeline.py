@@ -75,16 +75,20 @@ def shelves(root):
         return json.loads(index.read_text())["apps"]["demo"]["kind"]
 
     with (
-        patch.multiple(providers, NATIVE=["demo"], time=clock),
+        patch.multiple(providers, LIBRARY=root, time=clock),
+        patch.object(providers.adapters, "DEFAULTS", {}),
         patch.object(providers, "read_native") as source,
         patch.object(
             providers, "os", SimpleNamespace(chmod=providers.os.chmod, replace=providers.os.replace)
         ),
     ):
         # No chown outside a TV. The temporary root never contains account files.
+        adapter = root / "apps/demo/adapter.json"
+        adapter.parent.mkdir(parents=True, exist_ok=True)
         for hours in (2, 24, 72, 168, 720):
-            (root / "shelf-hours").write_text(str(hours))
-            source.side_effect = lambda _: {"kind": "carousel", "items": [{"title": "demo"}]}
+            adapter.write_text(json.dumps({"source":{"converter":"webos","enrichment":"tmdb"},
+                                           "presentation":{"layout":"carousel"}, "cache":{"retention_hours":hours}}))
+            source.side_effect = lambda *a, **kw: {"kind":"carousel","items":[{"id":"demo","name":"Demo"}]}
             assert publish() == "carousel"
             source.side_effect = OSError("offline")
             clock.seconds += hours * 3600

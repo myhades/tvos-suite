@@ -37,8 +37,12 @@ function storeState() {
 function setHidden(id, hide) {
     var hidden = Store.get('hidden', []).filter(function (h) { return h !== id; }), seen = Store.get('seen', {}) || {};
     if (hide) hidden.push(id);
-    else if (seen[id] === 'hidden') { seen[id] = 'shown'; Store.set('seen', seen); }
-    Store.set('hidden', hidden);
+    var changes = {hidden:hidden};
+    if (!hide && seen[id] === 'hidden') {
+        changes.seen = Object.assign({}, seen);
+        changes.seen[id] = 'shown';
+    }
+    if (!Store.switchLayout(changes)) preferenceFailed();
 }
 
 function updateApps(animateLayout, prepared, switchingProfile) {

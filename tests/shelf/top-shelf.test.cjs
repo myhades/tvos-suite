@@ -16,7 +16,9 @@ assert.equal(TopShelf.sourceLabel({id:'unknown'},null,{source:'webos',kind:'sect
 const apple = {id:'com.apple.appletv', tmdb:350, style:'carousel'};
 const emptyApple = {source:'webos',kind:'carousel',items:[]};
 const appleArt = {[apple.id]:[{backdrop:'apple.jpg'}]};
-for (const feed of [undefined, emptyApple]) {
+assert.equal(TopShelf.usesDiscovery(apple,null,emptyApple),false);
+assert.equal(TopShelf.collect({[apple.id]:{disabled:true}}, {}, appleArt, [apple], 10, {})[apple.id],undefined);
+for (const feed of [undefined, {source:'tmdb'}]) {
     assert.equal(TopShelf.usesDiscovery(apple,null,feed),true);
     assert.equal(TopShelf.sourceLabel(apple,null,feed),'API');
     const shelf = TopShelf.collect({}, {[apple.id]:feed}, appleArt, [apple], 10, {})[apple.id];
@@ -47,7 +49,7 @@ const home = loadMethods(launcher, ['tmdbStyle','itemsOf','firstPicture','pictur
     Image:{Ready:1}, selected:0, shelfApp:0, revealedId:'', page:0, card:0,
     shelfTimer:{...timer}, revealTimer:{...timer}, render(){scenes.push(home.revealedId);}
 });
-Object.defineProperty(home, 'shelfViews', {get() { return TopShelf.collect(home.shelfOverrides,{},home.tmdbItems,apps,4,{}); }});
+Object.defineProperty(home, 'shelfViews', {get() { return TopShelf.collect(home.shelfOverrides,{},home.tmdbItems,apps,4,{},null,'en',home.prefs.tmdbOff); }});
 home.shelfOverrides.movie={kind:'carousel',items:[{id:'reference',backdrop:'reference.jpg'}]};
 assert.equal(home.firstPicture(0),'reference.jpg');
 assert.equal(home.firstPicture(2),'wall.jpg');
@@ -68,6 +70,19 @@ assert.equal(home.revealedId,'movie');
 assert(!home.shelfTimer.running);
 home.tmdbItems.movie=[{backdrop:'new.jpg'}]; home.armReveal();
 assert.equal(home.revealedId,''); // An old ready image cannot satisfy a refreshed recommendation.
+for (const mediaType of ['video','music','library',undefined]) {
+    home.shelfOverrides.movie={kind:'carousel',mediaType,items:[{id:'sample',backdrop:'art.jpg'}]};
+    assert.equal(home.tmdbStyle(0),'carousel');
+    home.prefs.tmdbOff=true;
+    assert.equal(home.tmdbStyle(0),'carousel');
+    home.prefs.tmdbOff=false;
+}
+home.prefs.tmdbOff=true;
+home.shelfOverrides.movie={kind:'carousel',matchFilms:true,items:[{id:'one',card:'native.jpg'}]};
+assert.equal(home.firstPicture(0),'native.jpg');
+home.shelfOverrides.movie={source:'tmdb',fallback:{kind:'carousel',items:[{id:'one',card:'fallback.jpg'}]}};
+assert.equal(home.firstPicture(0),'fallback.jpg');
+delete home.shelfOverrides.movie;
 home.prefs.tmdbOff=true; home.armReveal();
 assert(!home.revealTimer.running);
 home.grid=true; home.selected=1; home.followFocus();
@@ -97,7 +112,14 @@ landing.focusTile(3, 1, 0);
 assert.equal(landing.shelfDirection, 1);
 
 // Up has a destination only when the selected app has presented interactive artwork.
+let now=1000, guide=null;
+const Store=loadMethods(fs.readFileSync(path.join(__dirname,'../../app/data/Store.js'),'utf8'),
+    ['shelfGuide','recordShelfEntry','showShelfInstruction'], {
+        Date:{now:()=>now},get:()=>guide,set:(_,value)=>{guide=value;}
+    });
+assert(Store.showShelfInstruction());
 const navigation = loadMethods(launcher, ['enterShelf'], {
+    Store,
     selected: 0, shelfApp: 0, interactiveShelf: 'none', mode: 'home', pill: 1,
     setMode(next) { navigation.mode = next; }, render() {}
 });
@@ -109,6 +131,23 @@ for (const style of ['row', 'carousel']) {
     assert.equal(navigation.mode, 'shelf');
     assert.equal(navigation.pill, 0);
 }
+
+navigation.enterShelf(); // already in full screen
+assert.equal(guide.opens,1);
+const started=guide.started;
+now=started+3*86400000-1;
+assert(Store.showShelfInstruction());
+now++;
+assert(!Store.showShelfInstruction());
+guide={started,opens:0};
+assert(Store.showShelfInstruction()); // time alone never hides the instruction
+now=started+1000;
+for(let i=1;i<=4;i++) {
+    navigation.mode='home';
+    navigation.enterShelf();
+    assert.equal(Store.showShelfInstruction(),i<3);
+}
+assert.equal(guide.opens,3);
 
 // Reuse the ready visible cards only while they still refer to the same recommendation.
 const second = {source:'second.jpg',status:1};
@@ -161,6 +200,18 @@ assert.deepEqual(Array.from(TopShelf.focusButtons(enriched.items[0])), ['play','
 assert.equal(enriched.items[0].playAction, enriched.items[0].displayAction);
 const direct = TopShelf.project({kind:'carousel',items:[{...album('1'),playAction:{contentTarget:'watch'}}]},1,{}).items[0];
 assert.equal(direct.playAction.contentTarget,'watch');
+assert.equal(direct.displayAction.contentTarget,'1');
+const infoOnly = TopShelf.project({kind:'carousel',items:[{...album('1'),explicitActions:true}]},1,{}).items[0];
+assert.deepEqual(Array.from(TopShelf.focusButtons(infoOnly)), ['display']);
+const primary = {...movieFeed, fallback:{source:'tmdb', presentation:{
+    sort:{by:'release_date',order:'desc'}, filter:{min_year:2024}, limit:1}}};
+const discovery = {[apple.id]:[{year:2022},{year:2025,releaseDate:'2025-01-01'},{year:2025,releaseDate:'2025-04-02'}]};
+const resolve = art => TopShelf.collect({}, {[apple.id]:primary}, discovery, [apple], 10, art)[apple.id];
+const backup = resolve({});
+assert.equal(backup.items[0].releaseDate,'2025-04-02');
+assert.equal(backup.candidates.length,2);
+assert.equal(resolve({[TopShelf.matchKey(album('1'),apple.id)]:accepted}).items[0].name,accepted.name);
+
 const amazon = {kind:'sectioned',sections:[{items:[{...album('1'),largeCard:'large.jpg'}]}]};
 assert.equal(TopShelf.project(amazon,1,{}).items[0].card,'large.jpg');
 assert.equal(TopShelf.project(amazon,1,{},{'large.jpg':true}).items[0].card,'1.png');

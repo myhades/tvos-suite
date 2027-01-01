@@ -25,12 +25,15 @@ QtObject {
     property string lastFeeds: ''
     property bool reading: false
     property bool readingImages: false
-    property double retention: 7 * 86400000
+    function retentionFor(id) {
+        var feed = overrides[id] || feeds[id];
+        return (feed && feed.retentionHours || 168) * 3600000;
+    }
     property bool diskCache: false
     property var localImages: ({})
     property string lastRequest: ''
     signal cacheRequested(string request)
-    readonly property var current: TopShelf.collect(overrides, feeds, discovery, apps, limit, art, failedCards, language)
+    readonly property var current: TopShelf.collect(overrides, feeds, discovery, apps, limit, art, failedCards, language, !fetchArtwork)
     property var lastMatches: ({})
     property double cacheClock: Date.now()
     readonly property var projected: withPreviousMatches(current, lastMatches, cacheClock)
@@ -39,7 +42,7 @@ QtObject {
         Object.keys(previous).forEach(function(id) {
             var view = raw[id], saved = previous[id];
             if (view && !view.items.length && view.candidates && view.candidates.length &&
-                    now - saved.date <= retention && !overrides[id])
+                    now - saved.date <= retentionFor(id) && !overrides[id] && feeds[id] && !feeds[id].customAdapter)
                 result[id] = Object.assign({},view,{items:saved.items});
         });
         return result;
@@ -51,12 +54,12 @@ QtObject {
             var next = {}, now = Date.now();
             Object.keys(library.current).forEach(function(id) {
                 var view = library.current[id], feed = library.feeds[id];
-                if (!feed || !TopShelf.filmFeed(feed,id) || library.overrides[id] || !view.candidates || !view.candidates.length) return;
+                if (view.usingFallback || !feed || feed.customAdapter || !TopShelf.filmFeed(feed,id) || library.overrides[id] || !view.candidates || !view.candidates.length) return;
                 var date = view.items.reduce(function(t,item){return Math.max(t,library.checkedAt[item.artworkKey] || 0);},0);
                 var saved = library.lastMatches[id];
-                if (date && now-date <= library.retention)
+                if (date && now-date <= library.retentionFor(id))
                     next[id] = {date:date,items:view.items};
-                else if (saved && now-saved.date <= library.retention)
+                else if (saved && now-saved.date <= library.retentionFor(id))
                     next[id] = saved;
             });
             if (library.lastDocument && library.apps.length && JSON.stringify(next) !== JSON.stringify(library.lastMatches)) {
@@ -84,7 +87,6 @@ QtObject {
         return result;
     }
     onProjectedChanged: if (diskCache && !requestTimer.running) requestTimer.restart()
-    onRetentionChanged: { if (diskCache) requestTimer.restart(); enrich.restart(); }
     property Timer requestTimer: Timer {
         interval: 2000; running: library.diskCache
         onTriggered: {
@@ -98,7 +100,7 @@ QtObject {
                     });
                 });
             });
-            var request = JSON.stringify({hours:library.retention/3600000, images:Object.keys(paths).sort()});
+            var request = JSON.stringify({images:Object.keys(paths).sort()});
             if (library.lastDocument && library.apps.length && request !== library.lastRequest) {
                 library.lastRequest = request;
                 library.cacheRequested(request);
@@ -161,14 +163,17 @@ QtObject {
         failedCards = {};
         feeds = doc.apps;
     }
+    property bool reread: false
     function readFeed() {
-        if (reading || !String(feedFile)) return;
+        if (reading) { reread = true; return; }
+        if (!String(feedFile)) return;
+        reread = false;
         reading = true;
         var epoch = generation, req = new XMLHttpRequest();
         req.onreadystatechange = function () {
             if (epoch !== generation || req.readyState !== XMLHttpRequest.DONE) return;
             try { acceptFeed(req.responseText); }
-            finally { reading = false; }
+            finally { reading = false; if (reread) readFeed(); }
         };
         req.open('GET', feedFile);
         try { req.send(); } catch (e) { reading = false; }
@@ -208,10 +213,10 @@ QtObject {
         enrich.restart();
     }
     function nextArtwork() {
-        var feed = feeds[selectedApp], view = views[selectedApp];
-        if (busy || !apiKey || !fetchArtwork || !view || !feed || overrides[selectedApp] || !view.candidates) return;
+        var feed = overrides[selectedApp] || feeds[selectedApp], view = views[selectedApp];
+        if (busy || !apiKey || !fetchArtwork || !view || !feed || !view.candidates) return;
         if (feed.matchLanguage === language) return; // The offline snapshot already resolved this feed.
-        var now = Date.now();
+        var now = Date.now(), retention = retentionFor(selectedApp);
         for (var i = 0; i < view.candidates.length; i++) {
             var candidate = view.candidates[i], item = candidate.item, key = candidate.key;
             var ttl = Math.min(retention / 2, art[key] && art[key].tmdbId ? 7 * 86400000 : 86400000);
@@ -241,7 +246,11 @@ QtObject {
                 }
                 enrich.restart();
             };
-            Tmdb.artworkFor(apiKey, item, lang, finish);
+            var token = apiKey;
+            Tmdb.artworkFor(token, item, lang, finish, function(url, done) {
+                if (token !== apiKey || !fetchArtwork) { finish(null); return; }
+                Tmdb.getJSON(url, done);
+            });
             return;
         }
     }

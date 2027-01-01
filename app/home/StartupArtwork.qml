@@ -1,5 +1,6 @@
 import QtQuick 2.9
 import "../data"
+import "../ui"
 import "../profiles/Profiles.js" as Profiles
 import "../data/Catalog.js" as Catalog
 import "../data/Store.js" as Store
@@ -14,7 +15,7 @@ Item {
     readonly property alias customIcons: custom.icons
     property alias cacheTiles: custom.cacheTiles
     // Resolve overrides alongside the setup marker, before choosing layers.
-    CustomIcons { id: custom; folder: Catalog.dataUrl("custom/icons") }
+    CustomIcons { id: custom; folder: String(Ui.customFolder) + "apps" }
 
     function readLocal(url) {
         var request = new XMLHttpRequest();

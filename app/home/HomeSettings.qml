@@ -13,7 +13,6 @@ SettingsView {
         view: surface
         refreshTask: iconRefresh
         clockDisplay: clock
-        hint: session.surface ? session.surface.hint : null
     }
     canPrefetch: settings.open && !session.away && !appMotion.moving && !recentTasks.visible && !legalLoader.active
     appearance: session.prefs.appearance || 'Automatic'

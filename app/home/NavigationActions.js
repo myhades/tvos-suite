@@ -51,9 +51,11 @@ function commitShelf() {
 function enterShelf() {
     if (shelfApp !== selected) commitShelf();
     if (interactiveShelf !== 'row' && interactiveShelf !== 'carousel') return;
+    var entering = mode === 'home' && interactiveShelf === 'carousel';
     pill = 0;
     setMode('shelf');
     render();
+    if (entering && mode === 'shelf') Store.recordShelfEntry();
 }
 
 function shelfKey(key, back) {

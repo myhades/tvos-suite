@@ -78,21 +78,7 @@ def spotify_shelf(token, http_json, groups=SPOTIFY_GROUPS):
     return {"kind": "sectioned", "mediaType": "music", "source": "custom", "sections": sections}
 
 
-def configure(data, custom):
-    if (data / "spotify-session.json").is_file():
-        session = json.loads((data / "spotify-session.json").read_text())
-        custom.setdefault(APP, {"type": "spotify-library"})
-        if session.get("cache_id"):
-            custom[APP]["cache_id"] = session["cache_id"]
-
-
-def matches(app_id, spec):
-    return app_id == APP and isinstance(spec, dict) and spec.get("type") in (
-        "spotify-library", "spotify-recent-albums")
-
-
-def read(data, spec, http_json, atomic_write):
+def read(data, http_json, atomic_write):
     token = (spotify_session(data, http_json, atomic_write) if (data / "spotify-session.json").is_file()
              else (data / "spotify-access.token").read_text().strip())
-    groups = SPOTIFY_GROUPS[:1] if spec["type"] == "spotify-recent-albums" else SPOTIFY_GROUPS
-    return spotify_shelf(token, http_json, groups)
+    return spotify_shelf(token, http_json)

@@ -58,6 +58,21 @@ def catalog(region, language):
     return []
 
 
+def artwork_feed(region, language):
+    """Expose the catalog even when the playback extension is unavailable."""
+    rows = catalog(region, language)
+    if not rows:
+        raise ValueError("No Apple TV catalog")
+    items = []
+    for row in rows:
+        item = {k: row[k] for k in ("id", "name", "overview")}
+        item["backdrop"] = row["poster"]
+        if row.get("logo"):
+            item["logo"] = row["logo"]
+        items.append(item)
+    return {"source": "apple", "kind": "carousel", "items": items}
+
+
 def title_art(entry):
     # contentLogo is the title treatment. channelLogo and overlayArtwork are different assets.
     try:

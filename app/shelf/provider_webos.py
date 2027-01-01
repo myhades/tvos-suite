@@ -5,15 +5,8 @@ import re
 import subprocess
 from urllib.parse import parse_qs
 
-NATIVE = {"netflix": "carousel", "amazon": "sectioned", "com.disney.disneyplus-prod": "carousel",
-          "youtube.leanback.v4": "sectioned", "com.apple.appletv": "carousel", "spotify-beehive": "sectioned", "org.xbmc.kodi": "sectioned"}
-FILM_APPS = {"netflix", "amazon", "com.disney.disneyplus-prod", "com.apple.appletv"}
 
-
-def native_feed(app_id, cards, layout=None, match_films=False):
-    layout = layout or NATIVE[app_id]
-    match_films = match_films or app_id in FILM_APPS
-    groups = {}
+def native_feed(app_id, cards, match_films=False):
     ordered = []
     for card in cards:
         if card.get("type") != "content":
@@ -34,7 +27,7 @@ def native_feed(app_id, cards, layout=None, match_films=False):
         if not isinstance(catalog, dict):
             catalog = {}
         item = {"id": str(card.get("contentId") or title), "name": title}
-        if not match_films:
+        if image.get("url"):
             item["card"] = image["url"]
             larger = card.get("image_4k")
             if isinstance(larger, dict) and larger.get("url"):
@@ -59,19 +52,32 @@ def native_feed(app_id, cards, layout=None, match_films=False):
         for key, field in [("release_year", "year"), ("season_number", "season")]:
             if catalog.get(key) is not None:
                 item[field] = catalog[key]
-        if layout != "sectioned":
-            item["groupTitle"] = group
-            item["groupId"] = group_id
-            ordered.append(item)
-        groups.setdefault(group_id, {"id": group_id, "title": group, "items": []})["items"].append(item)
-    if layout == "sectioned":
-        return {"kind": "sectioned", "sections": list(groups.values())}
-    if layout == "carousel":
-        return {"kind": layout, "style": "details", "items": ordered}
-    return {"kind": layout, "items": ordered}
+        stamp = catalog.get("release_date") or catalog.get("first_air_date")
+        if isinstance(stamp, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", stamp[:10]):
+            item["releaseDate"] = stamp[:10]
+            item.setdefault("year", stamp[:4])
+        item["groupTitle"] = group
+        item["groupId"] = group_id
+        ordered.append(item)
+    return {"source": "webos", "items": ordered}
 
 
-def read_native(app_id, layout=None, match_films=False):
+def media_locale():
+    def settings(query):
+        try:
+            output = subprocess.check_output(["luna-send", "-n", "1",
+                "luna://com.webos.settingsservice/getSystemSettings", json.dumps(query)], timeout=2)
+            return json.loads(output).get("settings") or {}
+        except (ValueError, OSError, subprocess.SubprocessError):
+            return {}
+
+    options = settings({"category": "option", "keys": ["smartServiceCountryCode2", "country"]})
+    info = settings({"keys": ["localeInfo"]}).get("localeInfo") or {}
+    return (options.get("smartServiceCountryCode2") or options.get("country") or "US",
+            info.get("locales", {}).get("UI") or "en")
+
+
+def read_native(app_id, match_films=False):
     # luna-send exits without a reply on this firmware if a background helper inherits EOF on stdin.
     master, slave = os.openpty()
     try:
@@ -84,8 +90,4 @@ def read_native(app_id, layout=None, match_films=False):
     result = json.loads(process.stdout)
     if result.get("returnValue") is not True or not isinstance(result.get("contents"), list):
         raise ValueError("No content reply")
-    feed = native_feed(app_id, result["contents"], layout, match_films)
-    feed["source"] = "webos"
-    if match_films or app_id in FILM_APPS:
-        feed["matchFilms"] = True
-    return feed
+    return native_feed(app_id, result["contents"], match_films)

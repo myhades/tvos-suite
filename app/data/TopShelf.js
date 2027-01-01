@@ -2,25 +2,19 @@
 
 // Project a TVServices-style document onto the launcher's existing wall and film views.
 // Provider order, item identity and actions always belong to the feed.
-function filmProvider(appId) {
-    return ['netflix','amazon','com.disney.disneyplus-prod','com.apple.appletv'].indexOf(appId) >= 0;
+function filmFeed(feed) {
+    return !!feed.matchFilms;
 }
 
-function filmFeed(feed, appId) {
-    return feed.source === 'webos' && (feed.matchFilms || filmProvider(appId));
-}
-
-// Apple TV can publish an empty launch point even after sign-in.
 function shelfSource(app, override, feed) {
-    if (override) return override;
-    if (app.id === 'com.apple.appletv' && feed && feed.source === 'webos' &&
-            (!feed.items || !feed.items.length)) return null;
-    return feed;
+    return override || feed;
 }
 
-function usesDiscovery(app, override, feed) {
-    return !!app.tmdb && (!filmProvider(app.id) || app.id === 'com.apple.appletv') &&
-           !shelfSource(app, override, feed);
+function usesDiscovery(app, override, feed, projected) {
+    var source = shelfSource(app, override, feed);
+    return !!app.tmdb && (!source || source.source === 'tmdb' ||
+        !!(source.fallback && source.fallback.source === 'tmdb' &&
+           (!projected || !projected.items.length || projected.usingFallback)));
 }
 
 // Classify the provider that supplied the recommendation. Artwork enrichment
@@ -28,6 +22,8 @@ function usesDiscovery(app, override, feed) {
 function sourceLabel(app, override, feed) {
     var source = shelfSource(app, override, feed);
     if (source) {
+        if (source.disabled) return 'Unsupported';
+        if (source.source === 'tmdb') return app.tmdb ? 'API' : 'Unsupported';
         if (source.source === 'kodi' || source.source === 'custom') return 'API';
         var hasItems = source.kind === 'sectioned' ? (source.sections || []).some(function(s){ return s && s.items && s.items.length; }) :
             source.items && source.items.length;
@@ -37,12 +33,12 @@ function sourceLabel(app, override, feed) {
     return usesDiscovery(app, override, feed) ? 'API' : 'Unsupported';
 }
 
-function project(feed, limit, artwork, failedCards, appId, language) {
+function project(feed, limit, artwork, failedCards, appId, language, skipTmdb) {
     var view = { kind: feed.kind, mediaType: feed.mediaType || 'video',
                  style: feed.kind === 'carousel' ? 'carousel' : 'row', items: [], candidates: [] };
     var sections = feed.kind === 'sectioned' ? feed.sections : [{items: feed.items}];
     if (!Array.isArray(sections)) return view;
-    var matching = filmFeed(feed, appId), groups = 0;
+    var matching = !skipTmdb && filmFeed(feed), groups = 0;
     var cap = feed.kind === 'sectioned' ? 8 : feed.kind === 'inset' ? 4 : limit;
     sections.forEach(function (section) {
         if (groups >= 4 || !section || !Array.isArray(section.items)) return;
@@ -72,12 +68,12 @@ function project(feed, limit, artwork, failedCards, appId, language) {
             item.groupId = section.id || raw.groupId || '';
             item.sectionTitle = section.title || '';
             item.sectionTitleKey = section.titleKey || '';
-            item.shape = feed.kind === 'inset' ? 'inset' : item.shape || 'hdtv';
+            item.shape = feed.kind === 'inset' ? 'inset' : raw.shape || item.shape || 'hdtv';
             item.actionsOnly = feed.kind === 'carousel' && feed.style === 'actions';
             ['displayAction','playAction'].forEach(function (k) {
                 if (!item[k] || typeof item[k] !== 'object' || Array.isArray(item[k])) delete item[k];
             });
-            if (feed.kind === 'carousel' && !item.playAction && item.displayAction) item.playAction = item.displayAction;
+            if (feed.kind === 'carousel' && !raw.explicitActions && !item.playAction && item.displayAction) item.playAction = item.displayAction;
             view.items.push(item);
             size++;
         });
@@ -86,18 +82,65 @@ function project(feed, limit, artwork, failedCards, appId, language) {
     return view;
 }
 
-function collect(overrides, feeds, discovery, apps, limit, artwork, failedCards, language) {
+// Discovery is the only feed assembled in QML. Apply its rules before taking the visible page.
+function discoveryView(app, items, view, limit) {
+    if (!app.tmdb || !app.style || !Array.isArray(items)) return;
+    var kind = view.layout || (app.style === 'row' ? 'sectioned' : 'carousel');
+    var count = Math.min(view.limit || limit, kind === 'inset' ? 4 : kind === 'sectioned' ? 8 : limit);
+    var filter = view.filter, sort = view.sort;
+    if (filter) {
+        items = items.filter(function(item) {
+            var year = Number(item.year);
+            if ((filter.min_year || filter.max_year) &&
+                    (!year || year < (filter.min_year || 1) || year > (filter.max_year || 9999))) return false;
+            return (filter.require || []).every(function(key) {
+                return !!item[{title:'name',poster:'card',backdrop:'backdrop',play:'playAction',details:'displayAction'}[key]];
+            });
+        });
+    }
+    if (sort) {
+        var key = function(row) {
+            if (sort.by === 'title') return (row.name || '').trim().toLowerCase();
+            return String((sort.by === 'release_date' && row.releaseDate) || row.year || '');
+        };
+        items = items.slice().sort(function(a,b) {
+            var x = key(a), y = key(b);
+            if (!x || !y) return Number(!!y) - Number(!!x);
+            return (x < y ? -1 : x > y ? 1 : 0) * (sort.order === 'desc' ? -1 : 1);
+        });
+    }
+    items = items.slice(0, count);
+    if (view.shape || kind === 'inset' || view.style === 'actions') {
+        items = items.map(function(item) {
+            return Object.assign({}, item, {shape:kind === 'inset' ? 'inset' : view.shape || item.shape,
+                                            actionsOnly:view.style === 'actions'});
+        });
+    }
+    return {kind:kind, style:kind === 'carousel' ? 'carousel' : 'row', items:items};
+}
+
+function collect(overrides, feeds, discovery, apps, limit, artwork, failedCards, language, skipTmdb) {
     var result = {};
     apps.forEach(function (app) {
         var source = shelfSource(app, overrides[app.id], feeds[app.id]);
-        if (source) {
-            if (['carousel','sectioned','inset'].indexOf(source.kind) >= 0)
-                result[app.id] = project(source, limit, artwork, failedCards, app.id, language);
-        } else {
-            var items = usesDiscovery(app) && discovery[app.id];
-            if (Array.isArray(items) && app.style)
-                result[app.id] = {kind: app.style === 'row' ? 'sectioned' : 'carousel', style: app.style, items: items.slice(0, app.style === 'row' ? 8 : limit)};
+        if (source && source.disabled) return;
+        function resolve(feed) {
+            if (!feed || feed.source === 'tmdb')
+                return !skipTmdb && discoveryView(app, discovery[app.id], feed && feed.presentation || {}, limit);
+            if (['carousel','sectioned','inset'].indexOf(feed.kind) >= 0)
+                return project(feed, limit, artwork, failedCards, app.id, language, skipTmdb);
         }
+        var view = resolve(source);
+        if ((!view || !view.items.length) && source && source.fallback) {
+            var backup = resolve(source.fallback);
+            if (backup) {
+                // Keep matching the primary while a usable backup is on screen.
+                if (view && view.candidates && view.candidates.length) backup.candidates = view.candidates;
+                backup.usingFallback = true;
+                view = backup;
+            }
+        }
+        if (view) result[app.id] = view;
     });
     return result;
 }

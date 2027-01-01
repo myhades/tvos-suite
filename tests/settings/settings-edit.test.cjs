@@ -12,7 +12,6 @@ c.settingsPages=c;
 Object.defineProperties(c, {
     clockDisplay:{get(){return c.clock;}},
     view:{get(){return c.settingsView;}},
-    hint:{get(){return c.shelfHint;}},
     refreshTask:{get(){return c.iconRefresh;}}
 });
 c.legalLoader={item:null};
@@ -42,7 +41,7 @@ c.AppNameOrder=qmlLibrary('data/AppNameOrder.js',{Pinyin:qmlLibrary('data/Pinyin
 c.storeState=()=>({hidden:[]});c.Cat.isHidden=(id,state)=>state.hidden.includes(id);
 for(const n of ['settingsAppRows','visibilityLabel','sourceVisibilityLabel']) vm.runInContext(fn(n),c);
 c.Locale=qmlLibrary('data/Locale.js',{Regions:c.Regions,Messages:c.Messages});
-c.tvRegion='DE';c.applyLocale=()=>{};c.tmdbKey='';c.shelfHint={full:false};
+c.tvRegion='DE';c.applyLocale=()=>{};c.tmdbKey='';
 for(const n of ['regionLabel','localeOptions']) vm.runInContext(fn(n),c);
 c.Ui.language='de';c.prefs.uiLanguage='de';c.tvLanguage='en';
 c.Ui.languageName=tag=>({de:'Deutsch',en:'English',auto:'Sprache des Fernsehers'})[tag]||tag;
@@ -389,12 +388,30 @@ assert.equal(desktopRows[0].group,'Icon Sources');assert.equal(desktopRows[0].la
 c.onTv=true;
 const appRows=c.pageFor('apps').rows.slice(1), resources=appRows.slice(0,3);
 assert.deepEqual(Array.from(resources,r=>r.label),['Update Icon Resources','App Store','Built-in']);
-assert.deepEqual(Array.from(appRows.slice(3),r=>r.label),['External Media Information','Cache Expiration','Swipe Up Hint','More System Apps']);
-assert.deepEqual(Array.from(appRows[4].choices,appRows[4].format),['2 Hours','1 Day','3 Days','7 Days','30 Days']);
-appRows[4].choose(720);
-assert.equal(c.prefs.shelfCacheHours,720);
+assert.deepEqual(Array.from(appRows.slice(3),r=>r.label),['TMDB','More System Apps']);
 assert.equal(appRows[3].group,'Top Shelf');
-assert(!appRows[5].note);
+{
+    const previous=c.dialog, alerts=[];
+    c.Ui.text=(key,name)=>c.Messages.format('en',key,name);
+    c.dialog={alert:(title,body)=>alerts.push([title,body])};
+    const tmdbRow=()=>c.pageFor('apps').rows.find(row=>row.label==='TMDB');
+    for(const state of ['missing','invalid','offline']){
+        c.tmdbState=state;
+        const row=tmdbRow();
+        assert(row.disclosure);
+        assert.equal(row.value,state==='missing'?'Set Up':'Review');
+        row.act();
+        assert.equal(alerts.length,1);
+        assert.equal(alerts.pop()[1].includes('config/tmdb.key'),state!=='offline');
+    }
+    c.tmdbState='checking';
+    assert(tmdbRow().busy && tmdbRow().readOnly);
+    c.tmdbState='ready';
+    assert(!tmdbRow().disclosure && tmdbRow().value==='On');
+    c.dialog=previous;
+    c.Ui.text=englishText;
+}
+assert(!appRows.some(row=>row.label==='Swipe Up Hint'));
 const emptySystem=c.pageFor('lg-apps').rows;
 assert.equal(emptySystem.length,1);
 assert.equal(emptySystem[0].label,'No Apps Available');

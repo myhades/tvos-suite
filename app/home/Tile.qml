@@ -237,9 +237,10 @@ Item {
         opacity: tile.inGrid ? menuFade * focusAmount : 0
         visible: opacity > 0
 
-        // The tile stays in the home scene. Pin its caption's baseline while the tile releases the press.
+        // Pin only during opening. Restore the focused baseline before the
+        // closing folder uncovers the Home caption.
         states: State {
-            when: !!tile.folderView && tile.folderView.blocking
+            when: !!tile.folderView && tile.folderView.shown
             PropertyChanges { target: caption; explicit: true; thumbnailScale: tile.scale; opacity: caption.opacity }
         }
     }

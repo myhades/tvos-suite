@@ -21,17 +21,77 @@ function reconcileShelf() {
     render();
 }
 
-function loadTmdbKey() {
-    [onTv ? 'file://' + Cat.DATA_DIR + '/tmdb.key' : Qt.resolvedUrl('../../.preview/tmdb.key')].forEach(function (url) {
-        var xhr = new XMLHttpRequest();
-        xhr.onreadystatechange = function () {
-            if (xhr.readyState !== XMLHttpRequest.DONE) return;
-            var key = (xhr.responseText || '').replace(/[^0-9a-fA-F]/g, '');
-            if (key.length >= 16) tmdbKey = key;
+function toggleTmdb() {
+    if (!setPref('tmdbOff', !prefs.tmdbOff)) return;
+    if (prefs.tmdbOff) {
+        ++keyRead;
+        ++tmdbRequest;
+        tmdbAsked = false;
+        tmdbKey = '';
+        tmdbState = 'off';
+    } else loadTmdbKey(true);
+    armReveal();
+    render();
+}
+
+function loadTmdbKey(changed) {
+    var serial = ++keyRead;
+    if (tmdbCheck) {
+        tmdbTimeout.stop();
+        tmdbCheck.abort();
+        tmdbCheck = null;
+    }
+    if (changed) {
+        ++tmdbRequest;
+        tmdbAsked = false;
+        tmdbKey = '';
+    }
+    var file = new XMLHttpRequest();
+    function received(raw) {
+        if (serial !== keyRead) return;
+        var key = raw.trim();
+        var validFormat = /^[0-9a-f]{32}$/i.test(key);
+        if (!validFormat || prefs.tmdbOff) {
+            tmdbKey = '';
+            tmdbState = !raw ? 'missing' : validFormat ? 'off' : 'invalid';
+            if (changed && !raw) {
+                tmdbItems = {};
+                tmdbDates = {};
+                Store.set('tmdb:localized', null);
+            }
+            return;
+        }
+        tmdbState = 'checking';
+        var check = new XMLHttpRequest();
+        tmdbCheck = check;
+        function finish(status) {
+            if (serial !== keyRead || tmdbCheck !== check) return;
+            tmdbTimeout.stop();
+            tmdbCheck = null;
+            var valid = false;
+            if (status === 200) {
+                try { valid = JSON.parse(check.responseText).success === true; } catch (e) {}
+            }
+            tmdbState = valid ? 'ready' : status === 401 ? 'invalid' : 'offline';
+            if (tmdbState !== 'ready') return;
+            tmdbKey = key;
+            if (changed) {
+                tmdbAsked = true;
+                refreshTmdb();
+            } else if (apps[shelfApp] && apps[shelfApp].tmdb && !revealTimer.running) reveal(shelfApp);
+        }
+        check.onreadystatechange = function() {
+            if (check.readyState === XMLHttpRequest.DONE) finish(check.status);
         };
-        xhr.open('GET', url);
-        try { xhr.send(); } catch (e) {}
-    });
+        check.open('GET', Tmdb.API + '/authentication?api_key=' + key);
+        tmdbTimeout.restart();
+        try { check.send(); } catch (e) { finish(0); }
+    }
+    file.onreadystatechange = function () {
+        if (file.readyState === XMLHttpRequest.DONE) received(file.responseText || '');
+    };
+    file.open('GET', String(Ui.customFolder) + 'config/tmdb.key');
+    try { file.send(); } catch (e) { received(''); }
 }
 
 function loadCache() {
@@ -43,7 +103,7 @@ function loadCache() {
     var items = {}, dates = {}, now = Date.now();
     Object.keys(cache.items).forEach(function (id) {
         var ts = (cache.dates || {})[id] || cache.ts;
-        if (!ts || now - ts > shelfLibrary.retention) return;
+        if (!ts || now - ts > shelfLibrary.retentionFor(id)) return;
         dates[id] = ts;
         items[id] = cache.items[id].slice(0, options.posterNumber);
         items[id].forEach(function (it) { if (it.logo) it.logo = Tmdb.pngLogo(it.logo); });
@@ -52,14 +112,14 @@ function loadCache() {
     tmdbItems = items;
     // Serve available artwork immediately while a larger or newer catalogue is fetched.
     return Number(parts[2]) >= options.posterNumber && Object.keys(items).length > 0 &&
-           Object.keys(cache.items).every(function(id){return now - dates[id] < Math.min(Tmdb.TTL,shelfLibrary.retention/2);});
+           Object.keys(cache.items).every(function(id){return now - dates[id] < Math.min(Tmdb.TTL,shelfLibrary.retentionFor(id)/2);});
 }
 
 function refreshTmdb() {
-    if (!tmdbKey) return;
+    if (prefs.tmdbOff || !tmdbKey) return;
     var options = localeOptions(), context = Locale.context(options), request = ++tmdbRequest;
     var discoveryApps = Cat.tmdbApps(candidates).filter(function (app) {
-        return TopShelf.usesDiscovery(app, shelfOverrides[app.id], shelfLibrary.feeds[app.id]);
+        return TopShelf.usesDiscovery(app, shelfOverrides[app.id], shelfLibrary.feeds[app.id], shelfViews[app.id]);
     });
     Tmdb.refresh(tmdbKey, discoveryApps, function (fresh, unavailable) {
         if (request !== tmdbRequest || context !== Locale.context(localeOptions())) return;
@@ -69,7 +129,7 @@ function refreshTmdb() {
         // A partial network failure must not evict another provider's usable posters.
         discoveryApps.forEach(function (app) {
             var id = app.id;
-            if (!fresh[id] && tmdbItems[id] && now - tmdbDates[id] <= shelfLibrary.retention) {
+            if (!fresh[id] && tmdbItems[id] && now - tmdbDates[id] <= shelfLibrary.retentionFor(id)) {
                 fresh[id] = tmdbItems[id]; dates[id] = tmdbDates[id];
             }
         });
@@ -77,13 +137,13 @@ function refreshTmdb() {
         tmdbItems = fresh;
         Store.set('tmdb:localized', { dates: dates, context: context, items: fresh });
         render();
-    }, options);
+    }, options, function() { return request === tmdbRequest && !prefs.tmdbOff; });
 }
 
 function tmdbStyle(i) {
     var app = apps[i];
     var view = app && shelfViews[app.id];
-    return view && (!prefs.tmdbOff || (view.mediaType === 'music' || view.mediaType === 'library')) && view.items.length ? view.style : 'none';
+    return view && view.items.length ? view.style : 'none';
 }
 
 function firstPicture(index) {
@@ -123,7 +183,9 @@ function showReadyPicture(index) {
 
 function reveal(index) {
     if (index !== shelfApp || !apps[index]) return;
-    if (!prefs.tmdbOff && !tmdbAsked && tmdbKey) { tmdbAsked = true; if (!cacheFresh || !tmdbItems['com.apple.appletv']) refreshTmdb(); }
+    if (!prefs.tmdbOff && !tmdbAsked && tmdbKey) { tmdbAsked = true; if (!cacheFresh || Cat.tmdbApps(candidates).some(function(a) {
+        return !tmdbItems[a.id] && TopShelf.usesDiscovery(a, shelfOverrides[a.id], shelfLibrary.feeds[a.id], shelfViews[a.id]);
+    })) refreshTmdb(); }
     showReadyPicture(index);
 }
 

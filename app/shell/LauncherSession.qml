@@ -103,7 +103,6 @@ Item {
     property string style: 'none'       // none | carousel | row (what the Top Shelf shows now)
     property var tmdbItems: ({})
     property var tmdbDates: ({})
-    readonly property int shelfCacheHours: [2,24,72,168,720].indexOf(prefs.shelfCacheHours) >= 0 ? prefs.shelfCacheHours : 168
     readonly property var launcherSettingsApp: appById[Cat.SETTINGS_ID] ||
         candidates.filter(function(a){return a.id === Cat.SETTINGS_ID;})[0] || Cat.knownApp(Cat.SETTINGS_ID)
     property url shelfPlayer: ""
@@ -658,9 +657,59 @@ Item {
     }
 
     // ---- TMDB ----
-    /* Each user brings their own TMDB API key (free, themoviedb.org/settings/api): Cat.DATA_DIR/tmdb.key on the TV,
-       or .preview/tmdb.key on a computer. Without one the Top Shelf shows the apps' own splashes. */
+    /* Each user brings their own TMDB API key (free, themoviedb.org/settings/api): /media/internal/tvos_suite/config/tmdb.key on the TV,
+       or .preview/tvos_suite/config/tmdb.key on a computer. Without one the Top Shelf shows the apps' own splashes. */
+    // A rename wakes the filesystem watcher even when a file keeps its size and name.
+    Loader {
+        active: session.onTv
+        sourceComponent: FolderListModel {
+            folder: Cat.dataUrl("")
+            nameFilters: ["*.shared"]
+            showDirs: false
+            property var seen: null
+            function sync() {
+                if (status !== FolderListModel.Ready) return;
+                var next = {};
+                for (var i = 0; i < count; ++i) {
+                    var name = get(i, "fileName"), topic = name.split("-")[0];
+                    next[topic] = name;
+                    if (seen && seen[topic] !== name) session.sharedChange(topic);
+                }
+                seen = next;
+            }
+            onStatusChanged: Qt.callLater(sync)
+            onCountChanged: Qt.callLater(sync)
+            onDataChanged: Qt.callLater(sync)
+        }
+    }
+    function sharedChange(topic) {
+        if (topic === "sharing") maintenancePages.readSharing();
+        if (topic === "profiles") ++Ui.profileRevision;
+        if (topic === "photos") saver.refreshPhotos();
+        if (topic === "backups" && settings.open && currentSettingsPage === "backups")
+            maintenancePages.loadInfo("backups");
+        if (!surface) return;
+        if (topic === "tmdb") ShelfActions.loadTmdbKey(true);
+        if (topic === "icons" && onTv) readApps();
+        if (topic === "apps") shelfLibrary.refreshFeed();
+    }
+    property int keyRead: 0
     property string tmdbKey: ''
+    property string tmdbState: "missing"
+    property var tmdbCheck: null
+    Timer {
+        id: tmdbTimeout
+        interval: 8000
+        onTriggered: {
+            var pending = session.tmdbCheck;
+            if (!pending) return;
+            session.tmdbCheck = null;
+            session.tmdbState = "offline";
+            pending.abort();
+        }
+    }
+    function toggleTmdb() { ShelfActions.toggleTmdb(); }
+    onTmdbStateChanged: if (currentSettingsPage === "apps") refreshSettings()
     function loadTmdbKey() { return ShelfActions.loadTmdbKey(); }
     function loadCache() { return ShelfActions.loadCache(); }
     function refreshTmdb() { return ShelfActions.refreshTmdb(); }
@@ -678,7 +727,6 @@ Item {
     function armReveal() { if (surface) ShelfActions.armReveal(); }
     function showReadyPicture(index) { return ShelfActions.showReadyPicture(index); }
     function reveal(index) { return ShelfActions.reveal(index); }
-    onTmdbKeyChanged: if (tmdbKey && apps[shelfApp] && apps[shelfApp].tmdb && !revealTimer.running) reveal(shelfApp)
 
     property bool iconPackRead: false
     property bool inventoryReadOnce: false
@@ -1443,7 +1491,8 @@ Item {
 
     // Freeze automatic changes to a hidden Home. A return transition must
     // land on the same poster it left, even after a long application session.
-    readonly property bool shelfVisible: !away && !settings.open && !saver.playing &&
+    readonly property bool shelfVisible: arrival.finished && !pickerPending && !pickerOpen &&
+                                         !away && !settings.open && !saver.playing &&
                                          !recentTasks.visible && !appMotion.drawsCard
     onShelfVisibleChanged: {
         if (!shelfVisible) carouselTimer.stop();

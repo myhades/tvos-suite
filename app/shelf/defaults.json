@@ -1,0 +1,68 @@
+{
+  "netflix": {
+    "source": {
+      "converter": "webos",
+      "enrichment": "tmdb"
+    },
+    "presentation": {
+      "layout": "carousel"
+    }
+  },
+  "amazon": {
+    "source": {
+      "converter": "webos",
+      "enrichment": "tmdb"
+    },
+    "presentation": {
+      "layout": "sectioned"
+    }
+  },
+  "com.disney.disneyplus-prod": {
+    "source": {
+      "converter": "webos",
+      "enrichment": "tmdb"
+    },
+    "presentation": {
+      "layout": "carousel"
+    }
+  },
+  "youtube.leanback.v4": {
+    "source": {
+      "converter": "webos"
+    },
+    "presentation": {
+      "layout": "sectioned"
+    }
+  },
+  "com.apple.appletv": {
+    "source": {
+      "converter": "webos",
+      "enrichment": "tmdb"
+    },
+    "presentation": {
+      "layout": "carousel"
+    },
+    "fallback": {
+      "converter": "tmdb"
+    }
+  },
+  "spotify-beehive": {
+    "source": {
+      "converter": "spotify"
+    },
+    "presentation": {
+      "layout": "sectioned"
+    },
+    "fallback": {
+      "converter": "webos"
+    }
+  },
+  "org.xbmc.kodi": {
+    "source": {
+      "converter": "kodi"
+    },
+    "presentation": {
+      "layout": "sectioned"
+    }
+  }
+}

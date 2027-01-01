@@ -24,10 +24,10 @@ function get(key, fallback) {
             try {
                 db.readTransaction(function (tx) {
                     // Fetch the device-local flags alongside prefs, without extra startup transactions.
-                    var rs = tx.executeSql(key === "prefs" ? "SELECT k,v FROM kv WHERE k IN (?, 'analyticsMode', 'homeChooserSeen', 'accessEnabled', 'accessRules')" :
+                    var rs = tx.executeSql(key === "prefs" ? "SELECT k,v FROM kv WHERE k IN (?, 'analyticsMode', 'homeChooserSeen', 'accessEnabled', 'accessRules', 'shelfGuide')" :
                                            "SELECT k,v FROM kv WHERE k = ?", [key]);
                     cache[key] = undefined;
-                    if (key === "prefs") cache.analyticsMode = cache.homeChooserSeen = cache.accessEnabled = cache.accessRules = undefined;
+                    if (key === "prefs") cache.analyticsMode = cache.homeChooserSeen = cache.accessEnabled = cache.accessRules = cache.shelfGuide = undefined;
                     for (var i = 0; i < rs.rows.length; ++i) {
                         var row = rs.rows.item(i);
                         try { cache[row.k] = JSON.parse(row.v); } catch (e) { cache[row.k] = undefined; }
@@ -56,18 +56,15 @@ function switchLayout(values) {
 }
 
 function set(key, value) {
-    open();
-    cache[key] = value;
-    if (!db) return;
-    try {
-        db.transaction(function (tx) { tx.executeSql('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', [key, JSON.stringify(value)]); });
-    } catch (e) {}
+    var values = {};
+    values[key] = value;
+    return switchLayout(values);
 }
 
 // The passcode worker committed the device-local flag in the same transaction.
 function accessChanged(enabled) { cache.accessEnabled = enabled; }
 
-// Separate from portable prefs. The choice only authorizes local diagnostics.
+// Separate from portable prefs. The sharing level applies only to this device.
 function analyticsMode() {
     var mode = get("analyticsMode","off");
     return mode === "full" || mode === "limited" ? mode : "off";
@@ -87,6 +84,29 @@ function reloadSetup() {
     db = null;
     cache = Object.create(null);
     open();
+    set("shelfGuide", {started:Date.now(), opens:0});
+}
+
+// Device-local, independent of profiles and portable settings. Existing installs
+// without a setup timestamp start the three-day window on their first Home.
+function shelfGuide() {
+    var guide = get("shelfGuide", null);
+    if (!guide) {
+        guide = {started:Date.now(), opens:0};
+        set("shelfGuide", guide);
+    }
+    return guide;
+}
+
+function showShelfInstruction() {
+    var guide = shelfGuide();
+    return guide.opens < 3 && (!guide.opens || Date.now() - guide.started < 3 * 86400000);
+}
+
+function recordShelfEntry() {
+    var guide = shelfGuide();
+    if (guide.opens < 3)
+        set("shelfGuide", {started:guide.started, opens:guide.opens + 1});
 }
 
 function forgetMedia() {

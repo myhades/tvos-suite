@@ -17,6 +17,7 @@ Item {
 
     // Created once, either with Home or on the first return from a cold overlay.
     function initialize() {
+        Store.shelfGuide();
         if (session.initialIndex) {
             session.iconPackApps = session.initialIndex.pack;
             session.iconPackRead = true;
@@ -43,7 +44,6 @@ Item {
     }
     ShelfLibrary {
         id: library
-        retention: session.shelfCacheHours * 3600000
         diskCache: session.onTv && !session.previewReturn
         onCacheRequested: if (session.onTv && !session.previewReturn)
             session.call('luna://com.webos.settingsservice/setSystemSettings',
@@ -55,12 +55,31 @@ Item {
         overrides: session.shelfOverrides
         tracking: screen.tracking
         feedFile: session.shelfFeedFile
-        fetchArtwork: !session.prefs.tmdbOff
+        fetchArtwork: !session.prefs.tmdbOff && (session.tmdbState === "ready" || session.tmdbState === "offline" || session.tmdbState === "checking")
         limit: session.localeOptions().posterNumber
         language: session.localeOptions().language
         apiKey: session.prefs.tmdbOff ? '' : session.tmdbKey
         selectedApp: session.apps[session.shelfApp] ? session.apps[session.shelfApp].id : ''
         onViewsChanged: Qt.callLater(session.reconcileShelf)
+    }
+    // The device feed can arrive after the initial discovery cache read.
+    readonly property string retentionPolicy: Object.keys(Object.assign({}, library.feeds, library.overrides))
+        .filter(function(id) { return library.retentionFor(id) !== 168 * 3600000; })
+        .sort().map(function(id) { return id + ":" + library.retentionFor(id); }).join("|")
+    onRetentionPolicyChanged: if (session.surface === screen) session.cacheFresh = session.loadCache()
+
+    // A changed adapter can request discovery after the first reveal has already run.
+    readonly property string discoveryIds: session.apps.filter(function(app) {
+        var feed = library.overrides[app.id] || library.feeds[app.id];
+        if (!app.tmdb || !feed) return false;
+        if (feed.source === 'tmdb') return true;
+        var view = feed.fallback && feed.fallback.source === 'tmdb' && library.views[app.id];
+        return view && (!view.items.length || view.usingFallback);
+    }).map(function(app) { return app.id; }).join('|')
+    onDiscoveryIdsChanged: {
+        if (session.tmdbAsked && !session.prefs.tmdbOff && discoveryIds &&
+                discoveryIds.split('|').some(function(id) { return !session.tmdbItems[id]; }))
+            Qt.callLater(session.refreshTmdb);
     }
     // Fetch once during warm-up. Poll only while the card can use changes.
     // Refresh a stale model once the return transition has landed. Keep
@@ -82,13 +101,14 @@ Item {
     Timer { id: appsPoll; interval: 10000; repeat: true; running: screen.tracking && session.watchInventory; onTriggered: session.readApps() }
     Timer {
         id: mediaPoll
-        interval: 300000; repeat: true; running: screen.tracking && !!session.tmdbKey && !session.prefs.tmdbOff
+        interval: 300000; repeat: true; running: screen.tracking && (!!session.tmdbKey || session.tmdbState === "offline") && !session.prefs.tmdbOff
         onTriggered: screen.refreshDiscovery()
     }
     function refreshDiscovery() {
+        if (session.tmdbState === "offline") { session.loadTmdbKey(); return; }
         if (!session.tmdbKey || session.prefs.tmdbOff) return;
         var ids = Object.keys(session.tmdbDates);
-        if (!ids.length || ids.some(function(id){return Date.now()-session.tmdbDates[id] >= Math.min(Tmdb.TTL,library.retention/2);}))
+        if (!ids.length || ids.some(function(id){return Date.now()-session.tmdbDates[id] >= Math.min(Tmdb.TTL,library.retentionFor(id)/2);}))
             session.refreshTmdb();
     }
 
@@ -121,7 +141,6 @@ Item {
     readonly property alias pictures: firstPictures
     readonly property alias cards: wallPictures
     readonly property alias rewind: rewindPicture
-    readonly property alias hint: shelfHint
     readonly property bool statusVisible: status.visible && statusReveal.visible
     readonly property real statusWidth: statusVisible && status.opacity>.95 ? status.width : 0
     readonly property alias avatar: passiveAvatar
@@ -425,7 +444,9 @@ Item {
             id: shelfHint
             z: 0.5
             anchors.horizontalCenter: parent.horizontalCenter
-            readonly property bool full: session.prefs.shelfHint === 'full'
+            // Keep the text and arrow together through the entire exit.
+            property bool full: true
+            onOnChanged: if (on) full = Store.showShelfInstruction()
             y: session.barY - (full ? 69 : 41)
             spacing: 5
             readonly property bool carouselVisible: !!session.shownScene && session.shownScene.style === 'carousel' &&

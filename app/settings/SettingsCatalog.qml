@@ -495,21 +495,24 @@ QtObject {
                   note: Ui.text('Use the icons included with tvOS Suite.'),
                   act: function () { host.setPref('layeredArtwork', host.prefs.layeredArtwork === false); host.updateApps(); host.refreshSettings(); } }
             );
-            var durations = [2,24,72,168,720];
-            function durationLabel(hours) {
-                return Ui.text(['2 Hours','1 Day','3 Days','7 Days','30 Days'][durations.indexOf(hours)]);
-            }
-            rows.push(
-                { group: Ui.text('Top Shelf'), label: Ui.text('External Media Information'), value: host.onOff(!host.prefs.tmdbOff), glyph: 'shelf',
-                  act: function () { host.setPref('tmdbOff', !host.prefs.tmdbOff); host.armReveal(); host.render(); host.refreshSettings(); } },
-                { label: Ui.text('Cache Expiration'), glyph: 'shelf',
-                  value: durationLabel(host.shelfCacheHours), choices: durations, current: host.shelfCacheHours,
-                  format: durationLabel, choose: function (hours) { host.setPref('shelfCacheHours', hours); } },
-                { label: Ui.text('Swipe Up Hint'), value: Ui.text(hint.full ? 'Full' : 'Arrow'), glyph: 'shelf',
-                  choices: ['arrow','full'], current: hint.full ? 'full' : 'arrow',
-                  format: function (v) { return Ui.text(v === 'full' ? 'Full' : 'Arrow'); },
-                  choose: function (v) { host.setPref('shelfHint', v); } }
-            );
+            var state = host.tmdbState || "missing";
+            var setup = state === "missing", checking = state === "checking";
+            var review = state === "invalid" || state === "offline";
+            rows.push({
+                group:Ui.text('Top Shelf'), label:'TMDB', glyph:'shelf',
+                value:checking ? '' : setup ? Ui.text('Set Up') : review ? Ui.text('Review') : host.onOff(!host.prefs.tmdbOff),
+                disclosure:setup || review, busy:checking, readOnly:checking,
+                note:Ui.text("Use TMDB to show artwork and details for movies and TV shows on the Home Screen."),
+                act:function() {
+                    if (setup || review) {
+                        var message = state === "offline" ? Ui.text("Couldn’t connect to TMDB. Your API key will be checked again later.") :
+                            (setup ? Ui.text("Get an API key at %1.", "themoviedb.org/settings/api") :
+                             Ui.text("The TMDB API key is invalid. Check your key at %1.", "themoviedb.org/settings/api")) +
+                            "\n\n" + Ui.text("Use File Sharing to save your API key as %1.", "config/tmdb.key");
+                        dialog.alert(Ui.text(setup ? "Set Up TMDB" : "Review TMDB Settings"), message);
+                    } else if (!checking) host.toggleTmdb();
+                }
+            });
             var appRows = settingsAppRows(false);
             if (appRows.length) appRows[0].group = Ui.text('Applications');
             rows = rows.concat(appRows);

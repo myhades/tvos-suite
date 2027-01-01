@@ -19,20 +19,35 @@ IMAGE_FIELDS = ("card", "largeCard", "backdrop", "logo")
 def read_tv(host, ssh_options=()):
     # Run the same adapter even on a TV that still has an older launcher installed.
     providers = (ROOT / "app/shelf/provider_webos.py").read_text("utf-8").partition('if __name__ == "__main__":')[0]
+    defaults = json.loads((ROOT / "app/shelf/defaults.json").read_bytes())
+    providers = "DEFAULTS = " + repr(defaults) + "\n" + providers
     exporter = Path(__file__).with_name("preview_export.py").read_text("utf-8").partition('if __name__ == "__main__":')[0]
     kodi = (ROOT / "app/shelf/provider_kodi.py").read_text("utf-8").partition('if __name__ == "__main__":')[0]
     task = """
 path = DATA / 'shelf-content.json'
 feeds = json.loads(path.read_text())['apps'] if path.is_file() else {}
-for app in NATIVE:
+for app, rule in DEFAULTS.items():
     if feeds.get(app, {}).get('source') == 'custom':
         continue
-    feeds[app] = kodi_shelf() if app == APP else read_native(app)
+    if app == APP:
+        feeds[app] = kodi_shelf()
+    else:
+        source = rule["source"]
+        matching = source.get("enrichment") == "tmdb"
+        feeds[app] = read_native(app, matching)
+        feeds[app]["matchFilms"] = matching
 print(json.dumps(strip_actions(feeds)))
 """
     raw = subprocess.check_output(["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", *ssh_options, host, "python3 -"],
                                   input=(providers + "\n" + exporter + "\n" + kodi + task).encode(), timeout=180)
-    return json.loads(raw)
+    doc = json.loads(raw)
+    import sys
+    sys.path.insert(0, str(ROOT / "app/shelf"))
+    import adapters
+    for app, rule in defaults.items():
+        if doc["apps"][app].get("source") == "webos":
+            doc["apps"][app] = adapters.project(doc["apps"][app], rule["presentation"])
+    return doc
 
 
 def image_type(data):
@@ -108,9 +123,9 @@ def cache_feed(doc, snapshot):
 
 def snapshot_feed(host, snapshot, ssh_options=()):
     document = read_tv(host, ssh_options)
-    key_file = CACHE / "tmdb.key"
+    key_file = CACHE / "tvos_suite/config/tmdb.key"
     key = key_file.read_text().strip() if key_file.is_file() else subprocess.check_output(
-        ["ssh", "-T", "-o", "BatchMode=yes", *ssh_options, host, "if test -r /var/lib/tvos-suite/tmdb.key; then cat /var/lib/tvos-suite/tmdb.key; fi"], text=True).strip()
+        ["ssh", "-T", "-o", "BatchMode=yes", *ssh_options, host, "if test -r /media/internal/tvos_suite/config/tmdb.key; then cat /media/internal/tvos_suite/config/tmdb.key; fi"], text=True).strip()
     if not key:
         return document
     model = json.loads((snapshot / "snapshot.json").read_text("utf-8"))

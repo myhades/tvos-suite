@@ -32,7 +32,7 @@ var OWN_ID = 'io.github.myhades.tvossuite';
 var APP_DIR = '/media/developer/apps/usr/palm/applications/' + OWN_ID;
 var DATA_DIR = '/var/lib/tvos-suite';
 var LOCAL_API = 'http://127.0.0.1:47991';
-var BACKUP_DIR = '/media/internal/Backups';
+var BACKUP_DIR = '/media/internal/tvos_suite/backups';
 // Transparent line artwork provided by webOS. Keep port branding and baked backgrounds out.
 var INPUT_ICON_DIR = '/usr/palm/plugins/inputapps/assets/small/light';
 var inputIcons = {
@@ -112,12 +112,15 @@ function withArt(base, info, opts) {
     var artwork = opts.layers && opts.layers[base.id];
     app.color = info.iconColor || app.color || '#3a3c46';
     var custom = opts.customIcons && opts.customIcons[base.id];
+    function customUrl(url, stamp) {
+        return url + (stamp ? '?rev=' + stamp + '-' + (opts.iconRevision || 0) : revision);
+    }
     if (custom && custom.icon) {
         delete app.tile;
-        app.icon = custom.icon + revision;
-        if (custom.tile) app.gridIcon = custom.tile + revision;
+        app.icon = customUrl(custom.icon, custom.iconStamp);
+        if (custom.tile) app.gridIcon = customUrl(custom.tile, custom.iconStamp);
         app.iconSource = 'Custom';
-        if (custom.background) { delete app.shelfIcon; app.shelf = custom.background + revision; }
+        if (custom.background) { delete app.shelfIcon; app.shelf = customUrl(custom.background, custom.backgroundStamp); }
         else app.shelfIcon = app.gridIcon || app.icon;
         return app;
     }
@@ -155,6 +158,7 @@ function withArt(base, info, opts) {
         app.brand = { colors: ['#202020', '#101011'],
                       mark: app.tile, flatMark: true };
     if (artwork && artwork.splash) app.shelf = artworkUrl(artwork.splash);
+    if (custom && custom.background) { delete app.shelfIcon; delete app.brand; app.shelf = customUrl(custom.background, custom.backgroundStamp); }
     if (!app.shelf && info.tileBg) app.shelf = dataUrl(info.tileBg);
     if (!app.shelf) app.shelf = [app.color, '#0b0c0f'];
     return app;

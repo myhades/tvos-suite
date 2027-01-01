@@ -168,7 +168,7 @@ function artworkFor(key, item, language, done, read) {
 }
 
 // apps: [{ id, tmdb, style }]. done(items) with items: appId -> [{ name, overview, backdrop, card, logo }], or null.
-function refresh(key, apps, done, options) {
+function refresh(key, apps, done, options, active) {
     options = options || { region: 'US', language: 'en-US' };
     var region = encodeURIComponent(options.region), language = encodeURIComponent(options.language);
     var logoLanguage = options.language.split('-')[0];
@@ -180,10 +180,11 @@ function refresh(key, apps, done, options) {
         getJSON(API + '/discover/tv?api_key=' + key + '&watch_region=' + region + '&language=' + language + '&with_watch_providers=' + encodeURIComponent(String(app.tmdb)) +
             '&sort_by=popularity.desc&first_air_date.gte=' + since + '&vote_count.gte=40&include_adult=false',
             function (data) {
+                if (active && !active()) return;
                 if (!data || !Array.isArray(data.results)) unavailable.push(app.id);
                 var shows = ((data && Array.isArray(data.results)) ? data.results : []).filter(function (s) { return s.backdrop_path; }).slice(0, options.posterNumber || 10);
                 var items = shows.map(function (s) {
-                    return { name: s.name, overview: s.overview || '', year: (s.first_air_date || '').slice(0, 4),
+                    return { name: s.name, overview: s.overview || '', year: (s.first_air_date || '').slice(0, 4), releaseDate: s.first_air_date || '',
                              backdrop: IMG + 'original' + s.backdrop_path,
                              card: IMG + 'w1280' + s.backdrop_path, logo: '' };
                 });
