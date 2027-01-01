@@ -22,7 +22,15 @@ uv pip install --target "$site" --require-hashes --no-deps --only-binary=:all: \
 if [ -n "${SUITE_GCC_SYSROOT:-}" ]; then
     sys=$SUITE_GCC_SYSROOT
 else
-    apt download libgcc-s1-arm64-cross gcc-14-cross-base
+    # Pin the runtime and its copyright file to the same Ubuntu archive snapshot.
+    archive=https://snapshot.ubuntu.com/ubuntu/20261001T000000Z/pool/main/g/gcc-14-cross
+    for pkg in libgcc-s1-arm64-cross gcc-14-cross-base; do
+        curl -fsSL --retry 3 "$archive/${pkg}_14.2.0-4ubuntu2~24.04.1cross1_all.deb" -o "$pkg.deb"
+    done
+    sha256sum -c <<'HASHES'
+be13b35e1c56c4158817e668f442a363db6f4e13b2ffed1ef6cf91df9961e35d  libgcc-s1-arm64-cross.deb
+ed29eff7b53f6c6b10c42bb9539487d1867f119e84f5f678c02411a34b5c09f3  gcc-14-cross-base.deb
+HASHES
     sys=$work/sys
     for f in ./*.deb; do dpkg-deb -x "$f" "$sys"; done
 fi
