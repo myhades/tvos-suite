@@ -1,0 +1,2 @@
+Copyright © 2020 Apple Inc. All rights reserved.
+https://github.com/JaceThings/SF-Hello

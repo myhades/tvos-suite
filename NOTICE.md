@@ -1,5 +1,9 @@
 # Third-party notices
 
+The [license index](licenses/index.json) lists bundled components, optional dependencies and projects consulted during development. Inclusion in the index does not imply that a project's code ships with tvOS Suite.
+
+The screen saver palettes draw on [Snoopy Screensaver](licenses/Snoopy-Screensaver-NOTICE.txt). [SF Hello](licenses/SF-Hello-NOTICE.txt) was a reference for handwriting. These two entries reproduce copyright notices only and grant no permission to redistribute the original assets.
+
 | Component | Where | License |
 | --------- | ----- | ------- |
 | [ATLauncher 1.0.5](https://github.com/ratelimits/atlauncher/tree/v1.0.5) by ratelimits and contributors | Portions of the launcher and webOS integration | [MIT License](licenses/ATLauncher-MIT.txt) |
@@ -24,7 +28,7 @@ Qt and QtQuick are provided by the TV's firmware and are not distributed with tv
 | Navigation sounds | The five supplied focus and navigation recordings are bundled in `assets/sounds/`. |
 | Siri Remote (3rd generation) button prompts | `assets/ui/remote/siri-3/` contains vector keycaps traced from the printed symbols in Apple’s [button overview](https://support.apple.com/guide/tv/button-overview-atvb39128c4f/tvos) and [remote support article](https://support.apple.com/en-gb/102569). The five clickpad prompts indicate the pressed region using the proportions in Apple’s [third-generation dimensional drawing](https://developer.apple.com/download/files/accessories/dimensional-drawings/siri-remote-3rd-generation.pdf). |
 | LG AI Magic Remote button prompts | `assets/ui/remote/lg-magic/` uses the OLED77C5PCA’s Remote Control Guide artwork for Home, Back, AI voice, volume, mute, Settings, Home Hub, Guide, More Actions and channel selection. Power comes from its TV User Guide. Accessibility follows the printed TV/question-mark symbol on page 17 of [LG’s Chinese remote guide](https://gscs-b2c.lge.com/open/downloadFile?fileId=mHpCgFWPOSjT5Lh32NybA#page=17). Keycap outlines are drawn for the launcher. [MR25GA button map](https://www.lg.com/uk/care-accessories/tvs/remote-control/ebx30147101/) |
-| Typefaces | `assets/fonts/` contains SF Pro Display and the Shelf UI SC/TC/JP families. Shelf UI SC/TC uses PingFang UI Text outlines from the tvOS 27.2 simulator in four weights and retains additional symbols from the previous PingFang collection. Shelf UI JP uses Hiragino Kaku Gothic Interface from the same simulator (W4, W5 and W6, with W6 shared by Semibold and Bold). |
+| Typefaces | `assets/fonts/` contains SF Pro Display and the Shelf UI SC/TC/JP families. Shelf UI SC/TC uses PingFang UI Text outlines from the tvOS 27.2 simulator in four weights and retains additional symbols from the previous PingFang collection. The file sharing sign-in page uses small WOFF2 subsets of SF Pro Display Medium and Shelf UI SC, TC and JP Medium. Shelf UI JP uses Hiragino Kaku Gothic Interface from the same simulator (W4, W5 and W6, with W6 shared by Semibold and Bold). |
 | Default profile avatar | `assets/ui/profile-avatar.png` is a user-supplied image. This repository has no recorded redistribution license for this PNG. |
 | App placeholder | `assets/ui/app-placeholder.png` is the flattened 2× AppPreloadGrid from TVSystemUI in the tvOS 27.2 simulator. |
 | Application artwork | [The icon pack index](assets/icon-packs/index.json) describes the application tiles, layers, brand marks and static backgrounds. Each app's files live under `assets/icon-packs/<app-id>/`. Application logos identify their respective services. |

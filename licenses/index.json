@@ -1,0 +1,203 @@
+[
+  {
+    "name": "tvOS Suite",
+    "file": "../LICENSE"
+  },
+  {
+    "name": "ATLauncher 1.0.5",
+    "file": "ATLauncher-MIT.txt",
+    "source": "https://github.com/ratelimits/atlauncher/tree/v1.0.5"
+  },
+  {
+    "name": "Unicode CLDR",
+    "file": "Unicode-v3.txt",
+    "source": "https://cldr.unicode.org/"
+  },
+  {
+    "name": "FFmpeg 6.1.1",
+    "file": "LGPL-2.1.txt",
+    "source": "https://ffmpeg.org/"
+  },
+  {
+    "name": "Homebrew Channel",
+    "file": "webos-homebrew-channel-MIT.txt",
+    "source": "https://github.com/webosbrew/webos-homebrew-channel/blob/main/LICENSE"
+  },
+  {
+    "name": "Home Chooser",
+    "file": "home-chooser-Apache-2.0.txt",
+    "source": "https://github.com/webosbrew/home-chooser/blob/main/LICENSE"
+  },
+  {
+    "name": "webOS Homebar",
+    "file": "webos-homebar-MIT.txt",
+    "source": "https://github.com/rawinek/webos-homebar/blob/main/LICENSE"
+  },
+  {
+    "name": "Home Assistant Core",
+    "file": "Home-Assistant-Core-Apache-2.0.txt",
+    "source": "https://github.com/home-assistant/core/blob/dev/LICENSE.md"
+  },
+  {
+    "name": "QML webOS Framework",
+    "file": "qml-webos-framework-Apache-2.0.txt",
+    "source": "https://github.com/webosose/qml-webos-framework/blob/master/LICENSE"
+  },
+  {
+    "name": "GStreamer for webOS 25",
+    "file": "gstreamer-webos-25-LGPL-2.1.txt",
+    "source": "https://github.com/lgstreamer/gstreamer-webos-25/blob/@1240.webos4tv/LICENSE"
+  },
+  {
+    "name": "Qt Declarative · LGPL3",
+    "file": "Qt-LGPL3.txt",
+    "source": "https://github.com/qt/qtdeclarative/blob/5.12/LICENSE.LGPL3"
+  },
+  {
+    "name": "Qt Declarative · GPL3",
+    "file": "Qt-GPL3.txt",
+    "source": "https://github.com/qt/qtdeclarative/blob/5.12/LICENSE.GPL3"
+  },
+  {
+    "name": "Snoopy Screensaver · dingdangnao",
+    "file": "Snoopy-Screensaver-NOTICE.txt",
+    "source": "https://github.com/dingdangnao/Snoopy-Screensaver/blob/main/README.md"
+  },
+  {
+    "name": "SF Hello · JaceThings",
+    "file": "SF-Hello-NOTICE.txt",
+    "source": "https://github.com/JaceThings/SF-Hello/blob/main/README.md"
+  },
+  {
+    "name": "pyatv 0.18.0",
+    "file": "airplay/pyatv.txt"
+  },
+  {
+    "name": "aiohappyeyeballs 2.7.1",
+    "file": "airplay/aiohappyeyeballs.txt"
+  },
+  {
+    "name": "aiohttp 3.14.5",
+    "file": "airplay/aiohttp.txt"
+  },
+  {
+    "name": "aiosignal 1.4.0",
+    "file": "airplay/aiosignal.txt"
+  },
+  {
+    "name": "annotated-types 0.8.0",
+    "file": "airplay/annotated-types.txt"
+  },
+  {
+    "name": "attrs 26.1.0",
+    "file": "airplay/attrs.txt"
+  },
+  {
+    "name": "certifi 2026.11.20",
+    "file": "airplay/certifi.txt"
+  },
+  {
+    "name": "cffi 2.1.1",
+    "file": "airplay/cffi.txt"
+  },
+  {
+    "name": "chacha20poly1305-reuseable 0.13.2",
+    "file": "airplay/chacha20poly1305-reuseable.txt"
+  },
+  {
+    "name": "charset-normalizer 3.5.3",
+    "file": "airplay/charset-normalizer.txt"
+  },
+  {
+    "name": "cryptography 51.0.1",
+    "file": "airplay/cryptography.txt"
+  },
+  {
+    "name": "frozenlist 1.8.0",
+    "file": "airplay/frozenlist.txt"
+  },
+  {
+    "name": "idna 3.22",
+    "file": "airplay/idna.txt"
+  },
+  {
+    "name": "ifaddr 0.2.0",
+    "file": "airplay/ifaddr.txt"
+  },
+  {
+    "name": "miniaudio 1.73",
+    "file": "airplay/miniaudio.txt"
+  },
+  {
+    "name": "multidict 7.3.0",
+    "file": "airplay/multidict.txt"
+  },
+  {
+    "name": "propcache 0.5.4",
+    "file": "airplay/propcache.txt"
+  },
+  {
+    "name": "protobuf 7.37.0",
+    "file": "airplay/protobuf.txt"
+  },
+  {
+    "name": "pycparser 3.12",
+    "file": "airplay/pycparser.txt"
+  },
+  {
+    "name": "pydantic 2.14.4",
+    "file": "airplay/pydantic.txt"
+  },
+  {
+    "name": "pydantic-core 2.50.5",
+    "file": "airplay/pydantic-core.txt"
+  },
+  {
+    "name": "requests 2.34.2",
+    "file": "airplay/requests.txt"
+  },
+  {
+    "name": "six 1.17.0",
+    "file": "airplay/six.txt"
+  },
+  {
+    "name": "srptools 1.0.1",
+    "file": "airplay/srptools.txt"
+  },
+  {
+    "name": "tabulate 0.10.0",
+    "file": "airplay/tabulate.txt"
+  },
+  {
+    "name": "tinytag 2.3.3",
+    "file": "airplay/tinytag.txt"
+  },
+  {
+    "name": "typing-extensions 4.16.0",
+    "file": "airplay/typing-extensions.txt"
+  },
+  {
+    "name": "typing-inspection 0.4.5",
+    "file": "airplay/typing-inspection.txt"
+  },
+  {
+    "name": "urllib3 2.8.1",
+    "file": "airplay/urllib3.txt"
+  },
+  {
+    "name": "yarl 1.25.1",
+    "file": "airplay/yarl.txt"
+  },
+  {
+    "name": "zeroconf 0.154.1",
+    "file": "airplay/zeroconf.txt"
+  },
+  {
+    "name": "CPython 3.12.12",
+    "file": "airplay/CPython.txt"
+  },
+  {
+    "name": "GCC Runtime Library",
+    "file": "airplay/libgcc.txt"
+  }
+]
