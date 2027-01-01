@@ -311,9 +311,9 @@ Item {
         id: appArt
         parent: controlsLayer
         anchors.centerIn: deviceBox
-        width: view.currentPanel.selection.aerialStorage ? 800 : 400
-        height: view.currentPanel.selection.aerialStorage ? 450 : 240
-        cornerRadius: view.currentPanel.selection.aerialStorage ? 30 : 42
+        width: view.currentPanel.selection.thumbnail ? 800 : 400
+        height: view.currentPanel.selection.thumbnail ? 450 : 240
+        cornerRadius: view.currentPanel.selection.thumbnail ? 30 : 42
         opacity: view.reveal * presence
         requested: {
             if (!view.opened) return null;
@@ -323,26 +323,14 @@ Item {
             return view.page.appArtwork || row.appArtwork || null;
         }
     }
-    Canvas {
+    SymbolIcon {
         parent: controlsLayer
-        visible: view.showGlobe; opacity: view.reveal
-        property color ink: view.illustrationColor
-        onInkChanged: requestPaint()
-        x: 279; y: 262; width: 492; height: 492
-        // Meridians and parallels share the same circular boundary.
-        onPaint: {
-            var ctx = getContext('2d');
-            ctx.clearRect(0, 0, width, height);
-            ctx.save(); ctx.scale(width / 100, height / 100);
-            ctx.strokeStyle = ink; ctx.lineWidth = 3.15; ctx.lineCap = 'round';
-            ctx.beginPath(); ctx.arc(50, 50, 48, 0, 2 * Math.PI); ctx.stroke();
-            ctx.beginPath(); ctx.ellipse(27.5, 2, 45, 96); ctx.stroke();
-            ctx.beginPath(); ctx.moveTo(50, 2); ctx.lineTo(50, 98);
-            ctx.moveTo(2, 50); ctx.lineTo(98, 50);
-            ctx.moveTo(16, 16); ctx.bezierCurveTo(34, 30, 66, 30, 84, 16);
-            ctx.moveTo(16, 84); ctx.bezierCurveTo(34, 70, 66, 70, 84, 84);
-            ctx.stroke(); ctx.restore();
-        }
+        visible: view.showGlobe
+        opacity: view.reveal
+        x: 280; y: 263.5; width: 490; height: width
+        symbol: visible ? "globe" : ""
+        profile: "settings"
+        ink: view.illustrationColor
     }
     SettingsList { id: first; parent: controlsLayer; host: view; slot: 0 }
     SettingsList { id: second; parent: controlsLayer; host: view; slot: 1 }

@@ -25,6 +25,7 @@
         UIImageSymbolWeight weight = UIImageSymbolWeightRegular;
         if (parts.count >= 2) {
             NSDictionary *weights = @{@"regular": @(UIImageSymbolWeightRegular),
+                                      @"thin": @(UIImageSymbolWeightThin),
                                       @"light": @(UIImageSymbolWeightLight),
                                       @"medium": @(UIImageSymbolWeightMedium),
                                       @"semibold": @(UIImageSymbolWeightSemibold),
@@ -34,7 +35,7 @@
             weight = [weights[parts[1]] integerValue];
         }
         UIImageSymbolScale scale = UIImageSymbolScaleDefault;
-        if (parts.count == 3) {
+        if (parts.count >= 3) {
             NSDictionary *scales = @{@"small": @(UIImageSymbolScaleSmall),
                                      @"medium": @(UIImageSymbolScaleMedium),
                                      @"large": @(UIImageSymbolScaleLarge)};
@@ -42,6 +43,7 @@
                 continue;
             scale = [scales[parts[2]] integerValue];
         }
+        CGFloat pointSize = parts.count == 4 ? [parts[3] doubleValue] : 80;
         for (NSString *mode in @[ @"auto", @"mono", @"hierarchy", @"color", @"colorLight" ])
             @autoreleasepool {
                 BOOL light = [mode isEqual:@"colorLight"];
@@ -50,7 +52,7 @@
                                                                 : UIUserInterfaceStyleDark];
                 [traits performAsCurrentTraitCollection:^{
                   UIImageSymbolConfiguration *config =
-                      [UIImageSymbolConfiguration configurationWithPointSize:80
+                      [UIImageSymbolConfiguration configurationWithPointSize:pointSize
                                                                       weight:weight scale:scale];
                   if ([mode isEqual:@"mono"])
                       config = [config

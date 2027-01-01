@@ -18,7 +18,8 @@ WEIGHTED = tuple(name + "@semibold" for name in ("tv.and.hifispeaker.fill", *SPE
 # Visible masks at 1080p. A profile overrides only named symbols, so custom
 # Home accessory masks and the explicitly weighted volume HUD remain intact.
 PROFILES = {
-    "settings": {"chevron.right": "semibold@large", "checkmark": "semibold@large"},
+    "settings": {"chevron.right": "semibold@large", "checkmark": "semibold@large",
+                 "globe": "thin@medium@512"},
     "menu": {**dict.fromkeys(("tv.inset.filled", "minus.circle", "plus.circle",
                               "xmark.circle", "pencil", "gear"), "medium@medium"),
              "chevron.right": "semibold@large"},
