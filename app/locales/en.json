@@ -934,16 +934,13 @@
     "Daily reports are sent while your TV is in standby and kept on the server for up to 30 days. Logs are grouped by day and kept on this TV for up to 30 days. When they reach 10 MB in total, the oldest data is removed first. You can delete individual files in Analytics Logs."
   ],
   "legal": [
-    "About tvOS Suite",
-    "tvOS Suite is an independent project for compatible TVs. It grew out of ATLauncher by ratelimits and contributors. Apple and LG do not develop, endorse or support tvOS Suite.",
-    "Using tvOS Suite",
-    "Some features require administrator access and can change your Home Screen, remote shortcuts and system settings. A TV software update may affect how they work. Before you make changes, back up your data and make sure you can restore the original Home Screen.",
+    "tvOS Suite is an independent, open source Home Screen for your TV. The project began with ATLauncher by ratelimits and contributors. It is not affiliated with Apple or LG.",
+    "Your Home Screen",
+    "tvOS Suite uses administrator access to set up services on your TV. If you make it your default Home Screen, you can also customize what the buttons on your remote do. Your TV’s original Home Screen remains installed.",
     "Your information",
-    "Features you turn on may connect to nearby devices and online services. Anyone watching your TV may see notifications and camera images. These can be delayed or unavailable.",
-    "Use File Sharing only on a trusted network. Backups may contain account and pairing information. Protect them with a password and restore only backups you trust. To review analytics sharing, go to Privacy & Security in General.",
+    "Some features connect to devices on your network or to online services. You can choose whether to send diagnostic reports in Settings > General > Privacy & Security.",
     "Software and content",
-    "The MIT License covers the project’s own code. Other software, fonts, symbols, artwork, sounds and video are subject to their own terms. Trademarks belong to their respective owners. Some services require a separate account or subscription.",
-    "tvOS Suite is provided as is. Your statutory rights are unaffected."
+    "The original code in tvOS Suite is available under the MIT License. For third-party software and copyright notices, see License. Fonts, artwork, sounds and video are subject to their own terms. Trademarks belong to their respective owners."
   ],
   "sharing": {
     "400": "Check the file name, format or folder contents.",
@@ -971,5 +968,6 @@
     "Parent folder": "Parent folder",
     "Refresh": "Refresh",
     "Cancel": "Cancel"
-  }
+  },
+  "tmdbAttribution": "This product uses the TMDB API but is not endorsed or certified by TMDB."
 }

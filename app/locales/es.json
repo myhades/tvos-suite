@@ -934,16 +934,13 @@
     "Los informes diarios se envían en reposo y se conservan en el servidor hasta 30 días. Los registros diarios se conservan en este televisor hasta 30 días. Cuando ocupan 10 MB en total, se eliminan primero los datos más antiguos. Puedes eliminar archivos individuales en “Registros de análisis”."
   ],
   "legal": [
-    "Acerca de tvOS Suite",
-    "tvOS Suite es un proyecto independiente para televisores compatibles. Surgió a partir de ATLauncher, desarrollado por ratelimits y otros colaboradores. Apple y LG no desarrollan ni avalan tvOS Suite, ni ofrecen soporte para el proyecto.",
-    "Uso de tvOS Suite",
-    "Algunas funciones requieren permisos de administración y modifican la pantalla de inicio, las funciones rápidas del mando y los ajustes del sistema. Las actualizaciones del televisor pueden afectar a su funcionamiento. Antes de hacer cambios, guarda una copia de seguridad de tus datos y asegúrate de saber cómo restaurar la pantalla de inicio original.",
+    "tvOS Suite es una pantalla de inicio de código abierto para tu televisor. Este proyecto independiente nació de ATLauncher, desarrollado por ratelimits y otros colaboradores. No está vinculado a Apple ni a LG.",
+    "Tu pantalla de inicio",
+    "tvOS Suite utiliza permisos de administración para configurar servicios en el televisor. Si eliges tvOS Suite como pantalla de inicio por omisión, también puedes personalizar los botones del mando. La pantalla de inicio original sigue instalada.",
     "Tu información",
-    "Las funciones que actives pueden conectarse a dispositivos cercanos y servicios en línea. Las personas que estén viendo el televisor podrán ver las notificaciones y las imágenes de las cámaras. Este contenido podría mostrarse con retraso o no estar disponible.",
-    "Comparte archivos solo en redes de confianza. Las copias de seguridad pueden incluir datos de cuentas y enlaces con dispositivos. Protégelas con una contraseña y restaura solo copias de confianza. Para revisar cómo compartes los análisis, ve a “Privacidad y seguridad” en General.",
+    "Algunas funciones se conectan a dispositivos de tu red o a servicios en línea. En Ajustes > General > Privacidad y seguridad puedes elegir si se envían informes de diagnóstico.",
     "Software y contenido",
-    "El código propio del proyecto se distribuye bajo la licencia MIT. El resto del software, los tipos de letra, los símbolos, las imágenes, los sonidos y los vídeos están sujetos a sus propias condiciones. Las marcas pertenecen a sus respectivos titulares. Algunos servicios requieren una cuenta o suscripción aparte.",
-    "tvOS Suite se proporciona tal cual. Tus derechos legales no se ven afectados."
+    "El código original de tvOS Suite se distribuye bajo la licencia MIT. Consulta “Licencia” para obtener información sobre el software de terceros y los derechos de autor. Los tipos de letra, las imágenes, los sonidos y los vídeos están sujetos a sus propias condiciones. Las marcas pertenecen a sus respectivos titulares."
   ],
   "sharing": {
     "400": "Comprueba el nombre, el formato o el contenido de la carpeta.",
@@ -971,5 +968,6 @@
     "Parent folder": "Carpeta superior",
     "Refresh": "Actualizar",
     "Cancel": "Cancelar"
-  }
+  },
+  "tmdbAttribution": "Este producto utiliza la API de TMDB, pero no cuenta con el respaldo ni la certificación de TMDB."
 }

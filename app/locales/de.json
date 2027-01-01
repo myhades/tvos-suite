@@ -934,16 +934,13 @@
     "Tägliche Berichte werden im Standby gesendet und bis zu 30 Tage auf dem Server gespeichert. Tagesprotokolle bleiben bis zu 30 Tage auf diesem Fernseher. Bei insgesamt 10 MB werden die ältesten Daten zuerst gelöscht. Unter „Analyseprotokolle“ kannst du einzelne Dateien löschen."
   ],
   "legal": [
-    "Über tvOS Suite",
-    "tvOS Suite ist ein unabhängiges Projekt für kompatible Fernseher. Es entstand aus ATLauncher von ratelimits und weiteren Mitwirkenden. Apple und LG entwickeln, empfehlen und unterstützen tvOS Suite nicht.",
-    "tvOS Suite verwenden",
-    "Einige Funktionen erfordern Administratorrechte und ändern den Home-Bildschirm, Kurzbefehle der Fernbedienung und Systemeinstellungen. Softwareupdates des Fernsehers können diese Funktionen beeinträchtigen. Sichere vor Änderungen deine Daten und informiere dich, wie du den ursprünglichen Home-Bildschirm wiederherstellst.",
-    "Deine Informationen",
-    "Aktivierte Funktionen können Verbindungen zu Geräten in der Nähe und Onlinediensten herstellen. Alle Personen vor dem Fernseher können Mitteilungen und Kamerabilder sehen. Diese werden unter Umständen verspätet oder gar nicht angezeigt.",
-    "Verwende die Dateifreigabe nur in vertrauenswürdigen Netzwerken. Backups können Account- und Kopplungsdaten enthalten. Schütze sie mit einem Passwort und stelle nur vertrauenswürdige Backups wieder her. Die Einstellungen zum Teilen von Analysedaten findest du unter „Allgemein“ im Bereich „Datenschutz & Sicherheit“.",
+    "tvOS Suite ist ein unabhängiger, quelloffener Home-Bildschirm für deinen Fernseher. Das Projekt entstand aus ATLauncher von ratelimits und weiteren Mitwirkenden. Es besteht keine Verbindung zu Apple oder LG.",
+    "Dein Home-Bildschirm",
+    "tvOS Suite benötigt Administratorrechte, um Dienste auf deinem Fernseher einzurichten. Wenn du tvOS Suite als Standard-Home-Bildschirm festlegst, kannst du auch die Tasten deiner Fernbedienung anpassen. Der ursprüngliche Home-Bildschirm bleibt installiert.",
+    "Deine Daten",
+    "Einige Funktionen stellen eine Verbindung zu Geräten in deinem Netzwerk oder zu Onlinediensten her. Unter „Einstellungen“ > „Allgemein“ > „Datenschutz & Sicherheit“ kannst du festlegen, ob Diagnoseberichte gesendet werden.",
     "Software und Inhalte",
-    "Für den eigenen Code des Projekts gilt die MIT-Lizenz. Für andere Software, Schriften, Symbole, Bilder, Töne und Videos gelten die jeweiligen Bedingungen. Marken gehören ihren jeweiligen Inhabern. Für manche Dienste ist ein eigener Account oder ein Abo erforderlich.",
-    "tvOS Suite wird ohne Gewähr bereitgestellt. Deine gesetzlichen Rechte bleiben unberührt."
+    "Der eigene Code von tvOS Suite steht unter der MIT-Lizenz. Hinweise zu Drittanbietersoftware und Urheberrechten findest du unter „Lizenz“. Für Schriften, Bilder, Töne und Videos gelten eigene Bedingungen. Marken gehören ihren jeweiligen Inhabern."
   ],
   "sharing": {
     "400": "Überprüfe den Dateinamen, das Format oder den Ordnerinhalt.",
@@ -971,5 +968,6 @@
     "Parent folder": "Übergeordneter Ordner",
     "Refresh": "Aktualisieren",
     "Cancel": "Abbrechen"
-  }
+  },
+  "tmdbAttribution": "Dieses Produkt verwendet die TMDB-API, wird jedoch von TMDB weder empfohlen noch zertifiziert."
 }

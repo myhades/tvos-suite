@@ -24,5 +24,10 @@ const legal = localized('settings/LegalText.js');
 for (const lang of ['en', 'de', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'ja']) {
     assert.equal(Data.get(lang).legal.length, Data.get('en').legal.length);
     assert.match(legal.content(lang), /ATLauncher/);
-    assert.match(legal.content(lang), /TMDB/);
+    const original = 'This product uses the TMDB API but is not endorsed or certified by TMDB.';
+    const notice = Data.get(lang).tmdbAttribution;
+    const body = legal.content(lang);
+    assert.equal(body.split(original).length, 2);
+    assert.equal(notice === original, lang === 'en');
+    assert(body.endsWith(lang === 'en' ? original : notice + '\n' + original));
 }

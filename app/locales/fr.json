@@ -934,16 +934,13 @@
     "Les rapports quotidiens sont envoyés en veille et conservés sur le serveur pendant 30 jours maximum. Les journaux quotidiens sont conservés sur ce téléviseur pendant 30 jours maximum. Lorsque leur taille totale atteint 10 Mo, les données les plus anciennes sont supprimées en premier. Vous pouvez supprimer chaque fichier dans « Journaux d’analyse »."
   ],
   "legal": [
-    "À propos de tvOS Suite",
-    "tvOS Suite est un projet indépendant destiné aux téléviseurs compatibles. Il est issu d’ATLauncher, développé par ratelimits et d’autres contributeurs. Apple et LG ne participent pas au développement de tvOS Suite, ne le recommandent pas et n’en assurent pas l’assistance.",
-    "Utilisation de tvOS Suite",
-    "Certaines fonctionnalités nécessitent des droits d’administration et modifient l’écran d’accueil, les raccourcis de la télécommande et les réglages système. Une mise à jour du téléviseur peut affecter leur fonctionnement. Avant toute modification, sauvegardez vos données et vérifiez comment rétablir l’écran d’accueil d’origine.",
+    "tvOS Suite est un écran d’accueil open source pour votre téléviseur. Ce projet indépendant est issu d’ATLauncher, développé par ratelimits et d’autres contributeurs. Il n’est affilié ni à Apple ni à LG.",
+    "Votre écran d’accueil",
+    "tvOS Suite utilise des droits d’administration pour configurer des services sur votre téléviseur. Si vous choisissez tvOS Suite comme écran d’accueil par défaut, vous pouvez aussi personnaliser les boutons de votre télécommande. L’écran d’accueil d’origine reste installé.",
     "Vos informations",
-    "Les fonctionnalités activées peuvent se connecter à des appareils à proximité et à des services en ligne. Les personnes devant le téléviseur peuvent voir les notifications et les images des caméras. Leur affichage peut être retardé ou interrompu.",
-    "Utilisez le partage de fichiers uniquement sur un réseau de confiance. Les sauvegardes peuvent contenir des informations de compte et de jumelage. Protégez-les par un mot de passe et restaurez uniquement des sauvegardes de confiance. Pour consulter vos réglages de partage des analyses, accédez à « Confidentialité et sécurité » dans Général.",
+    "Certaines fonctionnalités se connectent aux appareils de votre réseau ou à des services en ligne. Dans Réglages > Général > Confidentialité et sécurité, vous pouvez choisir d’envoyer ou non des rapports de diagnostic.",
     "Logiciels et contenus",
-    "Le code propre au projet est distribué sous licence MIT. Les autres logiciels, polices, symboles, illustrations, sons et vidéos sont soumis à leurs propres conditions. Les marques appartiennent à leurs propriétaires respectifs. Certains services nécessitent un compte ou un abonnement distinct.",
-    "tvOS Suite est fourni en l’état. Vos droits légaux restent inchangés."
+    "Le code original de tvOS Suite est distribué sous licence MIT. Consultez la rubrique « Licence » pour en savoir plus sur les logiciels tiers et les droits d’auteur. Les polices, illustrations, sons et vidéos sont soumis à leurs propres conditions. Les marques appartiennent à leurs propriétaires respectifs."
   ],
   "sharing": {
     "400": "Vérifiez le nom du fichier, son format ou le contenu du dossier.",
@@ -971,5 +968,6 @@
     "Parent folder": "Dossier parent",
     "Refresh": "Actualiser",
     "Cancel": "Annuler"
-  }
+  },
+  "tmdbAttribution": "Ce produit utilise l’API de TMDB, mais n’est ni approuvé ni certifié par TMDB."
 }
