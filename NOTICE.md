@@ -2,6 +2,7 @@
 
 | Component | Where | License |
 | --------- | ----- | ------- |
+| [ATLauncher 1.0.5](https://github.com/ratelimits/atlauncher/tree/v1.0.5) by ratelimits and contributors | Portions of the launcher and webOS integration | [MIT License](licenses/ATLauncher-MIT.txt) |
 | [Unicode CLDR](https://cldr.unicode.org/) localized territory names | `app/data/Regions.js` | [Unicode License v3](licenses/Unicode-v3.txt) |
 
 This product uses the TMDB API but is not endorsed or certified by TMDB. Show data and images come from TMDB at run
