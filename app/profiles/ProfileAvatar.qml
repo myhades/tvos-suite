@@ -25,6 +25,7 @@ Item {
     scale:pickerZoom || (externalFocus ? 1 : pressed ? .98 : selected ? (caption ? 1.12 : 1.15) : 1)
     Behavior on scale { enabled:!face.pickerZoom && !Accessibility.reduced; NumberAnimation { duration:face.pressed ? 85 : 260; easing.type:Easing.OutCubic } }
     Loader {
+        z: -2 // Keep the shadow behind the gallery's add-photo disc at -1.
         active:face.pickerZoom || face.elevation>0
         opacity:face.pickerZoom ? 1 : face.elevation
         sourceComponent:Shadow {
