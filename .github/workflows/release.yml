@@ -3,8 +3,23 @@ name: Release
 # Push a tag matching app/appinfo.json's version (v1.0.0, ...) to build the IPK and publish it as a GitHub release,
 # with repo.json for Homebrew Channel.
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag (vX.Y.Z, vX.Y.Z-beta.N or vX.Y.Z-rc.N)'
+        required: true
+        type: string
+      notice:
+        description: 'Markdown before grouped changes'
+        type: string
+      notes:
+        description: 'Complete Markdown override (replaces notice and changes)'
+        type: string
   push:
     tags: ["v*"]
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: read
@@ -14,11 +29,15 @@ jobs:
     uses: ./.github/workflows/checks.yml
   release:
     needs: checks
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     permissions:
       contents: write
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v6
         with:
@@ -28,15 +47,21 @@ jobs:
       - name: Check the tag matches appinfo.json
         run: |
           version=$(python3 -c "import json; print(json.load(open('app/appinfo.json'))['version'])")
-          if [[ "$GITHUB_REF_NAME" == "v$version" ]]; then
+          if [[ "$RELEASE_TAG" == "v$version" ]]; then
             echo "RELEASE_FLAG=--latest" >> "$GITHUB_ENV"
-          elif [[ "$GITHUB_REF_NAME" == "v$version-"* && "${GITHUB_REF_NAME#v$version-}" =~ ^(beta|rc)\.[1-9][0-9]{0,5}$ ]]; then
-            echo "TVOS_SUITE_PRERELEASE=${GITHUB_REF_NAME#v$version-}" >> "$GITHUB_ENV"
+          elif [[ "$RELEASE_TAG" == "v$version-"* && "${RELEASE_TAG#v$version-}" =~ ^(beta|rc)\.[1-9][0-9]{0,5}$ ]]; then
+            echo "TVOS_SUITE_PRERELEASE=${RELEASE_TAG#v$version-}" >> "$GITHUB_ENV"
             echo "RELEASE_FLAG=--prerelease" >> "$GITHUB_ENV"
           else
             echo "Expected v$version, v$version-beta.N or v$version-rc.N" >&2
             exit 1
           fi
+
+      - name: Prepare release notes
+        env:
+          RELEASE_NOTICE: ${{ inputs.notice }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: python3 tools/release/notes.py > "$RUNNER_TEMP/notes.md"
 
       - name: Install packaging dependencies
         run: python3 -m pip install cryptography uv==0.12.16
@@ -56,5 +81,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --title "tvos-suite ${GITHUB_REF_NAME#v}" --generate-notes "$RELEASE_FLAG" \
+          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "tvOS Suite ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/notes.md" "$RELEASE_FLAG" \
             dist/*.ipk dist/airplay.zip dist/icons.zip dist/release.json dist/repo.json dist/*.manifest.json dist/sha256sums dist/description.html dist/app-icon-large.png
