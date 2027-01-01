@@ -128,8 +128,7 @@ FocusScope {
             leave();
         } else if (page==="image") {
             if (cursor===0) {
-                var path=decodeURIComponent(String(Ui.profileFolder).replace(/^file:\/\/(?=\/)/,"").replace(/^\/([A-Za-z]:)/,"$1"));
-                photoHelp.alert(Ui.text("Add Photos"),Ui.text("Save photos in the following folder. Each photo is cropped to a circle from the center.")+"\n\n"+path);
+                photoHelp.alert(Ui.text("Add Photos"),Ui.text("Use File Sharing to add photos to the “profiles” folder."));
                 return;
             }
             draftImage=gallery.items[cursor];

@@ -57,7 +57,7 @@ QtObject {
             {group:Ui.text('Screen Saver Preferences'),label:Ui.text('Aerials'),page:'saver:aerials',
              note:Ui.text('Choose the Aerials you want to see, including landscapes from around the world.')},
             {label:Ui.text('Memories & Slideshows'),page:'saver:photos',
-             note:Ui.text('Slideshows display photos from the “photos” folder.')},
+             note:Ui.text('Use File Sharing to add photos to the “photos” folder for slideshows.')},
             {label:Ui.text('Snoopy'),page:'saver:snoopy'}
         ]};
         if (id==='saver:selection') {
@@ -108,7 +108,7 @@ QtObject {
         }
         if (id==='saver:photos') return {title:Ui.text('Memories & Slideshows'),illustration:'saver:photos',rows:[
             {label:Ui.text('Preview'),act:function(){host.tryScreenSaver('Memories & Slideshows');}},
-            {label:Ui.text('Photo Folder'),note:saver.photoFolder,pathNote:true,readOnly:true}
+            {label:Ui.text('Photo Folder'),note:Ui.text('Use File Sharing to add photos to the “photos” folder for slideshows.'),readOnly:true}
         ]};
         var aerials = saver.aerials;
         if (id==='saver:aerial-data') {

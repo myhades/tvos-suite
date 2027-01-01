@@ -175,7 +175,7 @@ QtObject {
                 if (action === 'export') {
                     device.backups = reply.backups;
                     if (host.settingsOpenNow()) dialog.alert(Ui.text('Settings Exported'),
-                        Ui.text('Backup saved to %1', '\n'+reply.path));
+                        Ui.text('Use File Sharing to download your backup from the “backups” folder.%1', '\n'+reply.path.split('/').pop()));
                 }
             } else if (action === 'set-home' && reply && reply.error === 'home-chooser') {
                 homeChooserAlert();
@@ -288,7 +288,7 @@ QtObject {
             if (action === 'export') {
                 pages.backupName = 'tvOS-Suite-' + Qt.formatDateTime(new Date(), 'yyyyMMdd-HHmmss') + '.tvossuite';
                 pages.dialog.alert(Ui.text('Settings Exported'),
-                    Ui.text('Backup saved to %1', '\n' + Catalog.BACKUP_DIR + '/' + pages.backupName));
+                    Ui.text('Use File Sharing to download your backup from the “backups” folder.%1', '\n' + pages.backupName));
             }
         }
     }

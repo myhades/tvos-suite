@@ -195,7 +195,7 @@ Item {
     }
     function missingContent(mode) {
         if (mode === 'Snoopy') return snoopy && snoopy.installed ? '' : 'Download the base scenes for “Snoopy” first.';
-        if (mode === 'Memories & Slideshows') return photos.count ? '' : 'Add photos to the photos folder first.';
+        if (mode === 'Memories & Slideshows') return photos.count ? '' : 'First, use File Sharing to add photos to the “photos” folder.';
         if (mode === 'Shuffle') return shuffleModes.length ? '' : 'Download aerials or Snoopy, or add photos to use Shuffle.';
         return aerials.playable.length ? '' : 'Download and include at least one aerial first.';
     }
