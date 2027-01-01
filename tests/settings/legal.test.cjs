@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const vm = require('node:vm');
+const {Data, localized} = require('../data/locales.cjs');
 
 const root = path.join(__dirname, '../..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
@@ -20,9 +20,9 @@ for (const file of fs.readdirSync(path.join(root,'licenses'), {recursive:true}))
 for (const [,name,version] of read('components/airplay/requirements.lock').matchAll(/^([\w-]+)==([\w.]+)/gm)) {
     assert(entries.some(e => e.name === name + ' ' + version && e.file === 'airplay/' + name + '.txt'), name);
 }
-const legal = vm.runInNewContext(read('app/settings/LegalText.js').replace(/^\.pragma library/, '') + ';this');
+const legal = localized('settings/LegalText.js');
 for (const lang of ['en', 'de', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'ja']) {
-    assert.equal(legal.copy[lang].length, legal.copy.en.length);
+    assert.equal(Data.get(lang).legal.length, Data.get('en').legal.length);
     assert.match(legal.content(lang), /ATLauncher/);
     assert.match(legal.content(lang), /TMDB/);
 }

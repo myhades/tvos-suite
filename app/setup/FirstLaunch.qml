@@ -36,7 +36,7 @@ FocusScope {
         anchors.centerIn:parent
         color:"white"; font: Style.face(36, Font.Normal)
         horizontalAlignment:Text.AlignHCenter
-        text:Pages.copy[Messages.resolve("auto",Qt.locale().name)].finishError.join("\n")
+        text:Pages.pages(Messages.resolve("auto",Qt.locale().name)).finishError.join("\n")
     }
     Keys.onReleased:{
         if (failed && !event.isAutoRepeat && (event.key===Qt.Key_Return || event.key===Qt.Key_Enter || event.key===Qt.Key_Select)) {

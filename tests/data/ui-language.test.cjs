@@ -4,8 +4,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const app = path.join(__dirname, '../../app');
-const messages = vm.createContext({});
-vm.runInContext(fs.readFileSync(path.join(app, 'data/Messages.js'), 'utf8').replace('.pragma library', ''), messages);
+const {Data, localized} = require('./locales.cjs');
+const messages = localized('data/Messages.js');
 for (const [tag, expected] of Object.entries({
     'de_AT': 'de', 'de-DE': 'de', 'zh-Hans-HK': 'zh-Hans', 'zh-Hant-CN': 'zh-Hant',
     'zh-HK': 'zh-Hant', 'zh_MO': 'zh-Hant', 'zh-CN': 'zh-Hans', 'en-US': 'en', 'fr-FR': 'fr', 'es_MX':'es', 'ja-JP':'ja', 'it-IT':'en'
@@ -33,31 +33,44 @@ assert.equal(messages.format('es', 'Quit App'), 'Salir de la app');
 assert.equal(messages.format('en', '%1 Minutes', 1), '1 Minute');
 assert.equal(messages.format('fr', '%1 Minutes', 2), '2 minutes');
 assert.equal(messages.format('zh-Hans', 'LIVE'), '实时');
-const setup = vm.createContext({});
-vm.runInContext(fs.readFileSync(path.join(app, 'setup/SetupPages.js'), 'utf8').replace('.pragma library', ''), setup);
+const setup = localized('setup/SetupPages.js');
 const aerials = JSON.parse(fs.readFileSync(path.join(app, 'screensaver/aerials/catalog.json'), 'utf8'));
 for (const language of ['en', ...messages.languages]) {
-    const pages = setup.copy[language];
-    for (const [key, source] of Object.entries(setup.copy.en)) {
+    const pages = setup.pages(language);
+    for (const [key, source] of Object.entries(setup.pages('en'))) {
         const fields = [pages[key]].flat();
         assert.equal(fields.length, [source].flat().length, language + ' ' + key);
         assert(fields.every(value => value.trim()), language + ' ' + key);
     }
     for (const item of aerials) assert(item.names[language]?.trim(), item.id + ' ' + language);
 }
-assert.equal(setup.copy['zh-Hant'].privacy[0], '資料與隱私權');
-for (const [key, translations] of Object.entries(messages.entries)) {
-    assert.equal(translations.length, 6, key);
-    for (const value of translations) {
+assert.equal(setup.pages('zh-Hant').privacy[0], '資料與隱私權');
+const english = Data.get('en');
+const sources = new Set(Object.values(english.messages));
+assert.equal(sources.size, Object.keys(english.messages).length);
+function check(base, value, key) {
+    if (typeof base === 'string') {
+        assert.equal(typeof value, 'string', key);
         assert(value.trim(), key);
-        assert.deepEqual((value.match(/%[12]/g) || []).sort(), (key.match(/%[12]/g) || []).sort(), key);
+        assert.deepEqual((value.match(/%[12]/g) || []).sort(), (base.match(/%[12]/g) || []).sort(), key);
+        return;
     }
+    assert.equal(Array.isArray(value), Array.isArray(base), key);
+    assert.deepEqual(Object.keys(value).sort(), Object.keys(base).sort(), key);
+    for (const field of Object.keys(base)) check(base[field], value[field], key + '.' + field);
+}
+for (const language of Data.tags) {
+    const raw = Data.read(language);
+    check(english, raw, language);
+    assert.deepEqual(Object.keys(Data.read('regions/' + language)).sort(), Object.keys(messages.Data.regions('en')).sort());
+    for (const [id, source] of Object.entries(english.messages))
+        assert.equal(messages.format(language, source), raw.messages[id], language + '.' + id);
 }
 for (const file of fs.readdirSync(app, {recursive: true}).filter(name => name.endsWith('.qml'))) {
     const source = fs.readFileSync(path.join(app,file),'utf8');
     for (const match of source.matchAll(/Ui\.text\(("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g)) {
         const key = vm.runInNewContext(match[1]);
-        assert(Object.hasOwn(messages.entries, key), file + ': ' + key);
+        assert(sources.has(key), file + ': ' + key);
     }
 }
 const ui = fs.readFileSync(path.join(app, 'ui/Ui.qml'), 'utf8');

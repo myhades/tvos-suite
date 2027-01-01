@@ -1,24 +1,23 @@
 """Check the shared QML font selection and the glyphs Qt actually lays out."""
 from pathlib import Path
 import argparse
+import json
 import re
 
 from PyQt5.QtCore import QUrl
 from PyQt5.QtGui import QFont, QGuiApplication, QTextLayout
-from PyQt5.QtQml import QQmlComponent, QQmlEngine, QJSEngine
+from PyQt5.QtQml import QQmlComponent, QQmlEngine
 
 ROOT = Path(__file__).resolve().parents[2]
 CJK = re.compile(r"[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]")
 WEIGHTS = {QFont.Normal: 400, QFont.Medium: 500, QFont.DemiBold: 600, QFont.Bold: 700}
 
 
-def read_table(filename, expression):
-    source = (ROOT / "app" / filename).read_text(encoding="utf-8")
-    engine = QJSEngine()
-    result = engine.evaluate(source.replace(".pragma library", "") + "\n" + expression)
-    if result.isError():
-        raise ValueError(f"{filename}: {result.toString()}")
-    return result.toVariant()
+def unique_keys(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate localization key")
+    return result
 
 
 def check(directory):
@@ -47,14 +46,11 @@ def check(directory):
         raise ValueError(component.errorString())
     if not sample.property("fontsReady"):
         raise ValueError("A bundled typeface did not load")
-    messages, genres = read_table("data/Messages.js", "[entries, filmGenres]")
-    setup = read_table("setup/SetupPages.js", "copy")
-    countries = read_table("data/Regions.js", "countries")
     language_labels = (ROOT / "app/ui/Ui.qml").read_text(encoding="utf-8")
-    # Check actual Qt fallback, including accents, punctuation and kana.
-    # Localized data follows English in the region/genre tables. In messages
-    # English is the key, so its column index is -1.
-    for column, language in enumerate(("en", "de", "zh-Hans", "zh-Hant", "es", "fr", "ja"), -1):
+    locales = ROOT / "app/locales"
+    for language in ("en", "de", "zh-Hans", "zh-Hant", "es", "fr", "ja"):
+        catalog = json.loads((locales / (language + ".json")).read_bytes(), object_pairs_hook=unique_keys)
+        countries = json.loads((locales / "regions" / (language + ".json")).read_bytes(), object_pairs_hook=unique_keys)
         region = "TC" if language == "zh-Hant" else "SC"
         sample.setProperty("language", language)
         if not sample.property("fontsReady"):
@@ -66,10 +62,9 @@ def check(directory):
         for face in (font, row):
             if face.family() != stack:
                 raise ValueError(f"{language}: unexpected QML font stack: {face.family()}")
-        text = [row[column] if column >= 0 else key for key, row in messages.items()]
-        text.extend(row[column + 1] for row in genres.values())
-        text.extend(row[column + 2] for row in countries.values())
-        for field in setup[language].values():
+        text = list(catalog["messages"].values()) + list(catalog["genres"].values()) + list(countries.values())
+        text.extend(catalog["labels"] + catalog["legal"] + catalog["analytics"])
+        for field in catalog["setup"].values():
             text.extend(field if isinstance(field, list) else [field])
         alphabet = "".join(sorted(set("".join(text)))).strip()
         family = "Shelf UI JP" if language == "ja" else f"Shelf UI {region}"

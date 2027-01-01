@@ -125,38 +125,11 @@ body.signin {
 </dialog>
 <script>
 const $=s=>document.querySelector(s)
-const languages=["en","de","zh-Hans","zh-Hant","es","fr","ja"]
+const translations=/*LOCALES*/{}
 const tag=navigator.language.toLowerCase()
 const locale=tag.startsWith('zh')?(/-hant|-(tw|hk|mo)/.test(tag)&&!tag.includes('-hans')?'zh-Hant':'zh-Hans'):tag.split('-')[0]
-const index=Math.max(0,languages.indexOf(locale))
-const messages={
-  "title":["File Sharing", "Dateifreigabe", "文件共享", "檔案共享", "Compartir archivos", "Partage de fichiers", "ファイル共有"],
-  "heading":["Enter Password", "Passwort eingeben", "输入密码", "輸入密碼", "Introducir contraseña", "Saisir le mot de passe", "パスワードを入力"],
-  "instruction":["Enter the six-digit password shown on your TV.", "Gib das sechsstellige Passwort ein, das auf deinem Fernseher angezeigt wird.", "输入电视上显示的六位数密码。", "輸入電視上顯示的六位數密碼。", "Introduce la contraseña de seis dígitos que aparece en el televisor.", "Saisissez le mot de passe à six chiffres affiché sur votre téléviseur.", "テレビに表示されている6桁のパスワードを入力してください。"],
-  "password":["Password", "Passwort", "密码", "密碼", "Contraseña", "Mot de passe", "パスワード"],
-  "401":["The password is incorrect or File Sharing is turned off.", "Das Passwort ist falsch oder die Dateifreigabe ist deaktiviert.", "密码不正确或文件共享已关闭。", "密碼不正確或檔案共享已關閉。", "La contraseña es incorrecta o Compartir archivos está desactivado.", "Le mot de passe est incorrect ou le partage de fichiers est désactivé.", "パスワードが正しくないか、ファイル共有がオフになっています。"],
-  "locked":["Too many incorrect attempts. Turn on File Sharing again on your TV.", "Zu viele Fehlversuche. Aktiviere die Dateifreigabe erneut auf deinem Fernseher.", "密码错误次数过多。请在电视上重新打开文件共享。", "密碼錯誤次數過多。請在電視上重新開啟檔案共享。", "Demasiados intentos fallidos. Vuelve a activar Compartir archivos en el televisor.", "Trop de tentatives incorrectes. Réactivez le partage de fichiers sur votre téléviseur.", "パスワードを何度も間違えました。テレビでファイル共有をオンにし直してください。"],
-  "400":["Check the file name, format or folder contents.", "Überprüfe den Dateinamen, das Format oder den Ordnerinhalt.", "请检查文件名、格式或文件夹内容。", "請檢查檔名、格式或檔案夾內容。", "Comprueba el nombre, el formato o el contenido de la carpeta.", "Vérifiez le nom du fichier, son format ou le contenu du dossier.", "ファイル名、形式、またはフォルダの内容を確認してください。"],
-  "notAllowed":["“%1” can’t be uploaded to this folder.", "„%1“ kann nicht in diesen Ordner hochgeladen werden.", "无法将“%1”上传到此文件夹。", "無法將「%1」上傳到此檔案夾。", "No se puede subir “%1” a esta carpeta.", "Impossible de charger « %1 » dans ce dossier.", "このフォルダに“%1”をアップロードできません。"],
-  "OK":["OK", "OK", "好", "好", "Aceptar", "OK", "OK"],
-  "409":["File already exists.", "Die Datei ist bereits vorhanden.", "文件已存在。", "檔案已存在。", "El archivo ya existe.", "Le fichier existe déjà.", "ファイルはすでに存在します。"],
-  "413":["JSON files must be under 2 MB.", "JSON-Dateien müssen kleiner als 2 MB sein.", "JSON 文件大小不能超过 2 MB。", "JSON 檔案大小不能超過 2 MB。", "El archivo JSON no puede superar los 2 MB.", "Le fichier JSON ne doit pas dépasser 2 Mo.", "JSONファイルは2 MB以下にしてください。"],
-  "507":["Not enough storage.", "Nicht genügend Speicherplatz.", "储存空间不足。", "儲存空間不足。", "No hay suficiente espacio.", "Espace de stockage insuffisant.", "ストレージの空き領域が不足しています。"],
-  "replaceFile":["Replace “%1”?", "„%1“ ersetzen?", "要替换“%1”吗？", "要取代「%1」嗎？", "¿Reemplazar “%1”?", "Remplacer « %1 » ?", "“%1”を置き換えますか？"],
-  "Replace":["Replace", "Ersetzen", "替换", "取代", "Reemplazar", "Remplacer", "置き換える"],
-  "Download":["Download %1", "%1 laden", "下载 %1", "下載 %1", "Descargar %1", "Télécharger %1", "%1をダウンロード"],
-  "remove":["Delete %1", "%1 löschen", "删除 %1", "刪除 %1", "Eliminar %1", "Supprimer %1", "%1を削除"],
-  "deleteFile":["Delete “%1”?", "„%1“ löschen?", "要删除“%1”吗？", "要刪除「%1」嗎？", "¿Eliminar “%1”?", "Supprimer « %1 » ?", "“%1”を削除しますか？"],
-  "Delete":["Delete", "Löschen", "删除", "刪除", "Eliminar", "Supprimer", "削除"],
-  "New Folder":["New Folder", "Neuer Ordner", "新建文件夹", "新增檔案夾", "Nueva carpeta", "Nouveau dossier", "新規フォルダ"],
-  "New App Folder":["New App Folder", "Neuer App-Ordner", "新建 App 文件夹", "新增 App 檔案夾", "Nueva carpeta de app", "Nouveau dossier d’app", "新規アプリフォルダ"],
-  "Create":["Create", "Erstellen", "创建", "建立", "Crear", "Créer", "作成"],
-  "Upload":["Upload", "Hochladen", "上传", "上傳", "Subir", "Envoyer", "アップロード"],
-  "Parent folder":["Parent folder", "Übergeordneter Ordner", "上级目录", "上一層檔案夾", "Carpeta superior", "Dossier parent", "上の階層"],
-  "Refresh":["Refresh", "Aktualisieren", "刷新", "重新整理", "Actualizar", "Actualiser", "再読み込み"],
-  "Cancel":["Cancel", "Abbrechen", "取消", "取消", "Cancelar", "Annuler", "キャンセル"]
-}
-const t=(key,value)=>messages[key][index].replace('%1',()=>value)
+const messages=translations[locale]||translations.en
+const t=(key,value)=>messages[key].replace('%1',()=>value)
 const login=$('#login'),main=$('main'),dialog=$('dialog'),tools=$('#tools'),trail=$('#trail')
 let folder='',pin='',busy=false
 function element(tag,text,cls){
@@ -342,7 +315,7 @@ $('dialog button[value=cancel]').onclick=()=>dialog.close('cancel')
 dialog.onclick=e=>{
   if(e.target===dialog)dialog.close('cancel')
 }
-document.documentElement.lang=languages[index]
+document.documentElement.lang=translations[locale]?locale:'en'
 document.title=t('title')
 const code=$('#code'),digits=$('#digits')
 $('#login h1').textContent=t('heading')

@@ -6,7 +6,6 @@ import "../design/materials"
 import "../design/materials/MaterialStyles.js" as Styles
 import "../design/motion/Curves.js" as Curves
 import "LegalText.js" as LegalText
-import "AnalyticsText.js" as AnalyticsText
 import "../design/materials/Dither.js" as Dither
 
 Item {
@@ -177,7 +176,7 @@ Item {
                 visible: !licenses.active
                 y: 20 - Math.round(reader.offset * Screen.devicePixelRatio) / Screen.devicePixelRatio
                 width: parent.width
-                text: licenses.active ? "" : Ui.spaced(reader.analytics ? AnalyticsText.content(Ui.language) : LegalText.content(Ui.language))
+                text: licenses.active ? "" : Ui.spaced(reader.analytics ? LegalText.analytics(Ui.language) : LegalText.content(Ui.language))
                 textFormat: Text.PlainText
                 color: reader.ink
                 wrapMode: Text.Wrap

@@ -34,7 +34,8 @@ function qmlLibrary(file, imports={}) {
     vm.runInContext(fs.readFileSync(require('path').join(__dirname,'../../app',file),'utf8').replace('.pragma library','').replace(/^\.import .*$/gm,''),context);
     return context;
 }
-c.Messages=qmlLibrary('data/Messages.js');c.Regions=qmlLibrary('data/Regions.js');
+const {localized}=require('../data/locales.cjs');
+c.Messages=localized('data/Messages.js');c.Regions=localized('data/Regions.js');
 const {inputIcon,inputIcons}=qmlLibrary('data/Catalog.js');
 Object.assign(c.Cat,{inputIcon,inputIcons});
 c.AppNameOrder=qmlLibrary('data/AppNameOrder.js',{Pinyin:qmlLibrary('data/PinyinData.js')});

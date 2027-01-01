@@ -1,7 +1,8 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),path=require('node:path');
 const read=n=>fs.readFileSync(path.join(__dirname,'../../app',n),'utf8').replace(/^\.pragma library\s*/,'');
-const regions=vm.runInNewContext(read('data/Regions.js')+';this');
-const messages=vm.runInNewContext(read('data/Messages.js')+';this');
+const {localized}=require('./locales.cjs');
+const regions=localized('data/Regions.js');
+const messages=localized('data/Messages.js');
 const locale={Regions:regions,Messages:messages};vm.createContext(locale);vm.runInContext(read('data/Locale.js').replace(/^\.import .*$/gm,''),locale);
 assert.equal(locale.options({},'DE','de-DE').region,'DE');
 assert.equal(locale.options({tmdbRegion:'US',tmdbLanguage:'en-US'},'DE','de-DE').language,'de-DE');

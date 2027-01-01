@@ -72,7 +72,11 @@ class Server(ThreadingHTTPServer):
         self.lock = threading.Lock()
         self.failures = 0
         self.deadline = time.monotonic() + IDLE
-        self.page = Path(__file__).with_name("files.html").read_bytes()
+        locales = Path(__file__).resolve().parents[3] / "locales"
+        translations = {p.stem: json.loads(p.read_bytes())["sharing"]
+                        for p in locales.glob("*.json") if p.stem != "genres"}
+        data = json.dumps(translations).replace("<", "\\u003c").encode()
+        self.page = Path(__file__).with_name("files.html").read_bytes().replace(b"/*LOCALES*/{}", data)
         super().__init__(address, Handler)
         self.host = "%s:%d" % self.server_address
         self.timeout = 1

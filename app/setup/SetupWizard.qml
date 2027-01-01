@@ -464,7 +464,7 @@ FocusScope {
                             UiText {
                                 x:56; y:181-list.scroll; height:54; width:500
                                 verticalAlignment:Text.AlignVCenter
-                                text:Pages.labels[sheet.second ? win.language : win.initial][sheet.second ? 1 : 0]
+                                text:Pages.labels(sheet.second ? win.language : win.initial)[sheet.second ? 1 : 0]
                                 color:Style.setupHeading; font:Style.setupTitle
                             }
                             // Draw glyphs directly at the window resolution. Fade only edge rows.
@@ -486,7 +486,7 @@ FocusScope {
                                         visible:row.groupHeight>0; x:56; y:row.groupHeight-57; height:38
                                         verticalAlignment:Text.AlignVCenter
                                         font:Style.tvBody; color:"#abffffff"
-                                        text:Pages.labels[win.language][2]
+                                        text:Pages.labels(win.language)[2]
                                     }
                                     SetupButton {
                                         surface:panel.surface

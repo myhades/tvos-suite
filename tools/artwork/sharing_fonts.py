@@ -10,7 +10,7 @@ OUTPUT = ROOT / "app/platform/webos/maintenance"
 
 
 def build(source, name, languages, face=0):
-    text = "".join(messages[key][languages_list.index(lang)] for key in ("heading", "instruction", "password", "401", "locked") for lang in languages)
+    text = "".join(messages[lang][key] for key in ("heading", "instruction", "password", "401", "locked") for lang in languages)
     font = TTFont(ROOT / "assets/fonts" / source, fontNumber=face, recalcTimestamp=False)
     missing = set(map(ord,text)) - font.getBestCmap().keys()
     if missing:
@@ -26,9 +26,8 @@ def build(source, name, languages, face=0):
 
 
 if __name__ == "__main__":
-    html = (OUTPUT / "files.html").read_text("utf8")
-    languages_list = json.JSONDecoder().raw_decode(html.split("const languages=", 1)[1])[0]
-    messages = json.JSONDecoder().raw_decode(html.split("const messages=", 1)[1])[0]
+    messages = {p.stem: json.loads(p.read_bytes())["sharing"]
+                for p in (ROOT / "app/locales").glob("*.json") if p.stem != "genres"}
     build("SF-Pro-Display-Medium.otf", "signin-en.woff2", ["en", "de", "es", "fr"])
     build("ShelfUI-Medium.ttc", "signin-zh.woff2", ["zh-Hans"])
     build("ShelfUI-Medium.ttc", "signin-tc.woff2", ["zh-Hant"], 1)
