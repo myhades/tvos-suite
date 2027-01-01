@@ -19,58 +19,14 @@
     "source": "https://ffmpeg.org/"
   },
   {
-    "name": "Homebrew Channel",
-    "file": "webos-homebrew-channel-MIT.txt",
-    "source": "https://github.com/webosbrew/webos-homebrew-channel/blob/main/LICENSE"
-  },
-  {
-    "name": "Home Chooser",
-    "file": "home-chooser-Apache-2.0.txt",
-    "source": "https://github.com/webosbrew/home-chooser/blob/main/LICENSE"
-  },
-  {
-    "name": "webOS Homebar",
-    "file": "webos-homebar-MIT.txt",
-    "source": "https://github.com/rawinek/webos-homebar/blob/main/LICENSE"
-  },
-  {
-    "name": "Home Assistant Core",
-    "file": "Home-Assistant-Core-Apache-2.0.txt",
-    "source": "https://github.com/home-assistant/core/blob/dev/LICENSE.md"
-  },
-  {
-    "name": "QML webOS Framework",
-    "file": "qml-webos-framework-Apache-2.0.txt",
-    "source": "https://github.com/webosose/qml-webos-framework/blob/master/LICENSE"
-  },
-  {
-    "name": "GStreamer for webOS 25",
-    "file": "gstreamer-webos-25-LGPL-2.1.txt",
-    "source": "https://github.com/lgstreamer/gstreamer-webos-25/blob/@1240.webos4tv/LICENSE"
-  },
-  {
-    "name": "Qt Declarative · LGPL3",
-    "file": "Qt-LGPL3.txt",
-    "source": "https://github.com/qt/qtdeclarative/blob/5.12/LICENSE.LGPL3"
-  },
-  {
-    "name": "Qt Declarative · GPL3",
-    "file": "Qt-GPL3.txt",
-    "source": "https://github.com/qt/qtdeclarative/blob/5.12/LICENSE.GPL3"
-  },
-  {
     "name": "Snoopy Screensaver · dingdangnao",
     "file": "Snoopy-Screensaver-NOTICE.txt",
     "source": "https://github.com/dingdangnao/Snoopy-Screensaver/blob/main/README.md"
   },
   {
-    "name": "SF Hello · JaceThings",
-    "file": "SF-Hello-NOTICE.txt",
-    "source": "https://github.com/JaceThings/SF-Hello/blob/main/README.md"
-  },
-  {
     "name": "pyatv 0.18.0",
-    "file": "airplay/pyatv.txt"
+    "file": "airplay/pyatv.txt",
+    "section": "AirPlay"
   },
   {
     "name": "aiohappyeyeballs 2.7.1",

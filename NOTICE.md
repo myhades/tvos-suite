@@ -1,13 +1,17 @@
 # Third-party notices
 
-The [license index](licenses/index.json) lists bundled components, optional dependencies and projects consulted during development. Inclusion in the index does not imply that a project's code ships with tvOS Suite.
+The [license index](licenses/index.json) covers tvOS Suite and its distributed components, including the optional AirPlay package. The screen saver palettes draw on [Snoopy Screensaver](licenses/Snoopy-Screensaver-NOTICE.txt).
 
-The screen saver palettes draw on [Snoopy Screensaver](licenses/Snoopy-Screensaver-NOTICE.txt). [SF Hello](licenses/SF-Hello-NOTICE.txt) was a reference for handwriting. These two entries reproduce copyright notices only and grant no permission to redistribute the original assets.
+## Acknowledgements
+
+Thanks to [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel), [Home Chooser](https://github.com/webosbrew/home-chooser), [webOS Homebar](https://github.com/rawinek/webos-homebar), [Home Assistant](https://github.com/home-assistant/core), [QML webOS Framework](https://github.com/webosose/qml-webos-framework) and [GStreamer for webOS](https://github.com/lgstreamer/gstreamer-webos-25) for their work on these platforms. [SF Hello](https://github.com/JaceThings/SF-Hello) was a reference for handwriting. Copyright © 2020 Apple Inc. All rights reserved.
+
+## Distributed components
 
 | Component | Where | License |
 | --------- | ----- | ------- |
 | [ATLauncher 1.0.5](https://github.com/ratelimits/atlauncher/tree/v1.0.5) by ratelimits and contributors | Portions of the launcher and webOS integration | [MIT License](licenses/ATLauncher-MIT.txt) |
-| [Unicode CLDR](https://cldr.unicode.org/) localized territory names | `app/data/Regions.js` | [Unicode License v3](licenses/Unicode-v3.txt) |
+| [Unicode CLDR](https://cldr.unicode.org/) localized territory names | `app/locales/regions/` | [Unicode License v3](licenses/Unicode-v3.txt) |
 
 This product uses the TMDB API but is not endorsed or certified by TMDB. Show data and images come from TMDB at run
 time with the user's own API key and are not bundled.

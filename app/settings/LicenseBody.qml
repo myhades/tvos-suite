@@ -27,7 +27,7 @@ Column {
         if (request || next >= entries.length || height > offset + 1700) return;
         var entry = entries[next++];
         read(entry.file, function(text) {
-            sections.append({heading:entry.name, licenseText:text || Ui.text("Couldn’t load the license.")});
+            sections.append({heading:(entry.section ? entry.section + "\n\n" : "") + entry.name, licenseText:text || Ui.text("Couldn’t load the license.")});
             Qt.callLater(list.more);
         });
     }
