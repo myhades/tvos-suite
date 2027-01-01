@@ -13,6 +13,7 @@ import shutil
 import tempfile
 import time
 import types
+from urllib.error import HTTPError
 from urllib.request import urlopen
 import zipfile
 
@@ -33,6 +34,20 @@ def version(value):
     ):
         raise ValueError("Invalid version")
     return tuple(map(int, value.split(".")))
+
+
+def release_order(doc):
+    suffix = doc.get("prerelease")
+    if suffix is None:
+        return version(doc["version"]), 2, 0
+    match = re.fullmatch(r"(beta|rc)\.([1-9][0-9]{0,5})", suffix)
+    if not match:
+        raise ValueError("Invalid prerelease")
+    return version(doc["version"]), int(match[1] == "rc"), int(match[2])
+
+
+def newer(doc, active):
+    return doc["build"] != active.get("build") and release_order(doc) > release_order(active)
 
 
 def verify_signature(data, signature):
@@ -83,7 +98,7 @@ def catalog(tv, raw):
     doc = json.loads(data)
     doc.pop("tag", None)  # Only the validated release listing can select a tag.
     tv.require(doc["format"] == 1 and doc["id"] == tv.ID, "Wrong project")
-    version(doc["version"])
+    release_order(doc)
     for name in (ipk.package_name(tv.ID, doc["version"]), "airplay.zip", "icons.zip"):
         entry = doc["files"][name]
         tv.require(
@@ -105,7 +120,45 @@ def request(url):
 
 def stable(tv):
     with request(BASE + "/latest/download/release.json") as response:
-        return catalog(tv, response.read(65537))
+        doc = catalog(tv, response.read(65537))
+    tv.require("prerelease" not in doc, "Expected stable release")
+    return doc
+
+
+def tagged(tv, number, suffix):
+    release_order({"version": number, "prerelease": suffix})
+    tag = f"v{number}-{suffix}"
+    with request(BASE + "/download/" + tag + "/release.json") as response:
+        doc = catalog(tv, response.read(65537))
+    tv.require(doc["version"] == number and doc.get("prerelease") == suffix,
+               "Release tag differs from signed version")
+    return {**doc, "tag": tag}
+
+
+def stable_for(tv, active):
+    try:
+        return stable(tv)
+    except HTTPError as error:
+        # A first beta has no /latest yet. Never hide a bad signature or network error.
+        if error.code != 404 or not active.get("prerelease"):
+            raise
+        error.close()
+        return installed_preview(tv, active)
+
+
+def installed_preview(tv, active):
+    doc = tagged(tv, active["version"], active["prerelease"])
+    tv.require(doc["build"] == active["build"], "Component build mismatch")
+    return doc
+
+
+def component_release(tv, active):
+    doc = stable_for(tv, active)
+    # A newer preview must use the matching signed resources, not downgrade
+    # its icon pack or install a component from an older launcher.
+    if active.get("prerelease") and version(doc["version"]) < version(active["version"]):
+        return installed_preview(tv, active)
+    return doc
 
 
 def set_beta(tv, enabled):
@@ -118,9 +171,9 @@ def set_beta(tv, enabled):
     return {"beta": pref.exists()}
 
 
-def latest(tv):
+def latest(tv, active=None):
     if not (tv.DATA / "beta-updates").is_file():
-        return stable(tv)
+        return stable_for(tv, active or {})
     # Resource releases share this feed. Only consider published launcher
     # packages, and never follow asset URLs supplied by the list endpoint.
     with request(RELEASES) as response:
@@ -128,22 +181,19 @@ def latest(tv):
     candidates = []
     for item in releases:
         tag = item.get("tag_name", "")
-        match = re.fullmatch(r"v([0-9]+\.[0-9]+\.[0-9]+)(?:-[A-Za-z0-9.-]+)?", tag)
+        match = re.fullmatch(r"v([0-9]+\.[0-9]+\.[0-9]+)(?:-((?:beta|rc)\.[1-9][0-9]{0,5}))?", tag)
         if not match or item.get("draft") or not any(
             asset.get("name") == "release.json" for asset in item.get("assets", [])
         ):
             continue
-        number = match[1]
-        candidates.append((version(number), not item["prerelease"], item["published_at"], tag, number))
+        number, suffix = match.groups()
+        if bool(suffix) != item["prerelease"]:
+            continue
+        candidates.append((release_order({"version": number, "prerelease": suffix}), number, suffix))
     if not candidates:
         return stable(tv)
-    _, official, _, tag, number = max(candidates)
-    if official:
-        return stable(tv)
-    with request(BASE + "/download/" + tag + "/release.json") as response:
-        doc = catalog(tv, response.read(65537))
-    tv.require(doc["version"] == number, "Release tag differs from signed version")
-    return {**doc, "tag": tag}
+    _, number, suffix = max(candidates)
+    return tagged(tv, number, suffix) if suffix else stable(tv)
 
 
 def progress(tv, token, percent, software=None, eta=None):
@@ -278,6 +328,7 @@ def stage_archive(tv, doc, path, icons, automatic):
         info = json.loads(meta["appinfo.json"])
         tv.require(info["id"] == tv.ID and info["main"] == "app/main.qml"
                    and info["version"] == manifest["version"] == doc["version"]
+                   and manifest.get("prerelease") == doc.get("prerelease")
                    and manifest["build"] == doc["build"], "Unexpected IPK")
         bootstrap = meta["bootstrap/lifecycle.py"]
         tv = release_manager(tv, manifest, bootstrap)
@@ -371,9 +422,9 @@ def perform(tv, req):
                 "lastCheck": last_check(tv), "automatic": pref.exists(), "queued": True}
     tv.require(not pending or op in ("check", "download"), "Deployment pending")
     token = req.get("token") or secrets.token_hex(16)
-    doc = latest(tv) if op in ("check", "automatic", "update") else stable(tv)
+    doc = latest(tv, active) if op in ("check", "automatic", "update") else component_release(tv, active)
     release = version(doc["version"])
-    if "tag" not in doc:
+    if "tag" not in doc or op in ("download", "icons"):
         tv.save(tv.STATE / "airplay-release.json", doc["files"]["airplay.zip"])
     current = version(active["version"])
     if automatic or op == "check":
@@ -383,15 +434,16 @@ def perform(tv, req):
         tv.save(last, record)
         if not automatic:
             return {
-                "version": doc["version"] if release > current else "",
+                "version": doc["version"] if newer(doc, active) else "",
                 "build": doc["build"],
                 "lastCheck": stamp,
             }
-        if release <= current:
+        if not newer(doc, active):
             return {}
     if op == "update":
         tv.require(
-            release > current and doc["version"] == req.get("version"),
+            newer(doc, active) and doc["version"] == req.get("version")
+            and req.get("build", doc["build"]) == doc["build"],
             "Check for updates again",
         )
     tv.require(release >= current, "Older release")

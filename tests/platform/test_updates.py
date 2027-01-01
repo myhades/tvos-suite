@@ -27,7 +27,7 @@ class Releases(unittest.TestCase):
     upload = fixture.upload
     assert_user = fixture.assert_user
 
-    def initialize(self, rename=False):
+    def initialize(self, rename=False, stage=None):
         self.enterContext(patch.object(updates, "night", return_value="night-1"))
         foreground = patch.object(tv, "foreground", return_value=tv.ID)
         foreground.start()
@@ -39,7 +39,7 @@ class Releases(unittest.TestCase):
         # Use the real target manager with isolated test roots and OS stubs.
         manager = Path(tv.__file__).read_bytes() + b"""
 import lifecycle as fixture
-for name in ('APP', 'DATA', 'INIT', 'STATE', 'WORK', 'ACTIVE', 'JOURNAL', 'PENDING',
+for name in ('APP', 'DATA', 'LIBRARY', 'INIT', 'STATE', 'WORK', 'ACTIVE', 'JOURNAL', 'PENDING',
              'SELECTION', 'register_package', 'active', 'present', 'foreground', 'stop_services',
              'start_services', 'stop_launcher', 'healthy', 'restore_home', 'check_platform'):
     globals()[name] = getattr(fixture, name)
@@ -64,6 +64,8 @@ HOOKS = (RECOVERY, *SERVICE_HOOKS.values(), '70-tvos-suite-privacy')
                 for k, v in self.files.items()
             },
         }
+        if stage:
+            m["prerelease"] = stage
         root = self.root / "candidate"
         tv.save(root / "appinfo.json", dict(id=tv.ID, main="app/main.qml", version=m["version"]))
         for name, data in self.files.items():
@@ -87,6 +89,8 @@ HOOKS = (RECOVERY, *SERVICE_HOOKS.values(), '70-tvos-suite-privacy')
                 tv.atomic(tv.APP / path, data)
         self.enterContext(patch.object(tv, "register_package", side_effect=register))
         self.doc = {k: m[k] for k in ("version", "build", "format", "id")}
+        if stage:
+            self.doc["prerelease"] = stage
         self.doc["files"] = {
             name: {"size": len(self.body), "sha256": tv.digest(self.body)}
             for name in (package.name, "icons.zip", "airplay.zip")
@@ -119,8 +123,39 @@ HOOKS = (RECOVERY, *SERVICE_HOOKS.values(), '70-tvos-suite-privacy')
             mock.start()
             self.addCleanup(mock.stop)
 
+    def test_release_progression(self):
+        def release(stage, build):
+            return {"version":"0.2.0", "prerelease":stage, "build":build}
+        beta = release("beta.2", "b2")
+        rc = release("rc.1", "rc")
+        self.assertTrue(updates.newer(release("beta.10","b10"), beta))
+        self.assertTrue(updates.newer(rc, beta))
+        self.assertFalse(updates.newer(beta, rc))
+        self.assertFalse(updates.newer(release(None,"rc"), rc))
+        self.assertTrue(updates.newer(release(None,"final"), rc))
+        self.assertFalse(updates.newer(rc, release(None,"final")))
+        self.assertFalse(updates.newer(release(None,"rebuilt"), release(None,"stable")))
+
+    def test_prerelease_components(self):
+        self.initialize(stage="rc.1")
+        for code in (404, 503):
+            error = updates.HTTPError("https://example.org/latest", code, "", {}, None)
+            with patch.object(updates, "stable", side_effect=error):
+                if code == 404:
+                    self.assertEqual(updates.component_release(tv,self.doc)["tag"], "v0.2.0-rc.1")
+                    self.assertFalse(updates.newer(updates.latest(tv,self.doc), self.doc))
+                    with self.assertRaises(updates.HTTPError):
+                        updates.latest(tv, {"version":"0.2.0"})
+                else:
+                    with self.assertRaises(updates.HTTPError):
+                        updates.component_release(tv,self.doc)
+        with patch.object(updates, "stable", return_value={"version":"0.1.0"}):
+            self.assertEqual(updates.component_release(tv,self.doc)["tag"], "v0.2.0-rc.1")
+            with self.assertRaises(RuntimeError):
+                updates.component_release(tv,dict(self.doc,build="different"))
+
     def test_beta_channel_only_affects_future_downloads(self):
-        self.initialize()
+        self.initialize(stage="beta.1")
         beta = dict(tag_name="v0.2.0-beta.1", prerelease=True, published_at="2026-01-02",
                     assets=[{"name":"release.json"}])
         releases = [beta, dict(beta, tag_name="v0.3.0", draft=True),
@@ -137,7 +172,9 @@ HOOKS = (RECOVERY, *SERVICE_HOOKS.values(), '70-tvos-suite-privacy')
                 updates.set_beta(tv, False)
             return original(url)
 
-        with patch.object(updates, "request", request):
+        with patch.object(updates, "request", request), patch.object(
+            updates, "stable", return_value={"version":"0.1.0","build":"original","files":self.doc["files"]}
+        ) as official:
             updates.perform(tv, {"action":"check"})
             self.assertNotIn(updates.RELEASES, urls)
             updates.set_beta(tv, True)
@@ -149,7 +186,7 @@ HOOKS = (RECOVERY, *SERVICE_HOOKS.values(), '70-tvos-suite-privacy')
             self.assertFalse((tv.DATA / "beta-updates").exists())
             self.assertTrue(tv.read(tv.PENDING)["standby"])
             updates.latest(tv)
-            self.assertTrue(urls[-1].endswith("/latest/download/release.json"))
+            self.assertEqual(official.call_count, 2)
 
     def test_night_boundary(self):
         stamp = updates.datetime.datetime.fromisoformat

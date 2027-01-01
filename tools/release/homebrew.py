@@ -44,7 +44,9 @@ def build(ipk, repo):
     if ipk.name != f"{app_id}_{version}_all.ipk":
         raise ValueError("IPK does not match appinfo.json")
     dist = ipk.parent
-    url = f"https://github.com/{repo}/releases/download/v{version}"
+    suffix = os.environ.get("TVOS_SUITE_PRERELEASE")
+    tag = f"v{version}" + ("-" + suffix if suffix else "")
+    url = f"https://github.com/{repo}/releases/download/{tag}"
     desc = "A native Home Screen for rooted LG webOS TVs, inspired by Apple TV."
     with ipk.open("rb") as package:
         sha256 = hashlib.file_digest(package, "sha256").hexdigest()

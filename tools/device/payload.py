@@ -123,4 +123,8 @@ def runtime():
         "build": commit[:10] + "-" + fingerprint[:12],
         "files": entries,
     }
+    # Channel metadata is outside the content fingerprint so a promoted RC
+    # built from identical code and assets keeps its build identifier.
+    if stage := os.environ.get("TVOS_SUITE_PRERELEASE"):
+        manifest["prerelease"] = stage
     return manifest, files

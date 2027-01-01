@@ -58,6 +58,8 @@ def build(directory, key):
         "build": manifest["build"],
         "files": {},
     }
+    if "prerelease" in manifest:
+        catalog["prerelease"] = manifest["prerelease"]
     for path in [
         ipk,
         *(directory / (name + ".zip") for name in ("icons", "airplay")),
