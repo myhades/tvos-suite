@@ -85,6 +85,37 @@ class Runtime(unittest.TestCase):
         self.assertFalse(tv.JOURNAL.exists())
         self.assertFalse(tv.WORK.exists())
 
+    def test_startup_links_and_legacy_rollback(self):
+        self.upload()
+        tv.activate(b"manager")
+        for name in tv.HOOKS:
+            hook = tv.INIT / name
+            self.assertTrue(hook.is_symlink())
+            self.assertEqual(hook.resolve(), tv.STATE / "hooks" / name)
+            self.assertEqual(hook.read_bytes(), self.files["hooks/" + name])
+        old = tv.INIT / tv.RECOVERY
+        tv.atomic(old, old.read_bytes(), 0o755)
+        self.upload()
+        tv.healthy.side_effect = [RuntimeError("unhealthy"), None]
+        with self.assertRaisesRegex(RuntimeError, "unhealthy"):
+            tv.activate(b"manager")
+        self.assertFalse(old.is_symlink())
+        self.assertEqual(old.read_bytes(), self.files["hooks/" + tv.RECOVERY])
+        tv.healthy.side_effect = None
+        self.upload()
+        tv.activate(b"manager")
+        self.assertTrue(old.is_symlink())
+
+    def test_refuse_redirected_boot_links(self):
+        self.upload()
+        tv.activate(b"manager")
+        hook = tv.INIT / tv.RECOVERY
+        hook.unlink()
+        hook.symlink_to(tv.APP / "app/main.qml")
+        with self.assertRaisesRegex(RuntimeError, "Unexpected startup link"):
+            tv.plan(tv.read(tv.ACTIVE))
+        self.assertEqual((tv.APP / "app/main.qml").read_bytes(), b"updated")
+
     def test_service_repair_preserves_home_choice(self):
         self.upload()
         tv.activate(b"manager")
@@ -98,6 +129,7 @@ class Runtime(unittest.TestCase):
             tv.repair_services()
             tv.check_platform.assert_called_once_with()
             profile.assert_called_once_with("enable")
+        self.assertTrue(tv.target(hook).is_symlink())
         self.assertEqual(tv.target(hook).read_bytes(), self.files[hook])
         tv.stop_services.assert_called_with(tv.HOME_SERVICES)
         tv.start_services.assert_called_with(list(tv.SERVICES))
@@ -208,7 +240,7 @@ class Runtime(unittest.TestCase):
         for path in (*tv.PRIVATE_TREES, tv.CACHE, tv.SELECTION, tv.WORK):
             self.assertFalse(path.exists())
         self.assertEqual({str(p.relative_to(tv.DATA)) for p in tv.DATA.rglob("*") if p.is_file()},
-                         {*tv.COPIES, "lifecycle/installed.json", "lifecycle/recover.py",
+                         {*tv.COPIES, *("lifecycle/hooks/" + name for name in tv.HOOKS), "lifecycle/installed.json", "lifecycle/recover.py",
                           "lifecycle/registration.json", ".lifecycle.lock"})
         self.assertTrue((tv.LIBRARY/"converters").is_dir())
         self.assertEqual({str(p.relative_to(tv.LIBRARY)) for p in tv.LIBRARY.rglob("*") if p.is_file()},

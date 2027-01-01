@@ -83,6 +83,15 @@ def retired(name, previous):
                 "package/app/" + previous["supportSources"][sub]))
 
 
+def hook_source(path):
+    # This directory survives SAM replacing or removing the IPK. In particular,
+    # the recovery hook must still work when the package no longer exists.
+    source = STATE / "hooks" / path.name
+    require(source.resolve() == source and not source.is_symlink()
+            and (not source.exists() or source.is_file()), "Unsafe startup script: " + path.name)
+    return source
+
+
 def target(name, previous=None):
     group, _, sub = name.partition("/")
     require(
@@ -100,7 +109,13 @@ def target(name, previous=None):
     else:
         raise ValueError("Unmanaged path: " + name)
     path = root / sub
-    require(not root.is_symlink() and path.resolve() == root.resolve() / sub, "Unexpected link: " + name)
+    expected = root.resolve() / sub
+    if group == "hooks":
+        source = hook_source(path)
+        if path.is_symlink():
+            require(os.readlink(path) == str(source), "Unexpected startup link: " + name)
+            expected = source
+    require(not root.is_symlink() and path.resolve() == expected, "Unexpected link: " + name)
     require(not path.exists() or path.is_file(), "Expected regular file: " + name)
     return path
 
@@ -206,11 +221,13 @@ def plan(m):
     old = previous.get("files", {})
     changes = {}
     for name in sorted(set(old) | set(m["files"])):
-        actual = checksum(target(name, previous))
+        path = target(name, previous)
+        actual = checksum(path)
         desired = m["files"].get(name, {}).get("sha256")
         if actual and name not in old and previous and not name.startswith("package/"):
             require(actual == desired, "Unowned file at new destination: " + name)
-        if actual != desired:
+        migrate = desired and name.startswith("hooks/") and not path.is_symlink()
+        if actual != desired or migrate:
             require(desired or actual == old[name]["sha256"], "Modified obsolete file: " + name)
             changes[name] = actual
     return changes
@@ -329,7 +346,7 @@ def prepare():
                 "Insufficient package installation space")
         require(shutil.disk_usage("/tmp").free > max((WORK / n).stat().st_size
                 for n in ("next.ipk", "previous.ipk")) + 32 * 1024**2, "Insufficient Homebrew space")
-    modes = {}
+    modes, links = {}, []
     for name, old in changes.items():
         if pending.get("ipk") and name.startswith("package/"):
             continue
@@ -337,14 +354,44 @@ def prepare():
             require(checksum(blob(name)) == m["files"][name]["sha256"], "Corrupt stage: " + name)
         if old:
             path = target(name, previous)
+            if path.is_symlink():
+                links.append(name)
             modes[name] = stat.S_IMODE(path.stat().st_mode)
             atomic(backup(name), path.read_bytes())
             require(checksum(backup(name)) == old, "Source changed: " + name)
-    return dict(pending, modes=modes, previous=previous)
+    return dict(pending, modes=modes, links=links, previous=previous)
+
+
+def install_hook(path, data):
+    source = hook_source(path)
+    private(source.parent)
+    atomic(source, data, 0o755)
+    if path.is_symlink():
+        return  # target() already checked this link
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(".suite-" + os.urandom(8).hex())
+    temporary.symlink_to(source)
+    try:
+        os.replace(temporary, path)
+        sync_dir(path.parent)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def discard_file(path):
+    if path.is_symlink():
+        require(path.parent == INIT, "Unexpected link during removal")
+        remove(path)
+        hook_source(path).unlink(missing_ok=True)
+    elif path.exists():
+        remove(path)
 
 
 def install_file(name, data):
-    mode = 0o755 if name.endswith((".sh", "/snoopy/alpha64")) or name.startswith("hooks/") else 0o644
+    if name.startswith("hooks/"):
+        install_hook(target(name), data)
+        return
+    mode = 0o755 if name.endswith((".sh", "/snoopy/alpha64")) else 0o644
     if name.startswith("support/"):
         mode &= 0o700
     atomic(target(name), data, mode)
@@ -385,7 +432,7 @@ def apply(tx):
         if entry:
             install_file(name, blob(name).read_bytes())
         else:
-            remove(target(name, tx["previous"]))
+            discard_file(target(name, tx["previous"]))
     verify(tx["manifest"])
 
 
@@ -428,10 +475,14 @@ def rollback(tx):
         register_package(tx, undo=True)
     for name, old in changes.items():
         path = target(name, tx["previous"])
-        if old:
+        if old and name in tx.get("links", []):
+            install_hook(path, backup(name).read_bytes())
+        elif old:
             atomic(path, backup(name).read_bytes(), tx["modes"][name])
-        elif path.exists():
-            remove(path)
+            if name.startswith("hooks/"):
+                hook_source(path).unlink(missing_ok=True)
+        else:
+            discard_file(path)
         require(checksum(path) == old, "Rollback failed: " + name)
     if "managerBefore" in tx:
         manager = STATE / "recover.py"
@@ -795,7 +846,7 @@ def activate(bootstrap, install=False, standby=False, first_launch=False):
     cover = MaintenanceCover()
     try:
         if recovery in tx["changes"]:
-            atomic(target(recovery), blob(recovery).read_bytes(), 0o755)
+            install_file(recovery, blob(recovery).read_bytes())
         # A foreground software update is requested over the companion
         # connection. Keep that connection alive until its card has closed.
         stopping = previous_hooks | SERVICE_HOOKS
@@ -914,6 +965,7 @@ def _reset(cover):
     check_manifest(manifest)
     keep = {ACTIVE, STATE / "recover.py", STATE / "registration.json"}
     keep.update(target("support/" + name) for name in COPIES)
+    keep.update(hook_source(INIT / name) for name in HOOKS)
     if SELECTION.exists():
         restore_home()
     try:
@@ -1083,9 +1135,14 @@ def uninstall(homebrew=False, external=False):
             path.unlink(missing_ok=True)
     # Keep boot recovery available while erasing potentially large cache trees.
     manager, removal = STATE / "recover.py", STATE / "removed.json"
-    clear_user_data((marker, manager, removal))
+    keep = {marker, manager, removal}
+    if recovery_hook and recovery_hook.is_symlink():
+        keep.add(hook_source(recovery_hook))
+    clear_user_data(keep)
     if recovery_hook:
-        recovery_hook.unlink(missing_ok=True)
+        discard_file(recovery_hook)
+        if (STATE / "hooks").is_dir():
+            (STATE / "hooks").rmdir()
     manager.unlink(missing_ok=True)
     removal.unlink(missing_ok=True)
     remove(marker)
@@ -1128,7 +1185,9 @@ def repair_services():
         if not name.startswith(("hooks/", "support/")):
             continue
         path = target(name)
-        if checksum(path) == entry["sha256"] and (not name.startswith("hooks/") or os.access(path, os.X_OK)):
+        if checksum(path) == entry["sha256"] and (
+            not name.startswith("hooks/") or (path.is_symlink() and os.access(path, os.X_OK))
+        ):
             continue
         data = bundled_service(name)
         require(digest(data) == entry["sha256"], "Bundled service differs: " + name)
