@@ -59,7 +59,7 @@ Item {
     Column {
         id:caption
         opacity:step.remote && illustration.item ? 1-illustration.item.hideHeading : 1
-        x:50; width:640; y:step.remote ? 60 : step.family ? step.familyHeight+30 : 180; spacing:10
+        x:50; width:640; y:step.remote ? 60 : step.family ? step.familyHeight+30 : 184; spacing:10
         Item {
             width:parent.width; height:title.implicitHeight
             UiText {
@@ -135,7 +135,7 @@ Item {
         }
     }
     Column {
-        x:120; anchors.bottom:parent.bottom; anchors.bottomMargin:36
+        x:120; anchors.bottom:parent.bottom; anchors.bottomMargin:42
         opacity:step.remote && illustration.item ? 1-illustration.item.hideButtons : 1
         Repeater {
             model:step.words.slice(2)
@@ -144,6 +144,7 @@ Item {
                 suspended:step.suspended
                 waiting:step.waiting
                 busy:waiting && index===0
+                z:highlighted ? -1 : 0
                 label:modelData; highlighted:step.current && !waiting && index===step.cursor
                 pressed:highlighted && step.pressed
                 turning:step.turning

@@ -5,6 +5,7 @@ import "SetupPages.js" as Pages
 import "controls"
 import "greeting"
 import "../design/materials"
+import "../design/motion"
 import "../ui"
 import "../design/motion/Curves.js" as Curves
 import "../data/Messages.js" as Messages
@@ -428,45 +429,61 @@ FocusScope {
                         x:win.pageOffset(sheetName)
                         visible:Math.abs(x)<width
                         opacity:win.content
-                        SetupGlobe {
-                            width:89; height:89
-                            x:(sheet.width-width)/2; y:102-height/2
-                            region:sheet.second
-                            elapsed:win.iconTime(sheet.current)
-                            departure:sheet.current ? 1 : Math.max(0,1-Math.abs(sheet.x)/340)
-                        }
-                        UiText {
-                            x:120; y:180; height:54; width:500
-                            verticalAlignment:Text.AlignVCenter
-                            text:Pages.labels[sheet.second ? win.language : win.initial][sheet.second ? 1 : 0]
-                            color:Style.setupHeading; font:Style.setupTitle
-                        }
+                        onCursorChanged: if (current) list.position(!win.moving)
+                        onCurrentChanged: if (current) list.position(false)
+                        // The heading travels with the rows. Retail 27.3.1 keeps
+                        // focus between y=305 and 775 on the 1080p canvas.
                         Item {
                             id: list
-                            x:64; y:244; width:612; height:656
+                            x:64; width:612; height:sheet.height
                             clip:true
-                            readonly property real contentHeight:18+sheet.entries.length*86+(sheet.second ? 79 : 0)
-                            property real scroll:Math.min(Math.max(0,contentHeight-height+24),
-                                Math.max(0,sheet.cursor*86+(sheet.second && sheet.cursor>=win.regionList.divider ? 79 : 0)-456))
-                            Behavior on scroll { enabled:sheet.current && !win.moving; NumberAnimation { duration:220; easing.type:Easing.OutCubic } }
+                            readonly property int divider:sheet.second ? win.regionList.divider : -1
+                            readonly property int gap:divider<0 ? 0 : divider===0 ? 95 : 79
+                            readonly property int capacity:Math.ceil(height/86)+4
+                            readonly property int first:Math.max(0,Math.floor((scroll-262-gap)/86)-1)
+                            readonly property int limit:Math.max(0,center(sheet.entries.length-1)-815)
+                            property real scroll:0
+                            function center(i) { return 305+i*86+(i>=divider ? gap : 0); }
+                            function position(animate) {
+                                var y=center(sheet.cursor);
+                                var offset=slide.running ? slide.to : scroll;
+                                var target=Math.max(0,Math.min(limit,Math.max(y-685,Math.min(offset,y-215))));
+                                if (animate && target===offset) return;
+                                slide.stop();
+                                if (!animate || Accessibility.reduced) scroll=target;
+                                else { slide.to=target; slide.start(); }
+                            }
+                            FocusScroll { id:slide; target:list; property:"scroll" }
+                            SetupGlobe {
+                                width:89; height:89
+                                x:(list.width-width)/2; y:103-height/2-list.scroll
+                                region:sheet.second
+                                elapsed:win.iconTime(sheet.current)
+                                departure:sheet.current ? 1 : Math.max(0,1-Math.abs(sheet.x)/340)
+                            }
+                            UiText {
+                                x:56; y:181-list.scroll; height:54; width:500
+                                verticalAlignment:Text.AlignVCenter
+                                text:Pages.labels[sheet.second ? win.language : win.initial][sheet.second ? 1 : 0]
+                                color:Style.setupHeading; font:Style.setupTitle
+                            }
                             // Draw glyphs directly at the window resolution. Fade only edge rows.
                             // Reuse a bounded number of rows. The group label never receives focus.
                             Repeater {
-                                model:Math.min(12,sheet.entries.length)
+                                model:Math.min(list.capacity,sheet.entries.length)
                                 delegate:Item {
                                     id: row
-                                    readonly property int slot:index+12*Math.max(0,Math.ceil((Math.floor(list.scroll/86)-2-index)/12))
+                                    readonly property int slot:index+list.capacity*Math.max(0,Math.ceil((list.first-index)/list.capacity))
                                     readonly property string entry:sheet.entries[slot] || ""
                                     visible:!!entry && y+height>0 && y<list.height
-                                    opacity:Math.min(1, Math.max(0,(list.height-y-34)/40),
-                                                     Math.max(0,(y+height-34)/40))
-                                    y:18+slot*86+(sheet.second && slot>win.regionList.divider ? 79 : 0)-list.scroll
+                                    y:list.center(slot)-43-groupHeight-list.scroll
                                     width:612; height:86+groupHeight
-                                    readonly property int groupHeight:sheet.second && slot===win.regionList.divider ? 79 : 0
+                                    readonly property int groupHeight:slot===list.divider ? list.gap : 0
                                     readonly property bool hot:(sheet.current || (win.currentStep==="welcome" && !sheet.second)) && sheet.cursor===slot
-                                    z:hot ? 1 : 0
+                                    // The shadow falls on the panel, underneath adjacent pills.
+                                    z:hot ? -1 : 0
                                     UiText {
-                                        visible:row.groupHeight>0; x:56; y:22; height:38
+                                        visible:row.groupHeight>0; x:56; y:row.groupHeight-57; height:38
                                         verticalAlignment:Text.AlignVCenter
                                         font:Style.tvBody; color:"#abffffff"
                                         text:Pages.labels[win.language][2]
@@ -480,6 +497,33 @@ FocusScope {
                                         label:!row.entry ? "" : sheet.second ? win.name(row.entry) : Ui.languageName(row.entry)
                                     }
                                 }
+                            }
+                        }
+                        // Blend the resolved panel back only at the two edges.
+                        // No extra capture of the scrolling list or its text.
+                        Repeater {
+                            model:2
+                            ShaderEffect {
+                                width:list.width; height:96; x:list.x
+                                opacity:Math.min(1,Math.max(0,(index===0 ? list.scroll : list.limit-list.scroll)/height))
+                                visible:opacity>0
+                                y:index===0 ? 0 : sheet.height-height
+                                property variant source:panel.surface
+                                property real fadeEnd:index
+                                property rect area:Qt.rect((sheet.x+x)/panel.width,y/panel.height,
+                                                           width/panel.width,height/panel.height)
+                                fragmentShader:"
+                                    varying highp vec2 qt_TexCoord0;
+                                    uniform sampler2D source;
+                                    uniform highp vec4 area;
+                                    uniform lowp float fadeEnd;
+                                    uniform lowp float qt_Opacity;
+                                    void main() {
+                                        highp vec2 uv=qt_TexCoord0;
+                                        lowp float d=mix(uv.y,1.-uv.y,fadeEnd);
+                                        gl_FragColor=texture2D(source,area.xy+uv*area.zw)
+                                            *((1.-smoothstep(0.,1.,d))*qt_Opacity);
+                                    }"
                             }
                         }
                     }

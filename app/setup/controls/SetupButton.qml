@@ -22,10 +22,10 @@ Item {
     }
     property bool suspended
     SettingsRowMotion { id:focusGate; highlighted:!button.suspended }
-    readonly property real lit: selection*focusGate.fill
+    readonly property real lit: (highlighted ? 1 : 0)*focusGate.fill
     readonly property real expansion: selection*focusGate.outset/4
     property real selection: highlighted ? 1 : 0
-    Behavior on selection { NumberAnimation { duration:button.turning ? (button.highlighted ? 0 : 17) : 100; easing.type:Easing.OutQuad } }
+    Behavior on selection { NumberAnimation { duration:button.turning ? (button.highlighted ? 0 : 17) : 130; easing.type:Easing.InOutSine } }
     width:500; height:86
     Item {
         anchors.centerIn:parent
@@ -33,13 +33,15 @@ Item {
         Behavior on scale { NumberAnimation { duration:button.pressed ? 85 : 130; easing.type:Easing.OutQuad } }
         width:button.width+10*button.expansion; height:70+8*button.expansion
         Shadow {
-            visible:button.lit>0; opacity:button.lit
+            visible:button.selection>0; opacity:button.selection*focusGate.fill
             shapeW:parent.width; shapeH:parent.height
-            radius:shapeH/2; blur:42; dy:12; strength:.28
+            radius:shapeH/2; blur:52; dy:8; strength:.62
         }
         GlassButtonFill {
             anchors.fill:parent
             surface:button.surface
+            tone:Styles.setup.buttonTone
+            focusTone:Styles.setup.focusTone
             emphasis:button.lit
         }
         UiText {

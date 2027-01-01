@@ -177,13 +177,14 @@ Item {
             }
             Row {
                 x: (parent.width-width)/2+(Accessibility.reduced ? 0 : view.shake)
-                y:parent.twoLines ? 482 : 464; spacing:20
+                y:parent.twoLines ? 483 : 464; spacing:20
                 Repeater {
                     model:4
                     Rectangle {
                         width:100; height:180; radius:20; color:view.light ? "#32ffffff" : "#59000000"
                         Rectangle {
-                            anchors.centerIn:parent; width:17; height:17; radius:9; color:view.ink
+                            anchors.centerIn:parent; anchors.verticalCenterOffset:5
+                            width:16; height:16; radius:8; color:view.ink
                             visible:index<view.digits.length
                         }
                     }
@@ -213,7 +214,7 @@ Item {
                             Component {
                                 id:digitGlyph
                                 UiText {
-                                    font:Style.face(50,Font.Normal)
+                                    font:Style.face(48,Font.Normal)
                                     color:keycap.ink
                                     text:String((index+1)%10)
                                 }
