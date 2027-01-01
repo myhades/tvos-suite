@@ -310,6 +310,8 @@ var entries = {
     "White": ["Weiß", "白色", "白色", "Blanco", "Blanc", "ホワイト"],
     "Pair Home Assistant": ["Home Assistant koppeln", "配对 Home Assistant", "配對 Home Assistant", "Enlazar Home Assistant", "Jumeler Home Assistant", "Home Assistantをペアリング"],
     "Enter the code %1.": ["Gib den Code %1 ein.", "输入代码 %1。", "輸入代碼 %1。", "Introduce el código %1.", "Saisissez le code %1.", "コード%1を入力してください。"],
+    "Remote and Devices": ["Fernbedienung und Geräte", "遥控器与设备", "遙控器與裝置", "Mando y dispositivos", "Télécommande et appareils", "リモコンとデバイス"],
+    "Button Customizations": ["Tasten anpassen", "自定按键", "自訂按鈕", "Personalizar botones", "Personnaliser les boutons", "ボタンのカスタマイズ"],
     "Remote": ["Fernbedienung", "遥控器", "遙控器", "Mando a distancia", "Télécommande", "リモコン"],
     "Home Button": ["Home-Taste", "主页按钮", "主畫面按鈕", "Botón de inicio", "Bouton principal", "ホームボタン"],
     "Settings Button": ["Einstellungstaste", "设置按钮", "設定按鈕", "Botón de ajustes", "Bouton Réglages", "設定ボタン"],

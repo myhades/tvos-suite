@@ -82,7 +82,7 @@ function toggleCameraAccessory(device, id) {
 function previewUpdateRestart() {
     finishGrid();
     updateStartup.active = true;
-    closeSettings(true);
+    session.endSettingsTask();
     openAt(0);
     arrival.replay();
 }

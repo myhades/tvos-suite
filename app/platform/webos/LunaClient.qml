@@ -30,6 +30,17 @@ QtObject {
         });
     }
 
+    signal enteredStandby()
+    property Service powerWatch: Service {
+        appId: client.applicationId
+        Component.onCompleted: call("luna://com.webos.service.tvpower", "/power/getPowerState", '{"subscribe":true}')
+        onResponse: {
+            var reply;
+            try { reply = JSON.parse(payload); } catch (e) { return; }
+            if (reply.state === "Active Standby") client.enteredStandby();
+        }
+    }
+
     property string selectedHome: ""
     property Service homeSelection: Service {
         appId: client.applicationId

@@ -25,7 +25,7 @@ var copy = {
         remote:["LG Magic Remote","Aprende a abrir el centro de control y el selector de app con el LG Magic Remote.","Continuar","Omitir"],
         controlLesson:["Centro de control","Mantén pulsado el botón de inicio para abrir el centro de control."],
         switchLesson:["Selector de app","Pulsa dos veces el botón de inicio para cambiar de app."],
-        learnMore:["Más información","Personaliza el mando en Ajustes > Mando.\nMás información en github.com/myhades/tvos-suite."]
+        learnMore:["Más información","Personaliza el mando en Ajustes > Mando y dispositivos.\nMás información en github.com/myhades/tvos-suite."]
     },
     fr: {
         chooser:["Incompatible avec « Home Chooser »", "Vous pouvez toujours utiliser l’écran d’accueil de tvOS Suite. Pour utiliser les raccourcis de la télécommande, le centre de contrôle et le sélecteur d’app, supprimez Home Chooser.", "Continuer quand même"],
@@ -50,7 +50,7 @@ var copy = {
         remote:["LG Magic Remote","Découvrez comment ouvrir le centre de contrôle et le sélecteur d’app avec votre LG Magic Remote.","Continuer","Ignorer"],
         controlLesson:["Centre de contrôle","Maintenez le bouton principal enfoncé pour ouvrir le centre de contrôle."],
         switchLesson:["Sélecteur d’app","Appuyez deux fois sur le bouton principal pour passer d’une app à l’autre."],
-        learnMore:["En savoir plus","Personnalisez votre télécommande dans Réglages > Télécommande.\nEn savoir plus sur github.com/myhades/tvos-suite."]
+        learnMore:["En savoir plus","Personnalisez votre télécommande dans Réglages > Télécommande et appareils.\nEn savoir plus sur github.com/myhades/tvos-suite."]
     },
     ja: {
         chooser:["「Home Chooser」と互換性がありません", "引き続き tvOS Suite のホーム画面を使用できます。リモコンのショートカット、コントロールセンター、Appスイッチャーを使用するには、Home Chooser を削除してください。", "このまま続ける"],
@@ -75,7 +75,7 @@ var copy = {
         remote:["LG Magic Remote","LG Magic Remoteでコントロールセンターとアプリスイッチャーを開く方法を紹介します。","続ける","スキップ"],
         controlLesson:["コントロールセンター","ホームボタンを長押しすると、コントロールセンターが開きます。"],
         switchLesson:["アプリスイッチャー","ホームボタンを2回押すと、アプリを切り替えられます。"],
-        learnMore:["詳しい情報","リモコンは“設定”の“リモコン”でカスタマイズできます。\n詳しくはgithub.com/myhades/tvos-suiteをご覧ください。"]
+        learnMore:["詳しい情報","リモコンは“設定”の“リモコンとデバイス”でカスタマイズできます。\n詳しくはgithub.com/myhades/tvos-suiteをご覧ください。"]
     },
     en: {
         chooser:["Not Compatible with “Home Chooser”", "You can still use the tvOS Suite Home Screen. To use remote shortcuts, Control Center, and the App Switcher, remove Home Chooser.", "Continue Anyway"],
@@ -100,7 +100,7 @@ var copy = {
         remote:["LG Magic Remote", "Learn how to open Control Center and the App Switcher with your LG Magic Remote.", "Continue", "Skip"],
         controlLesson:["Control Center", "Press and hold the Home button to open Control Center."],
         switchLesson:["App Switcher", "Press the Home button twice to switch between apps."],
-        learnMore:["Learn More", "To customize your remote, go to Settings > Remote.\nFor more information, visit github.com/myhades/tvos-suite."]
+        learnMore:["Learn More", "To customize your remote, go to Settings > Remote and Devices.\nFor more information, visit github.com/myhades/tvos-suite."]
     },
     "zh-Hans": {
         chooser:["与“Home Chooser”不兼容", "你仍可使用 tvOS Suite 主屏幕。若要使用遥控器快捷操作、控制中心和 App 切换器，请删除 Home Chooser。", "仍要继续"],
@@ -125,7 +125,7 @@ var copy = {
         remote:["LG Magic Remote", "了解如何使用 LG Magic Remote 打开控制中心和 App 切换器。", "继续", "跳过"],
         controlLesson:["控制中心", "按住主页按钮以打开控制中心。"],
         switchLesson:["App 切换器", "连按两下主页按钮以在 App 之间切换。"],
-        learnMore:["进一步了解", "你可以在“设置”>“遥控器”中自定遥控器。\n有关更多信息，请访问 github.com/myhades/tvos-suite。"]
+        learnMore:["进一步了解", "你可以在“设置”>“遥控器与设备”中自定遥控器。\n有关更多信息，请访问 github.com/myhades/tvos-suite。"]
     },
     "zh-Hant": {
         chooser:["與「Home Chooser」不相容", "你仍可使用 tvOS Suite 主畫面。若要使用遙控器快速指令、控制中心和 App 切換器，請刪除 Home Chooser。", "仍要繼續"],
@@ -150,7 +150,7 @@ var copy = {
         remote:["LG Magic Remote", "瞭解如何使用 LG Magic Remote 打開控制中心和 App 切換器。", "繼續", "略過"],
         controlLesson:["控制中心", "按住主畫面按鈕來打開控制中心。"],
         switchLesson:["App 切換器", "按兩下主畫面按鈕來切換 App。"],
-        learnMore:["進一步瞭解", "你可以在「設定」>「遙控器」中自訂遙控器。\n如需更多資訊，請前往 github.com/myhades/tvos-suite。"]
+        learnMore:["進一步瞭解", "你可以在「設定」>「遙控器與裝置」中自訂遙控器。\n如需更多資訊，請前往 github.com/myhades/tvos-suite。"]
     },
     de: {
         chooser:["Nicht mit „Home Chooser“ kompatibel", "Du kannst den Home-Bildschirm von tvOS Suite weiterhin verwenden. Entferne Home Chooser, um die Kurzbefehle der Fernbedienung, das Kontrollzentrum und den App-Umschalter zu verwenden.", "Trotzdem fortfahren"],
@@ -175,7 +175,7 @@ var copy = {
         remote:["LG Magic Remote", "Erfahre, wie du mit der LG Magic Remote das Kontrollzentrum und den App-Umschalter öffnest.", "Weiter", "Überspringen"],
         controlLesson:["Kontrollzentrum", "Halte die Home-Taste gedrückt, um das Kontrollzentrum zu öffnen."],
         switchLesson:["App-Umschalter", "Drücke zweimal die Home-Taste, um zwischen Apps zu wechseln."],
-        learnMore:["Weitere Informationen", "Passe deine Fernbedienung unter „Einstellungen“ > „Fernbedienung“ an. Weitere Informationen findest du unter github.com/myhades/tvos-suite."]
+        learnMore:["Weitere Informationen", "Passe deine Fernbedienung unter „Einstellungen“ > „Fernbedienung und Geräte“ an. Weitere Informationen findest du unter github.com/myhades/tvos-suite."]
     }
 }
 

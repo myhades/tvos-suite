@@ -6,6 +6,7 @@ Item {
     id: remote
     visible: false
     signal changed()
+    signal saveFailed()
     signal gesture(string button, string kind)
     property var remoteButtons: Store.get('remoteButtons',{}) || ({})
     readonly property var remoteActions: ['none','home','recents','center','quick','settings']
@@ -18,7 +19,8 @@ Item {
     function configureButton(button,field,value) {
         var next=Object.assign({},remoteButtons), item=remoteButton(button);
         item[field]=value; next[button]=item;
-        Store.set('remoteButtons',next); remoteButtons=next; changed();
+        if (!Store.set('remoteButtons',next)) { saveFailed(); return; }
+        remoteButtons=next; changed();
     }
     function remoteActionLabel(action) {
         return Ui.text(({none:'No Action',home:'Go to Home Screen',recents:'Open App Switcher',center:'Open Control Center',quick:'Open Quick Settings',settings:'Open System Settings'})[action]);

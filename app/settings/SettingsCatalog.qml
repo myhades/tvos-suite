@@ -265,32 +265,47 @@ QtObject {
         }
         if (id==='saver' || id.indexOf('saver:')===0) return saverPage(id);
         if (id==='remote') {
-            var hints=['Siri Remote','LG Magic Remote'];
-            var remoteHint=host.prefs.buttonHint || 'LG Magic Remote';
-            var allowed=host.remoteAvailable;
-            var mappings=[{group:Ui.text('Appearance'),label:Ui.text('Button Hint'),value:remoteHint,
-                choices:allowed ? hints : null,current:remoteHint,format:function(v){return v;},
-                act:function(){host.requireDefaultHome();},
-                choose:function(v){if (host.requireDefaultHome()) host.setPref('buttonHint',v);}}];
-            mappings.push({label:Ui.text('Replace Volume Slider'),value:host.onOff(allowed && host.prefs.replaceVolumeSlider!==false),
-                act:function(){if (!host.requireDefaultHome()) return;host.setPref('replaceVolumeSlider',host.prefs.replaceVolumeSlider===false);host.refreshSettings();}});
-            mappings.push({label:Ui.text('Disable Pointer'),value:host.onOff(allowed && host.prefs.disablePointer===true),
-                note:Ui.text('Shaking the LG Magic Remote or scrolling the wheel won’t show the pointer.'),
-                act:function(){if (!host.requireDefaultHome()) return;host.setPref('disablePointer',host.prefs.disablePointer!==true);host.refreshSettings();}});
+            var mappings=[];
+            if (host.supports('remote') || host.homeChooserInstalled) {
+                var allowed=host.remoteAvailable;
+                var hints=['Siri Remote','LG Magic Remote'];
+                var remoteHint=host.prefs.buttonHint || 'LG Magic Remote';
+                mappings.push({group:Ui.text('Remote'),label:Ui.text('Button Hint'),value:remoteHint,
+                    choices:allowed ? hints : null,current:remoteHint,format:function(v){return v;},
+                    act:function(){host.requireDefaultHome();},
+                    choose:function(v){if (host.requireDefaultHome()) host.setPref('buttonHint',v);}});
+                mappings.push({label:Ui.text('Replace Volume Slider'),value:host.onOff(allowed && host.prefs.replaceVolumeSlider!==false),
+                    act:function(){if (!host.requireDefaultHome()) return;host.setPref('replaceVolumeSlider',host.prefs.replaceVolumeSlider===false);host.refreshSettings();}});
+                mappings.push({label:Ui.text('Disable Pointer'),value:host.onOff(allowed && host.prefs.disablePointer===true),
+                    note:Ui.text('Shaking the LG Magic Remote or scrolling the wheel won’t show the pointer.'),
+                    act:function(){if (!host.requireDefaultHome()) return;host.setPref('disablePointer',host.prefs.disablePointer!==true);host.refreshSettings();}});
+                mappings.forEach(function(row){row.restriction='launcher';});
+                mappings.push({label:Ui.text('Button Customizations'),page:'remote-buttons'});
+            }
+            if (host.onTv) host.sources.forEach(function(d,index) {
+                var pref = host.sourcePref(d.id), name = pref.name || d.label;
+                mappings.push({group:index===0 ? Ui.text('Input Sources') : '', label:name,
+                    value:host.sourceVisibilityLabel(pref.mode), page:'source:' + d.id, glyph:'tv',
+                    note:Ui.text(d.connected ? '“%1” is connected.' : '“%1” is disconnected.', name)});
+            });
+            return {title:Ui.text('Remote and Devices'),rows:mappings};
+        }
+        if (id==='remote-buttons') {
+            var buttons=[], enabled=host.remoteAvailable;
             ['home','settings'].forEach(function(button) {
                 var cfg=host.remote.remoteButton(button);
-                mappings.push({group:Ui.text(button==='home' ? 'Home Button' : 'Settings Button'),
-                    label:Ui.text('Customize Button'),value:host.onOff(allowed && cfg.enabled),
+                buttons.push({group:Ui.text(button==='home' ? 'Home Button' : 'Settings Button'),
+                    label:Ui.text('Customize Button'),value:host.onOff(enabled && cfg.enabled),
                     act:function(){if (host.requireDefaultHome()) host.remote.configureButton(button,'enabled',!cfg.enabled);}});
                 ['single','long','double'].forEach(function(key){
-                    mappings.push({label:Ui.text(({single:'Single Press',long:'Long Press',double:'Double Press'})[key]),
-                        hidden: !allowed || !cfg.enabled,
+                    buttons.push({label:Ui.text(({single:'Single Press',long:'Long Press',double:'Double Press'})[key]),
+                        hidden: !enabled || !cfg.enabled,
                         current:cfg[key],value:host.remote.remoteActionLabel(cfg[key]),choices:host.remote.remoteActions,
                         format:host.remote.remoteActionLabel,choose:function(v){if (host.requireDefaultHome()) host.remote.configureButton(button,key,v);}});
                 });
             });
-            mappings.forEach(function(row){row.restriction='launcher';});
-            return {title:Ui.text('Remote'),rows:mappings};
+            buttons.forEach(function(row){row.restriction='launcher';});
+            return {title:Ui.text('Button Customizations'),rows:buttons};
         }
         if (id==='network') return networkPage();
         if (id==='system') return systemPage();
@@ -307,8 +322,7 @@ QtObject {
             ];
             if (host.supports('airplay') || host.supports('companion'))
                 sections.push({ label: Ui.text('AirPlay and Home'), page: 'airplay-home' });
-            if (host.onTv) sections.push({ label: Ui.text('Input Sources'), glyph: 'tv', page: 'sources' });
-            if (host.supports('remote')) sections.push({ label: Ui.text('Remote'), page:'remote' });
+            if (host.onTv || host.supports('remote')) sections.push({ label: Ui.text('Remote and Devices'), page:'remote' });
             sections.push({ label: Ui.text('Accessibility'), page:'ax:main' });
             sections.push({ label: Ui.text('Apps'), page: 'apps', glyph: 'apps' });
             if (host.onTv) sections.push({ label: Ui.text('Network'), page:'network' });
@@ -355,7 +369,7 @@ QtObject {
             var device=host.deviceStatus, picker=id==='airplaySpeakers';
             var routes=(picker ? device.pickerRoutes : device.localRoutes).map(function(route) {
                 return {label:route.label, audioGlyph:device.outputGlyph(route.id), audioChoice:picker, audioRoute:picker ? route.id : "", audioDevice:device,
-                    checked:picker ? device.outputChecked(route.id) : !host.selectingAirPlay && route.id===device.activeOutput,
+                    checked:picker ? device.outputChecked(route.id) : device.localEnabled && route.id===device.activeOutput,
                     note:picker ? '' : Ui.text('Play audio through %1.',route.label),
                     busy:device.outputPending(route.id), act:function(){
                         if (picker) { device.chooseOutputId(route.id); return; }
@@ -373,10 +387,10 @@ QtObject {
             routes[0].group=Ui.text('Default Audio Output');
             if (!host.supports("airplay")) return {title:Ui.text('Audio Output'),rows:routes};
             var temporary=Ui.text('Choose speakers for temporary AirPlay playback.');
-            routes.push({label:'AirPlay',audioGlyph:'audio',checked:host.selectingAirPlay,note:temporary,
+            routes.push({label:'AirPlay',audioGlyph:'audio',checked:device.remoteOutputs.length>0,note:temporary,
                 act:host.selectAirPlayOutput});
             var selected=device.speakers.filter(function(r){return device.outputChecked(r.id);});
-            routes.push({label:Ui.text('Speakers'),page:'airplaySpeakers',hidden:!host.selectingAirPlay,
+            routes.push({label:Ui.text('Speakers'),page:'airplaySpeakers',hidden:!host.selectingAirPlay && !selected.length && !device.connectingOutputs.length,
                 value:selected.map(function(r){return r.label;}).join(', ') || Ui.text('Select'),note:temporary});
             return {title:Ui.text('Audio Output'),rows:routes};
         }
@@ -450,11 +464,6 @@ QtObject {
             { label: Ui.text('Restart Device'), act: host.restartDevice,
               busy: host.restartingDevice, readOnly: host.restartingDevice }
         ] };
-        if (id === 'sources') return { title: Ui.text('Input Sources'), rows: host.sources.map(function (d) {
-            var pref = host.sourcePref(d.id), name = pref.name || d.label;
-            return { label: name, value: host.sourceVisibilityLabel(pref.mode), page: 'source:' + d.id,
-                     glyph: 'tv', note: Ui.text(d.connected ? '“%1” is connected.' : '“%1” is disconnected.', name) };
-        }) };
         if (id.indexOf('source:') === 0) {
             var sourceId = id.slice(7), d = host.sources.filter(function (item) { return item.id === sourceId; })[0];
             if (!d) return { title: Ui.text('Input Sources'), rows: [] };
@@ -488,7 +497,7 @@ QtObject {
                   choices: ['System Settings', 'Quick Settings', 'Launcher Settings'], current: destination,
                   choiceNote: function (v) { return v === 'Launcher Settings' ? '' : launcherHint; },
                   choose: function (v) {
-                      host.setPref('settingsDestination', v);
+                      if (host.setPref('settingsDestination', v) === false) return;
                       if (destination === 'Launcher Settings' && v !== 'Launcher Settings')
                           dialog.alert(Ui.text('Launcher Settings'), launcherHint);
                   } }

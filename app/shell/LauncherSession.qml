@@ -943,9 +943,17 @@ Item {
             });
     }
     function setPref(name, value) {
-        if (prefs[name] === value) return;
+        if (prefs[name] === value) return true;
+        if (!prefs.save(name, value)) {
+            preferenceFailed();
+            return false;
+        }
         prefs[name] = value;
-        prefs.save(name, value);
+        return true;
+    }
+    function preferenceFailed() {
+        var dialog = profileSheet.item ? profileSheet.item.sheetDialog : confirmDialog;
+        dialog.alert(Ui.text("Settings"), Ui.text("The setting could not be saved."));
     }
     function onOff(on) { return Ui.text(on ? 'On' : 'Off'); }
 
@@ -1099,6 +1107,16 @@ Item {
                  !controlCenter.blocking && !recentTasks.visible && !appMotion.drawsCard &&
                  settingsView && !settingsView.currentPanel.pageId && !session.editing
         onTriggered: settingsView.prepareRoot(settingsPages.pageFor('top'))
+    }
+    Connections {
+        target: session.onTv ? session.luna : null
+        ignoreUnknownSignals: true
+        onEnteredStandby: session.endSettingsTask()
+    }
+    function endSettingsTask() {
+        if (settings.open) closeSettings(true);
+        handoff.settingsVisited = false;
+        settings.stack = [];
     }
     function openSettings() { openPage('top'); }
     function resumeLauncherSettings() { return HomeSettingsActions.resumeLauncherSettings(); }
@@ -1333,7 +1351,7 @@ Item {
     }
     function requireDefaultHome() { return NavigationActions.requireDefaultHome(); }
     onRemoteAvailableChanged: {
-        if (currentSettingsPage === "remote" || currentSettingsPage === "maintenance") refreshSettings();
+        if (currentSettingsPage === "remote" || currentSettingsPage === "remote-buttons" || currentSettingsPage === "maintenance") refreshSettings();
     }
     readonly property bool cameraPiPEnabled: remoteAvailable && buttonMap.remoteButton("home").enabled
     readonly property bool nativeCameraControls: onTv && !previewReturn && !!shellWindow
@@ -1373,6 +1391,7 @@ Item {
     RemoteInput {
         id: buttonMap
         onChanged: session.refreshSettings()
+        onSaveFailed: session.preferenceFailed()
         onGesture: session.previewGesture(button, kind)
     }
     function previewGesture(button,gesture) { return NavigationActions.previewGesture(button,gesture); }
@@ -1719,11 +1738,16 @@ Item {
     Timer {
         id: saveAdjustment
         interval: 320
-        onTriggered: session.prefs.save("accessibility", session.prefs.accessibility)
+        onTriggered: commit()
+        function commit() {
+            if (session.prefs.save("accessibility", session.prefs.accessibility)) return;
+            session.prefs.accessibility = Store.get("prefs", {}).accessibility || null;
+            session.preferenceFailed();
+        }
         function flush() {
             if (!running) return;
             stop();
-            session.prefs.save("accessibility", session.prefs.accessibility);
+            commit();
         }
     }
     Component.onDestruction: saveAdjustment.flush()

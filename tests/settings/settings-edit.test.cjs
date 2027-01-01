@@ -54,7 +54,13 @@ c.remoteAvailable=true;
 vm.runInContext(fn('remoteButton',fs.readFileSync(require('path').join(__dirname,'../../app/shell/RemoteInput.qml'),'utf8')),c);
 c.remoteButtons={};
 c.remoteActionLabel=v=>v;
-const remoteValues=()=>Array.from(c.pageFor('remote').rows.filter(r=>!r.hidden),r=>r.value);
+c.sources=[];
+assert.equal(c.pageFor('remote').title,'Remote and Devices');
+assert.equal(c.pageFor('remote').rows[0].group,'Remote');
+assert.deepEqual(Array.from(pages('remote')),['remote-buttons']);
+assert.equal(c.pageFor('remote-buttons').title,'Button Customizations');
+const remoteActions=()=>['remote','remote-buttons'].flatMap(id=>c.pageFor(id).rows.filter(r=>!r.hidden && !r.page));
+const remoteValues=()=>remoteActions().map(r=>r.value);
 assert.deepEqual(remoteValues(),['LG Magic Remote','On','Off','Off','Off']);
 c.remoteButtons.home={enabled:true};
 assert.equal(c.remoteButton('home').enabled,true);
@@ -64,7 +70,7 @@ c.remoteButtons.settings={enabled:true};
 let homeAlerts=0;
 c.requireDefaultHome=()=>{homeAlerts++;return false;};
 assert.deepEqual(remoteValues(),['LG Magic Remote','Off','Off','Off','Off']);
-for(const row of c.pageFor('remote').rows.filter(r=>!r.hidden)) row.act();
+for(const row of remoteActions()) row.act();
 assert.equal(homeAlerts,5);
 assert(c.prefs.disablePointer && c.remoteButtons.home.enabled && c.remoteButtons.settings.enabled);
 c.remoteAvailable=true;
@@ -75,7 +81,7 @@ c.openLegal=()=>{};
 const power=c.pageFor('top').rows.at(-1);
 assert.equal(power.label,'Power Off');
 assert(!power.page && !power.disclosure && power.act===c.requestStandby);
-assert.deepEqual(Array.from(pages('top')),['preferences','accounts','av','saver','airplay-home','sources','remote','ax:main','apps','network','system']);
+assert.deepEqual(Array.from(pages('top')),['preferences','accounts','av','saver','airplay-home','remote','ax:main','apps','network','system']);
 assert(c.pageFor('top').rows.every(r=>!r.note));
 c.profiles=[];
 const accounts=()=>c.pageFor('accounts').rows;
@@ -98,9 +104,10 @@ c.deviceStatus={activeOutput:'tv',outputs:[{id:'tv',label:'TV Speakers'},{id:'ar
 c.deviceStatus.localRoutes=c.deviceStatus.outputs;
 c.deviceStatus.speakers=[{id:'airplay_test',label:'Dining Room'}];
 c.deviceStatus.localEnabled=true;
+c.deviceStatus.remoteOutputs=[]; c.deviceStatus.connectingOutputs=[];
 c.deviceStatus.outputPending=()=>false;
 c.deviceStatus.pickerRoutes=[c.deviceStatus.outputs[0],...c.deviceStatus.speakers];
-c.deviceStatus.outputChecked=id=>id===c.deviceStatus.activeOutput;
+c.deviceStatus.outputChecked=id=>c.deviceStatus.localEnabled && id===c.deviceStatus.activeOutput || c.deviceStatus.remoteOutputs.includes(id);
 assert.equal(output.value(),'tv');
 Object.assign(c,{audioCheck:0,currentSettingsPage:'audioOutput',previewReturn:null,selectingAirPlay:false,
     maintenanceRequest:(action,params,done)=>done({component:null}),
@@ -114,7 +121,11 @@ assert.equal(c.audioWarning,'AirPlay Speakers Not Installed');
 assert(!c.selectingAirPlay && outputRows()[3].hidden);
 c.maintenanceRequest=(action,params,done)=>done({component:'installed'});
 outputRows()[2].act();
-assert(outputRows()[2].checked && !outputRows()[3].hidden);
+assert(!outputRows()[2].checked && !outputRows()[3].hidden);
+c.selectingAirPlay=false;
+c.deviceStatus.remoteOutputs=['airplay_test'];c.deviceStatus.localEnabled=false;
+assert(!outputRows()[0].checked && outputRows()[2].checked && !outputRows()[3].hidden);
+c.deviceStatus.remoteOutputs=[];c.deviceStatus.localEnabled=true;
 assert.equal(c.pageFor(outputRows()[3].page).rows[1].label,'Dining Room');
 assert.equal(output.value(),'tv');
 outputRows()[1].act();
@@ -173,6 +184,13 @@ const following=c.choicePage(c.pageFor('preferences').rows[5]).rows;
 assert(following[0].checked);assert.equal(following[1].label,'English');assert(!following[1].checked);
 c.sources=[{id:'hdmi',label:'HDMI 1'}];c.sourcePref=()=>({name:'Console'});
 c.changeSource=(id,key,value)=>{c.sourceChange=[id,key,value];};
+const sourceRow=()=>c.pageFor('remote').rows.find(r=>r.page==='source:hdmi');
+assert.equal(sourceRow().group,'Input Sources');
+assert(!sourceRow().restriction);
+const originalSupports=c.supports;
+c.supports=key=>key!=='remote';
+assert.deepEqual(Array.from(pages('remote')),['source:hdmi']);
+c.supports=originalSupports;
 const [visibility,rename,icon]=c.pageFor('source:hdmi').rows;
 const inputChoices=c.choicePage(icon).rows;
 assert(inputChoices[0].checked);
@@ -189,17 +207,91 @@ assert.equal(rename.input.title,'Rename Input');assert.equal(rename.input.text,'
 rename.input.save('');assert.deepEqual(c.sourceChange,['hdmi','name','']);
 const englishText=c.Ui.text;
 c.Ui.text=(key,name)=>c.Messages.format('zh-Hans',key,name);
-assert.equal(c.pageFor('sources').rows[0].note,'“Console”未连接。');
+assert.equal(sourceRow().note,'“Console”未连接。');
 for(const [mode,label] of [['Automatic','自动'],['On','显示'],['Off','隐藏']]){
     c.sourcePref=()=>({mode});
     const row=c.pageFor('source:hdmi').rows[0];
-    assert.equal(c.pageFor('sources').rows[0].value,label);assert.equal(row.value,label);
+    assert.equal(sourceRow().value,label);assert.equal(row.value,label);
     assert.equal(c.choicePage(row).rows.find(option=>option.checked).label,label);
 }
 c.sources[0].connected=true;c.sourcePref=()=>({});
-assert.equal(c.pageFor('sources').rows[0].note,'“HDMI 1”已连接。');
+assert.equal(sourceRow().note,'“HDMI 1”已连接。');
 c.Ui.text=englishText;
 const maintenanceSource=fs.readFileSync(require('path').join(__dirname,'../../app/settings/MaintenanceCatalog.qml'),'utf8');
+{
+    const store=qmlLibrary('data/Store.js');
+    const before={flag:false};
+    store.cache.prefs=before;
+    store.db={transaction(){throw Error('disk full');}};
+    const source=file=>fs.readFileSync(require('path').join(__dirname,'../../app',file),'utf8');
+    const prefs=vm.createContext({Store:store,flag:false});
+    vm.runInContext(fn('save',source('data/Preferences.qml')),prefs);
+    let failures=0;
+    const session=vm.createContext({prefs,preferenceFailed(){failures++;}});
+    vm.runInContext(fn('setPref',source('shell/LauncherSession.qml')),session);
+    assert.strictEqual(session.setPref('flag',true),false);
+    assert.equal(failures,1);
+    assert(!prefs.flag && !before.flag && store.cache.prefs===before);
+    store.db={transaction:write=>write({executeSql(){}})};
+    assert(session.setPref('flag',true) && prefs.flag && store.cache.prefs.flag);
+    const settings={open:false,stack:[{page:'top'},{page:'remote'},{protectedChoice:true}]};
+    const nav=vm.createContext({settings,maintenancePages:{lockSharing(){}}});
+    vm.runInContext(fn('leaveRestrictions',source('home/HomeSettingsActions.js')),nav);
+    nav.leaveRestrictions();
+    assert.equal(settings.stack.length,2);
+    settings.stack.push({protectedChoice:false});
+    nav.leaveRestrictions();
+    assert.equal(settings.stack.length,3);
+}
+{
+    let reply;
+    const page=vm.createContext({demo:false,device:{},host:{maintenanceRequest(a,d,cb){reply=cb;},onOff:c.onOff},
+        software:{row:()=>({})},Ui:{text:s=>s},job:'',serial:0,savingBeta:false,refresh(){}});
+    for(const n of ['loadInfo','pageFor','updates','toggleBeta']) vm.runInContext(fn(n,maintenanceSource),page);
+    page.loadInfo('updates');
+    assert(page.pageFor('updates').rows.every(r=>r.readOnly));
+    const stale=reply;
+    reply(null);
+    const retry=page.pageFor('updates').rows[0];
+    assert.equal(retry.label,'Try Again');
+    retry.act();
+    reply({automatic:true,beta:false});
+    stale({automatic:false,beta:true});
+    const rows=page.pageFor('updates').rows;
+    assert.equal(rows[1].value,'On');
+    assert.equal(rows[2].value,'Off');
+    assert(!rows[2].readOnly);
+}
+{
+    let restricted=true, active=false;
+    const host={currentSettingsPage:'maintenance',supports:()=>true,onOff:c.onOff,
+        access:{blocked:rule=>restricted && rule==='launcher'},
+        fileSharing(params,reply){
+            if('enabled' in params)active=params.enabled;
+            reply(active?{url:'http://example.test',code:'123456',remaining:60}:{});
+        }};
+    const page=vm.createContext({host,demo:true,Ui:{text:(s,v)=>s.replace('%1',v)},
+        chooserSelected:false,sharing:{},sharingUnlocked:false,sharingRequest:0,changingSharing:false,
+        sharingExpiry:{start(){},stop(){}},job:'',refresh(){}});
+    for(const n of ['maintenance','readSharing','selectSharing','lockSharing']) vm.runInContext(fn(n,maintenanceSource),page);
+    const row=()=>page.maintenance().rows[0];
+    assert.equal(page.maintenance().rows.find(r=>r.label==='Export Settings').restriction,'launcher');
+    assert.equal(row().restriction,'launcher');
+    row().act();
+    assert(active && row().note.includes('123456'));
+    page.lockSharing();
+    assert(!row().note.includes('123456') && !row().note.includes('http') && row().restriction==='launcher');
+    row().act();
+    assert(active && row().note.includes('123456') && !row().restriction);
+    row().act();
+    assert(!active && !page.sharingUnlocked);
+    restricted=false;
+    row().act();
+    page.lockSharing();
+    assert(row().note.includes('123456'));
+    row().act();
+    assert(!active);
+}
 let notice, noticeTitle;
 c.maintenance=vm.createContext({host:c,Ui:c.Ui,installedDemoVersion:'',demo:true,projectUrl:'github.com/myhades/tvos-suite',dialog:{alert:(title,body)=>{noticeTitle=title;notice=body;}}});
 for(const n of ['pageFor','about','build','version','info','size','showProject','showHelp','resetOptions']) vm.runInContext(fn(n,maintenanceSource),c.maintenance);

@@ -18,8 +18,6 @@ QtObject {
     property var sources: initial.sources
     property var storeIcons: initial.storeIcons
     property var layeredArtwork: initial.layeredArtwork
-    property var shelfCacheHours: initial.shelfCacheHours
-    property var shelfHint: initial.shelfHint
     property var tmdbOff: initial.tmdbOff
     property var homeEntityAppearance: initial.homeEntityAppearance
     property var buttonHint: initial.buttonHint
@@ -39,8 +37,8 @@ QtObject {
     property var saverAerialLastRotation: initial.saverAerialLastRotation
 
     function save(key, value) {
-        var document = Store.get("prefs", {}) || {};
+        var document = Object.assign({}, Store.get("prefs", {}) || {});
         document[key] = value;
-        Store.set("prefs", document);
+        return Store.set("prefs", document);
     }
 }

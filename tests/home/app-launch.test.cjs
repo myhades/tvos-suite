@@ -167,6 +167,24 @@ vm.runInContext(fs.readFileSync(require('path').join(__dirname,'../../app/data/C
     assert.deepEqual(Array.from(layout.apps,x=>x.id).filter(id=>id!==catalog.SETTINGS_ID),['b','folder','a','extra']);
     assert.equal(layout.apps[1].members.length,1);
 }
+{
+    const app = {id:'sample', name:'Sample', shelfIcon:'system.png'};
+    const art = {background:'sky.jpg'};
+    const opts = {customIcons:{sample:art},layers:{sample:{tile:'tile.png',planes:['plane.png'],mark:'brand.png'}}};
+    const backgroundOnly = catalog.withArt(app, {}, opts);
+    assert.equal(backgroundOnly.shelf,'sky.jpg');
+    assert(!backgroundOnly.brand && !backgroundOnly.shelfIcon);
+    assert.equal(backgroundOnly.tile,'tile.png');
+    art.icon='new.png';
+    const replaced = catalog.withArt(app, {}, opts);
+    assert.equal(replaced.icon,'new.png');
+    assert.equal(replaced.shelf,'sky.jpg');
+    assert(!replaced.planes && !replaced.tile);
+    art.iconStamp='123-4';
+    const refreshed=catalog.withArt(app, {}, opts);
+    assert.notEqual(refreshed.icon, replaced.icon);
+    assert.equal(refreshed.shelf, replaced.shelf);
+}
 const airplayInfo={title:'AirPlay',visible:false,systemApp:true,tileIcon:'appicons/airplay.png'};
 function airplayLayout(state, folders=[]) {
     return catalog.arrange({airplay:airplayInfo},state,[],{folders});

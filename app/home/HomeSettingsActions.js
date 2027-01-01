@@ -54,6 +54,8 @@ function quitApp(app) {
 
 function refreshSettings(direction) {
     var level = settings.stack[settings.stack.length - 1];
+    // A device response can arrive before Settings has ever been opened.
+    if (!level) return;
     if (direction && /^(about|maintenance|backups|airplay-home|speaker-component|updates)$/.test(level.page))
         maintenancePages.loadInfo(level.page);
     var pg;
@@ -132,9 +134,20 @@ function openSettingsSection(external, section) {
     refreshSettings(0);
 }
 
+function prepareSettingsTask(id) {
+    // Only a new task or an explicit section shortcut replaces the navigation stack.
+    if (id !== 'top' || !handoff.settingsVisited || !settings.stack.length) {
+        settingsView.reset(id);
+        settings.stack = [{ page: id, index: 0 }];
+    }
+    handoff.rememberSettings();
+    var page = settings.stack[settings.stack.length - 1].page;
+    if (/^(about|maintenance|backups|airplay-home|speaker-component|updates)$/.test(page)) maintenancePages.loadInfo(page);
+}
+
 function resumeLauncherSettings() {
     if (!settingsHost.ensure()) return;
-    handoff.rememberSettings();
+    prepareSettingsTask('top');
     settingsFade.animated = false;
     settings.open = true;
     carouselTimer.stop();
@@ -144,11 +157,8 @@ function resumeLauncherSettings() {
 
 function openPage(id,forceFree) {
     if (!settingsHost.ensure()) return;
-    handoff.rememberSettings();
+    prepareSettingsTask(id);
     if (!settings.open) navigationFeedback.applicationStep(true);
-    settingsView.reset(id);
-    settings.stack = [{ page: id, index: 0 }];
-    if (/^(about|maintenance|backups|airplay-home|speaker-component|updates)$/.test(id)) maintenancePages.loadInfo(id);
     var tile = launchTile(Cat.SETTINGS_ID);
     var bounds = forceFree ? null : launchBounds(tile);
     var entry = appById[Cat.SETTINGS_ID] || {id:Cat.SETTINGS_ID,name:Ui.text('Settings')};
@@ -162,7 +172,8 @@ function openPage(id,forceFree) {
 
 // Do not retain an authorized restrictions page in the Settings task.
 function leaveRestrictions() {
-    var at=settings.stack.findIndex(function(level){return level.page==="restrictions";});
+    maintenancePages.lockSharing();
+    var at=settings.stack.findIndex(function(level){return level.page==="restrictions" || level.protectedChoice;});
     if (at<=0) return;
     settings.stack=settings.stack.slice(0,at);
     if (settings.open) refreshSettings();
@@ -176,6 +187,8 @@ function closeSettings(instant) {
     var animates = !instant && appMotion.destination === settingsView &&
                    appMotion.returnHome();
     settingsFade.animated = !instant && !animates;
+    if (settings.stack.length)
+        settings.stack[settings.stack.length - 1].scrollOffset = settingsView.currentPanel.scrollDestination;
     settings.open = false;
     leaveRestrictions();
     render();
@@ -244,6 +257,7 @@ function activateRow(info,level) {
     else if (info.choices) {
         settings.stack = settings.stack.concat([{ page: 'choice:' + level.page + ':' + level.index,
             parentPage: level.page, parentIndex: level.index, choiceOrder: info.choices.slice(),
+            protectedChoice: !!info.restriction && access.blocked(info.restriction),
             index: Math.max(0, info.choices.indexOf(info.current)) }]);
         refreshSettings(1);
     }
