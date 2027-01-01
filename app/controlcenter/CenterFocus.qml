@@ -52,6 +52,6 @@ Item {
                  button.selected && !button.pressed && !button.center.restoringSourceShadow ? 1 : 0
         Behavior on opacity { enabled: !button.fixedFocus; NumberAnimation { duration: button.pressed ? 95 : 175; easing.type: Easing.InOutSine } }
         shapeW: button.width; shapeH: button.height
-        radius: button.radius; blur: 62; dy: 22.5; strength: .31
+        radius: button.radius; blur: 44; dy: 12; strength: .14
     }
 }

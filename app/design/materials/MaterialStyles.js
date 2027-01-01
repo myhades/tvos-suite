@@ -56,7 +56,13 @@ var remoteTouch = Object.assign({}, control, {
 });
 // Same optical edge as the power tile. The setup recording transmits more
 // of the mountain than a standard dark glass panel.
-var setup = Object.assign({}, control, {blur: .88, tone: Qt.vector3d(.75,1.24,.010)});
+// Retail 27.3.1, matched to the same Himalayan Peaks frame. The
+// selected capsule keeps a small amount of the panel's colour.
+var setup = Object.assign({}, control, {
+    blur: 1.18, tone: Qt.vector3d(.77,1.256,.008),
+    buttonTone: Qt.vector3d(.903,1.174,.096),
+    focusTone: Qt.vector3d(.156,.28,.856)
+});
 var headerDisc = {rimGain: 0.84, directionPower: 3.2, falloff: 1.2};
 
 var folderBackdrop = {spread: 1.06, contrast: 0.56, lift: 0.188, chroma: 0.78};
@@ -72,6 +78,6 @@ var folder = {tileLift: 0.13, focusLift: 0.12, tileOpacity: 0.89, panelTone: 0.2
 var folderTitle = {tone: 0.18, focusGain: 0.75, opacity: 0.75, focusOpacityGain: 0.22};
 var editorFill = {light: Qt.rgba(1, 1, 1, 0.38), dark: Qt.rgba(0, 0, 0, 0.30)};
 // tvOS 26 Beta 3, 04:50.62. Dark screen ~16/255, track ~38, fill ~183.
-var volume = {blurScale: .45, tone: Qt.vector3d(.49, 1.22, .112), fillLift: .68, trackLift: .13, rim: .25,
-              refraction: 1.39, bevel: .46};
+var volume = {blurSigma: 10.55, tone: Qt.vector3d(.49, 1.22, .112), fillLift: .68, trackLift: .34, rim: .25,
+              refraction: 1.22, bevel: .53};
 var switcher = {light: "#49474a", dark: "#212123", wallpaperMix: 0.026, cardEdge: 4, edgeOpacity: 0.23};

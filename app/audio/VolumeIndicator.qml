@@ -39,18 +39,34 @@ Item {
     property real slideStart: expandedWidth + rightInset
     property real slideEnd: expandedWidth + rightInset
     readonly property real slideTime: slide.duration > 0 ? slide.elapsed / slide.duration : 1
-    readonly property real slideProgress: slideEnd === 0 ? Curves.progressAt(entryTiming, slideTime) : slideTime * slideTime
+    readonly property real slideProgress: slideEnd === 0 ? Curves.progressAt(entryTiming, slideTime)
+                                         : compact ? Curves.progressAt(exitTiming, slideTime) : slideTime * slideTime
     readonly property real slideOffset: slideStart + (slideEnd - slideStart) * slideProgress
     property real scaleStart: .96
     readonly property real sizeProgress: slideEnd===0 ? 1-Math.pow(1-slideTime,2.4) : slideTime*slideTime
-    readonly property real barScale: scaleStart + ((slideEnd===0 ? 1 : .96)-scaleStart)*sizeProgress
+    readonly property real barScale: scaleStart + ((slideEnd===0 || compact ? 1 : .96)-scaleStart)*sizeProgress
     readonly property bool drawing: shown || slide.running
-    // Right-edge travel from the first visible frame, with camera zoom removed.
+    // Retail 27.3.1, take 12. Normalize travel to the HUD plus its gutter.
     readonly property var entryTiming: Curves.fromPoints([
-        [0,0], [33,0.106], [67,0.303], [100,0.462], [133,0.606],
-        [167,0.720], [200,0.795], [233,0.864], [267,0.909],
-        [300,0.939], [333,0.962], [367,0.977], [400,0.985], [467,0.992], [500,1]
+        [0,0], [33,.108], [67,.235], [100,.403], [133,.538],
+        [167,.657], [200,.75], [233,.815], [267,.871],
+        [300,.915], [333,.94], [367,.958], [400,.976], [467,.992], [500,1]
     ])
+    readonly property var exitTiming: Curves.fromPoints([
+        [0,0],[33,.07],[50,.16],[83,.41],[116,.69],[150,.94],[167,1]
+    ])
+    // Take 10. Only the pressed end stretches (18–19 of 460 px).
+    readonly property var limitTiming: Curves.fromPoints([
+        [0,0],[33,.48],[67,.88],[90,1],[117,.98],[167,.70],
+        [217,.43],[267,.25],[333,.12],[400,.04],[500,0]
+    ])
+    MotionClock {
+        id: limit
+        property int end: 0
+        property real initial: 0
+        readonly property real amount: running ? Curves.progressAt(hud.limitTiming, elapsed / duration) : 0
+        readonly property real stretch: running && elapsed < 90 ? initial + (1-initial)*amount : amount
+    }
     readonly property var shrinkTiming: Curves.fromPoints([
         [0,0], [33,0.155], [67,0.343], [100,0.508], [133,0.641], [167,0.751],
         [200,0.829], [233,0.884], [267,0.917], [300,0.950], [367,0.983], [500,1]
@@ -61,6 +77,7 @@ Item {
     readonly property real expandedHeight: 312
     readonly property real compactWidth: 17
     readonly property real barWidth: expandedWidth + (compactWidth - expandedWidth) * narrow
+                                     - compactWidth * .1 * limit.stretch
     readonly property real rightInset: 22
 
     readonly property real displayedLevel: fillMotion.value
@@ -108,6 +125,7 @@ Item {
     }
     // A receiver may acknowledge a relative command without reporting a level.
     function confirmLevel(value, silenced) {
+        if (limit.running && (silenced || value !== (limit.end > 0 ? 1 : 0))) limit.stop()
         var unknown = level < 0
         if (isFinite(value) && value >= 0) level = Math.min(1, value)
         muted = silenced
@@ -120,6 +138,15 @@ Item {
     function step(value, delta, receiver, silenced, pending) {
         var hidden = !drawing;
         var opening = !shown;
+        // A key at an already confirmed limit, never an unsolicited report
+        // or a pending CEC command. Keep repeated presses continuous.
+        var push = !opening && !pending && !muted && !silenced && receiver === cec
+                   && value === level && ((delta > 0 && value === 1) || (delta < 0 && value === 0));
+        if (push) {
+            limit.initial = limit.stretch;
+            limit.end = delta > 0 ? 1 : -1;
+            limit.play(limitTiming.duration);
+        } else limit.stop();
         if (hidden) {
             shrink.stop();
             compact = false;
@@ -153,7 +180,7 @@ Item {
         slideStart = slideOffset;
         slideEnd = barWidth + rightInset;
         // The narrow edge travels ~4, 16 and 37 design pixels in 33, 67 and 100 ms.
-        slide.play(Math.round(Math.sqrt(Math.max(0, slideEnd - slideStart) / 0.00365)));
+        slide.play(compact ? exitTiming.duration : Math.round(Math.sqrt(Math.max(0, slideEnd - slideStart) / 0.00365)));
         shown = false;
     }
     MotionClock { id: slide }
@@ -172,9 +199,10 @@ Item {
 
     Item {
         id: bar
-        width: hud.barWidth * hud.barScale; height: hud.expandedHeight * hud.barScale
+        readonly property real extra: hud.expandedHeight * .04 * limit.stretch
+        width: hud.barWidth * hud.barScale; height: hud.expandedHeight * hud.barScale + extra
         x: hud.width - width - hud.rightInset + hud.slideOffset
-        anchors.verticalCenter: parent.verticalCenter
+        y: (hud.height - height - limit.end * extra) / 2
 
         ShaderEffect {
             id: material
@@ -182,7 +210,8 @@ Item {
             property size px: Qt.size(width, height)
             // Keep the crop stationary through entry and compacting. A
             // changing texture allocation also shifts the subpixel sample grid.
-            readonly property real bleed: 10
+            readonly property int blurRadius: 26
+            readonly property real bleed: Math.ceil(hud.expandedHeight * .04) + blurRadius
             readonly property size extent: Qt.size(hud.expandedWidth + hud.rightInset + bleed,
                                                    hud.expandedHeight + 2 * bleed)
             readonly property vector2d origin: Qt.vector2d(bar.x - backdrop.captureRect.x,
@@ -190,11 +219,15 @@ Item {
             readonly property real rim: Styles.volume.rim
             readonly property real refraction: Styles.volume.refraction
             readonly property real bevel: Styles.volume.bevel
-            readonly property real spread: Styles.volume.blurScale
+            // Contiguous bilinear pairs. Spacing out the old 14 px kernel
+            // aliases fine detail, especially at the refracted edge.
+            readonly property string blurKernel: Blur.buildKernel(blurRadius, Styles.volume.blurSigma)
             readonly property vector3d tone: Styles.volume.tone
             readonly property real trackLift: Styles.volume.trackLift
             readonly property real fillLift: Styles.volume.fillLift
             property variant source: filtered
+            property variant glyphMask: symbolTexture
+            property real glyphAspect: symbol.width / symbol.height
             property bool hasScene: !!hud.sceneSource
             property real fill: hud.displayedLevel
             property real narrow: hud.narrow
@@ -210,7 +243,7 @@ Item {
                 fullWidth: true
                 captureRect: Qt.rect(hud.width - material.extent.width, (hud.height-material.extent.height)/2,
                                      material.extent.width, material.extent.height)
-                blurScale: material.spread
+                kernel: material.blurKernel
             }
             // Complete the vertical filter before refraction. This keeps the
             // rim, highlight and reflection on the same antialiased texture.
@@ -225,12 +258,12 @@ Item {
                 visible: false
                 width: material.extent.width; height: material.extent.height
                 property variant source: backdrop
-                property real texel: material.spread / height
+                property real texel: 1 / height
                 fragmentShader: "varying highp vec2 qt_TexCoord0;
                     uniform sampler2D source;
                     uniform highp float texel;
                     uniform lowp float qt_Opacity;
-                    " + Blur.shader + "
+                    " + material.blurKernel + "
                     void main() {
                         gl_FragColor = vec4(blurMenu(qt_TexCoord0, vec2(0.,texel)), 1.) * qt_Opacity;
                     }"
@@ -238,6 +271,8 @@ Item {
             fragmentShader: "
                 varying highp vec2 qt_TexCoord0;
                 uniform sampler2D source;
+                uniform sampler2D glyphMask;
+                uniform highp float glyphAspect;
                 uniform highp vec2 px;
                 uniform highp vec2 extent;
                 uniform highp vec2 origin;
@@ -262,6 +297,10 @@ Item {
                     highp vec2 delta = p - 0.5 * px;
                     highp float radius = 0.5 * px.x;
                     highp vec2 q = abs(delta) - 0.5 * px + radius;
+                    // Ease the broad cap into the straight sides without a hard tangent.
+                    highp float shoulderSpan = radius * .85;
+                    highp float blend = max(0., shoulderSpan - abs(q.y));
+                    q.y = max(q.y,0.) + .25*blend*blend/shoulderSpan;
                     highp float depth = -roundDistance(q, radius);
                     lowp float alpha = clamp(depth + 0.5, 0.0, 1.0) * qt_Opacity;
                     if (alpha <= 0.0) { gl_FragColor = vec4(0.0); return; }
@@ -301,8 +340,18 @@ Item {
                     // Preserve dark tracks and let brighter artwork through both widths.
                     mediump vec3 emptyTrack = body*(1.0-.09*light);
                     // Lift neutral highlights without washing out saturated artwork or the fill.
-                    emptyTrack += trackLift * smoothstep(.34,.83,panelLuma(art)) * (1.-chroma);
+                    emptyTrack += trackLift * smoothstep(.20,.80,panelLuma(art)) * (1.-chroma);
                     emptyTrack = mix(emptyTrack, vec3(1.), .044*chroma);
+                    // The dark blue Retail backdrop transmits through both halves.
+                    // Bound the lift on saturated covers and leave neutrals alone.
+                    mediump float tint = min(chroma,.10);
+                    mediump float dark = 1.-smoothstep(.20,.55,panelLuma(art));
+                    mediump vec3 hue = (art-panelLuma(art)) * (tint/max(chroma,.001));
+                    emptyTrack += .26*tint*dark;
+                    // Bright tinted glass preserves the backdrop hue without
+                    // the white lift used for neutral highlights.
+                    mediump float pastel = smoothstep(.55,.78,panelLuma(art))*smoothstep(.02,.15,chroma);
+                    emptyTrack += pastel*(.22*hue-.047);
                     mediump vec3 track = emptyTrack;
                     track += (1.0-track)*glint*.57;
                     // Soft top arc, a stronger vertical reflection on the right,
@@ -315,12 +364,11 @@ Item {
                     // Peak at the right tangent, then fall back to a quieter rail.
                     highp float tangent = (p.y-radius)/radius;
                     highp float hotspot = exp(-8.0*tangent*tangent);
-                    mediump float strength = .15*top + side*side*side*(.29+.405*hotspot-.02*qt_TexCoord0.y);
+                    mediump float strength = .15*top + side*side*side*(.29+.405*hotspot-.02*qt_TexCoord0.y)*(1.-smoothstep(.0,.08,tint));
                     track += rim*(.8*lip+.2*shoulder)*strength*(1.-track);
                     track += .055*side*side*lip*(reflection-panelLuma(reflection));
                     track += (1.-side)*shoulder*(edgeArt-panelLuma(edgeArt))*.42;
-                    track += (1.-side)*lip*.20*edgeArt;
-                    track += (1.-side)*.31*max(0.,1.-d)*edgeArt;
+                    track += (1.-side)*(.20*lip+.31*max(0.,1.-d))*edgeArt*(1.-pastel);
                     // Once narrow, the empty track has no lit vertical rail.
                     // A soft reflection follows the cap, strongest just left of centre.
                     highp float slim = smoothstep(.40,1.0,narrow);
@@ -330,12 +378,20 @@ Item {
                     slimTrack += (1.-slimTrack)*(.10*cap + .004*lip);
                     track = mix(track,slimTrack,slim);
                     highp float amount = smoothstep(-0.5, 0.5, p.y - (1.0 - fill) * px.y);
-                    mediump vec3 filled = vec3(fillLift) + .25*clamp(body,0.,1.) + .08*light;
+                    mediump vec3 filled = vec3(fillLift) + .25*clamp(body,0.,1.) + .18*smoothstep(.15,.66,panelLuma(art));
                     // Colored light still transmits through the pale fill at the waterline.
                     filled += .12*max(art-panelLuma(art)*.55, vec3(0.))*smoothstep(.15,.55,length(art-panelLuma(art)));
+                    filled += (.87*tint + 1.05*hue) * (1.-smoothstep(.10,.40,chroma));
+                    // Allow highlight headroom under the translucent glyph.
+                    filled = mix(filled,vec3(1.16),smoothstep(.60,.78,panelLuma(art)));
+                    // Quiet side rails over a uniform dark background, retaining
+                    // the folded highlight wherever artwork crosses the lens.
+                    mediump float quiet = abs(n.x) * (1.-smoothstep(.01,.12,length(edgeArt-art)))
+                                          * (1.-smoothstep(.12,.32,panelLuma(art)));
+                    track = mix(track, emptyTrack, quiet);
                     highp float rails = exp(-.62*(depth-1.25)*(depth-1.25))*abs(n.x);
-                    filled += mix(.18*lip*side, (.145+.017*n.x)*rails, slim)*(1.0-filled);
-                    filled += .085*exp(-1.4*(depth-2.25)*(depth-2.25))*(.4+.6*side);
+                    filled += mix(.18*lip*side, (.145+.017*n.x)*rails, slim)*(1.0-filled)*(1.-quiet);
+                    filled += .085*exp(-1.4*(depth-2.25)*(depth-2.25))*(.4+.6*side)*(1.-quiet);
                     filled = mix(filled, track, .55*shadeAmount);
                     mediump vec3 lit = mix(track,filled,amount);
                     highp float y = direction > 0.0 ? 1.0-qt_TexCoord0.y : qt_TexCoord0.y;
@@ -354,21 +410,44 @@ Item {
                     // Outline the entire capsule after compositing the track, fill and CEC pulse.
                     highp float seam = exp(-1.55*(depth-.76)*(depth-.76));
                     highp float roll = 1.-smoothstep(.0, min(radius*.65,6.), depth);
-                    lit *= 1.-.115*seam-.055*roll;
+                    lit *= 1.-(.115*seam+.055*roll)*(1.-quiet)*(1.-light);
+                    // Directional reflections on the caps, not vertical white rails.
+                    highp float capLight = max(0.,dot(n,vec2(-.12,-.993)));
+                    highp float footLight = max(n.y,0.);
+                    mediump vec3 reflected = max(vec3(0.), 1.8*tint + 2.9*hue)*dark;
+                    highp float capWeight = capLight*capLight*capLight*capLight;
+                    lit += (reflected + .32*tint + .18*smoothstep(.20,.55,panelLuma(art))) * max(0.,1.12-.43*d)
+                           * capWeight * (1.-amount);
+                    lit += (reflected*.40 + .11*seam + .045*roll)
+                           * (1.-smoothstep(.6,2.1,d)) * footLight*footLight * amount;
+                    // Retail, 10–20% AirPlay output. The same dark symbol covers
+                    // both halves. Composite before clipping the bright fill.
+                    highp vec2 iconUV = (p - vec2(radius, px.y-radius*.99))
+                        / (px.x * (27./78.) * vec2(glyphAspect,1.)) + .5;
+                    if (narrow < 1. && all(lessThan(abs(iconUV-.5),vec2(.5)))) {
+                        mediump float mask = texture2D(glyphMask,iconUV,-.8).a * (1.-narrow);
+                        lit *= 1.-.65*mask;
+                    }
                     gl_FragColor = ditherSdr(vec4(clamp(lit, 0.0, 1.0) * alpha, alpha));
                 }"
         }
+        ShaderEffectSource {
+            id: symbolTexture
+            visible: false
+            smooth: true
+            mipmap: true
+            textureSize: Qt.size(symbol.width * 3, symbol.height * 3)
+            sourceItem: hud.drawing && hud.narrow < 1 ? symbol : null
+        }
         SymbolIcon {
+            id: symbol
+            visible: false
             // The speaker occupies 20 x 27. Use the same optical height
             // for the TV + speaker and cap the wider Bluetooth silhouette.
             width: glyph === "bluetooth-speaker" ? 40 : 36
             height: 27
             weight: "semibold"
-            mipBias: -.45
-            anchors.centerIn: parent
-            anchors.verticalCenterOffset: (parent.height - parent.width) / 2
-            scale: parent.width / 78
-            opacity: 1 - hud.narrow
+            mipBias: glyph === "speaker" ? -.65 : -.45
             readonly property bool combo: !hud.muted && (hud.outputGlyph==="tvPod" || hud.outputGlyph==="tvMini")
             glyph: hud.muted ? "volume-muted" : combo ? "" : hud.outputGlyph
             Loader {
@@ -380,7 +459,7 @@ Item {
                     ink: parent.tint
                 }
             }
-            ink: !hud.muted && hud.displayedLevel > .18 ? "#484848" : "#fafafa"
+            ink: "white"
         }
     }
 }

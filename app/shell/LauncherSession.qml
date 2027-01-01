@@ -527,6 +527,8 @@ Item {
     // Keep the live Home behind the fading picker in the same HUD sample.
     // The picker itself still blurs only Home, never its own output.
     Item {
+        // Keep transition cards and the switcher inside the sampled scene,
+        // but the HUD and Control Center outside it.
         id: homeStage
         anchors.fill: parent
         z: session.pickerOpen ? 5000 : 0
@@ -550,7 +552,7 @@ Item {
                                             (recentTasks.destination.image || '') : appMotion.recentImage
     function interruptLaunchCover() { appMotion.cancel(); }
     function checkUnmappedLaunch() { appMotion.checkUnmappedLaunch(); }
-    readonly property Item previewScene: away && appMotion.drawsCard ? appMotion : underlying
+    readonly property alias previewScene: homeStage
     property var previewReturn: null
     readonly property bool externalCover: appMotion.covered
     function launchTile(id) { return LaunchActions.launchTile(id); }
@@ -593,12 +595,13 @@ Item {
             // During the reveal only the glass needs a steady sample. The
             // actual Home scene, tile focus and avatar keep animating.
             holdSample: localOverlay.sampling && !session.previewReturn && !settings.open &&
+                        !recentTasks.visible && !appMotion.drawsCard && !session.pickerOpen &&
                         !!backdrop && !backdrop.turning && arrival.finished && !appMotion.moving && !appMenu.visible &&
                         !session.gridProgress && session.mode === "home" && !session.editing &&
                         // Leave the sample live if the focused tile can overlap the glass.
                         session.marginX + (session.selected + 1) * (session.tileW + session.gap) <= Region.field.x &&
                         controlCenter.opened && session.centerShade < 1
-            scene: !localOverlay.sampling ? null : holdSample ? underlying.scene : underlying
+            scene: !localOverlay.sampling ? null : holdSample ? underlying.scene : homeStage
             fieldColumns: session.previewReturn && session.shellWindow ? session.shellWindow.sampleColumns : Region.columns
             sampleInterval: session.previewReturn && session.shellWindow ? Math.round(1000 / session.shellWindow.sampleHz) : 0
         }
@@ -1409,7 +1412,7 @@ Item {
     function presentCameraRecents(origin) { return NavigationActions.presentCameraRecents(origin); }
     function recentCoverReleased() { handoff.recentCoverReleased(); }
     Loader {
-        id: recentTasks; anchors.fill: parent; z:95
+        id: recentTasks; parent: homeStage; anchors.fill: parent; z:95
         asynchronous: true
         active: session.preload || !asynchronous
         source: "RecentTasks.qml"

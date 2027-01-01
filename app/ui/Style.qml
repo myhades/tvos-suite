@@ -61,8 +61,8 @@ QtObject {
     function pageHint(text) { return settingsCjk(text) ? settingsCjkHint : settingsHint }
 
     // Control Center's compact grid is distinct from its expanded lists.
-    readonly property font centerGrid: face(23, Font.DemiBold, .15)
-    readonly property font centerList: face(24 + compactStep, Font.Medium)
+    readonly property font centerGrid: face(23, Font.Medium, .15)
+    readonly property font centerList: face(25 + compactStep, Font.Medium)
     readonly property font centerRoute: face(26 + compactStep, Font.Medium)
     readonly property font centerDescription: face(26, Font.Medium)
     readonly property font centerAction: face(30 + compactStep, Font.Medium)

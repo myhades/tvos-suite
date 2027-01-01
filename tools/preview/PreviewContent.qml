@@ -10,7 +10,7 @@ import "../../app/data/HomeAppearance.js" as HomeAppearance
 // Home and setup share the desktop service stubs and scripted input.
 FocusScope {
     id: win
-    CustomIcons { id: previewIcons; folder: Qt.resolvedUrl('../../.preview/custom/icons/') }
+    CustomIcons { id: previewIcons; folder: String(Ui.customFolder) + "apps/" }
     readonly property var setup: setupLoader.item
     readonly property bool setupPreview: Qt.application.arguments.indexOf("--oobe") >= 0
     property bool settingUp: setupPreview
@@ -274,11 +274,21 @@ FocusScope {
         sourceComponent: Component {
             LauncherSession {
                 id: launcher
+                property var sharedShelf: win.snapshot && win.snapshot.shelfOverrides || {}
+                Connections {
+                    target: previewHost
+                    onShared: {
+                        if (topic === "apps") launcher.sharedShelf = payload;
+                        if (topic === "icons") launcher.receiveInventory(payload.installed);
+                        launcher.sharedChange(topic);
+                    }
+                }
                 holdArrival:win.settingUp
                 shellWindow: previewShell.item
                 floatingHudHost: shellWindow && shellWindow.passiveActive ? shellWindow.controls : passiveHud
                 floatingHudPending: shellWindow && shellWindow.samplePending
-                floatingHudScene: shellWindow ? shellWindow.liveScene : null
+                // The simulated app is in this window until its sampled feed is ready.
+                floatingHudScene: shellWindow && shellWindow.liveScene ? shellWindow.liveScene : previewScene
                 Item { id: passiveHud; anchors.fill: parent; z:105 }
                 Loader {
                     id: previewShell; anchors.fill: parent; z:112
@@ -302,6 +312,7 @@ FocusScope {
                     automatic:!!(win.setupChoices && win.setupChoices.automatic)
                     useHome:(!win.setupChoices || win.setupChoices.useHome !== false) &&
                             Qt.application.arguments.indexOf("--system-home") < 0
+                    backups: function() { return previewHost.backups(); }
                     readIcons: win.snapshot ? function() { return previewHost.readIcons(); } : null
                     cameraImage: win.snapshot && win.snapshot.doorbellImage || ""
                     cameras: win.sampleCameras(win.manyCameras ? Math.max(0,9-launcher.companionCameras.length) : 1)
@@ -329,7 +340,7 @@ FocusScope {
                 installed: win.snapshot ? win.snapshot.installed : null
                 shelfPlayer: typeof previewShelfCache !== 'undefined' ? Qt.resolvedUrl('PreviewShelf.qml') : ''
                 shelfOverrides: Object.assign({}, typeof previewShelfCache !== 'undefined' ? previewShelfCache.feeds : {},
-                                              win.snapshot && win.snapshot.shelfOverrides || {})
+                                              launcher.sharedShelf)
                 shelfFeedFile: win.snapshot && win.snapshot.shelfFeedFile || ''
                 aerialPlayer: win.snapshot && Qt.platform.os==='windows' ? Qt.resolvedUrl('PreviewAerial.qml') : Qt.resolvedUrl('../../app/screensaver/aerials/AerialPlayer.qml')
                 snoopyPlayer: Qt.resolvedUrl('PreviewAerial.qml')
@@ -401,7 +412,7 @@ FocusScope {
         }
     }
     Component.onCompleted: {
-        Ui.profileFolder = Qt.resolvedUrl("../../.preview/custom/profiles/")
+        Ui.customFolder = previewCustomFolder
         if (snapshot) {
             Cat.DATA_DIR = snapshot.dataPath;
             Cat.INPUT_ICON_DIR = snapshot.dataPath + '/lg-inputs/light';

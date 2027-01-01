@@ -9,8 +9,8 @@ ShaderEffect {
     property Item surface
     property real emphasis: 0
     readonly property variant source: surface
-    readonly property vector3d tone: Styles.button.glassTone
-    readonly property color selected: Styles.button.focus
+    property vector3d tone: Styles.button.glassTone
+    property vector3d focusTone: Qt.vector3d(0,0,1)
     readonly property size extent: Qt.size(width,height)
     readonly property rect area: {
         if (!visible || !surface || !surface.width || !surface.height) return Qt.rect(0,0,1,1);
@@ -31,7 +31,7 @@ ShaderEffect {
         uniform highp vec4 area;
         uniform highp vec2 extent;
         uniform mediump vec3 tone;
-        uniform lowp vec4 selected;
+        uniform mediump vec3 focusTone;
         uniform lowp float emphasis;
         uniform lowp float qt_Opacity;
         " + Lighting.panelTone + "
@@ -40,8 +40,15 @@ ShaderEffect {
             highp float r = extent.y * .5;
             highp float d = length(vec2(max(0.,abs(p.x)-extent.x*.5+r),p.y))-r;
             lowp float a = clamp(.5-d,0.,1.) * qt_Opacity;
-            mediump vec3 ground = texture2D(source,area.xy+qt_TexCoord0*area.zw).rgb;
+            // Soften the broad cloud shapes on the already blurred panel.
+            highp vec2 uv = area.xy + qt_TexCoord0*area.zw;
+            highp vec2 stepUV = (1.-emphasis) * 27. * area.zw / extent;
+            highp vec2 across = vec2(stepUV.x,-stepUV.y);
+            mediump vec3 ground = texture2D(source,uv).rgb * .2
+                + (texture2D(source,uv+stepUV).rgb + texture2D(source,uv-stepUV).rgb
+                 + texture2D(source,uv+across).rgb + texture2D(source,uv-across).rgb) * .2;
             mediump vec3 idle = clamp(transmitPanel(ground,tone),0.,1.);
-            gl_FragColor = vec4(mix(idle,selected.rgb,emphasis)*a,a);
+            mediump vec3 focus = transmitPanel(ground,focusTone);
+            gl_FragColor = vec4(mix(idle,clamp(focus,0.,1.),emphasis)*a,a);
         }"
 }

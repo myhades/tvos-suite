@@ -51,6 +51,7 @@ Item {
     }
     SymbolIcon {
         id: originalMark
+        profile: "controls"
         anchors.centerIn:parent
         glyph: info.visible ? info.name : ''
         opacity:info.sourceInk; scale:1+info.p

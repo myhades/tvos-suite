@@ -22,7 +22,7 @@ Item {
     property alias previewFrames: appMotion.previewFrames
 
     AppTransition {
-        id: appMotion; parent: session; anchors.fill: parent; z: 72
+        id: appMotion; parent: desktop.parent; anchors.fill: parent; z: 72
         prepared: warmup.finished && session.preload
         scale: session.previewReturn && saver.external ? saver.backdropZoom : 1
         cover: session.launchCover

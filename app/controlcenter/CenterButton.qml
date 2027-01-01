@@ -61,13 +61,14 @@ CenterFocus {
             opacity: 1-button.timerAccent
             glyph: button.glyph
             x: button.layout === 'power' || button.layout === 'round' ? (parent.width-width)/2 :
-               (button.shortcut ? 40 : 48)-width/2
+               (button.shortcut || (button.layout==='list' && button.glyph==='timer') ? 40 : 48)-width/2
             y: button.layout === 'power' ? 40 : (parent.height-height)/2
         }
         Item {
             id: labelBox
             visible: !!button.label
-            x: button.layout === 'power' || button.layout === 'center' ? 7 : button.shortcut ? 80 : button.glyph ? (button.layout==='list' ? 96 : 86) : 31
+            x: button.layout === 'power' || button.layout === 'center' ? 7 : button.shortcut ? 80 :
+               !button.glyph ? 31 : button.layout!=='list' ? 86 : button.glyph==='timer' ? 80 : 96
             y: button.layout === 'power' ? 145 : button.subtitle ? parent.height/2 - 28 : 0
             readonly property real endInset: accessory.visible ? accessory.width+(button.shortcut ? 29 : 38) : button.checkOpacity > 0 ? 69 :
                                               (button.layout === 'power' || button.layout === 'center') ? 7 : 12
@@ -114,24 +115,11 @@ CenterFocus {
             opacity: button.shortcut ? restingInk+(.52-restingInk)*button.emphasis : 1
         }
     }
-    ShaderEffect {
+    SleepTimerGlyph {
         visible:button.timerAccent>0; opacity:button.timerAccent*button.inkOpacity
         x:mark.x; y:mark.y; width:mark.width; height:mark.height
-        property real fraction:button.center.device.minutes && button.center.device.deadline ?
-                                   button.center.device.seconds/(60*button.center.device.minutes) : 1
-        property real aa:1/Math.max(1,width*button.center.viewportScale)
-        fragmentShader:"varying highp vec2 qt_TexCoord0; uniform highp float fraction; uniform highp float aa;
-            uniform lowp float qt_Opacity;
-            void main(){
-                highp vec2 p=qt_TexCoord0-.5;
-                highp float ring=abs(length(p)-.424)-.051;
-                highp float angle=6.2831853*(1.-fraction);
-                highp vec2 hand=mat2(cos(angle),-sin(angle),sin(angle),cos(angle))*p;
-                highp float needle=max(abs(hand.x)-max(.014,.069+.17*hand.y),max(-.31-hand.y,hand.y));
-                highp float d=min(ring,min(needle,length(p)-.069));
-                lowp float a=(1.-smoothstep(-aa,aa,d))*qt_Opacity;
-                gl_FragColor=vec4(0.,.78,.70,1.)*a;
-            }"
+        device: button.timerAccent > 0 ? button.center.device : null
+        viewportScale: button.center.viewportScale
     }
     Loader {
         anchors.right:parent.right; anchors.rightMargin:27; anchors.verticalCenter:parent.verticalCenter
@@ -186,6 +174,10 @@ CenterFocus {
             }
             NumberAnimation { id: moonTravel; target: moonBadge; property: "phasePosition" }
             color:Qt.rgba(.82,.82,.83,(1-activeBlend)*(.26+.74*button.emphasis))
+            Rectangle {
+                anchors.fill: parent; radius: width/2; color: "white"
+                opacity: moonBadge.activeBlend*button.emphasis
+            }
             CenterSurface {
                 anchors.fill:parent; center:button.center; motion:button.motion+button.scale
                 visible:moonBadge.visible && opacity>0; opacity:moonBadge.activeBlend*(1-button.emphasis); focusAmount:1

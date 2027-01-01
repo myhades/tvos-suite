@@ -61,3 +61,30 @@ mid = at(33)
 hud.confirmLevel(.40, False)
 assert abs(at(0) - mid) < 1e-6 and .40 < at(33) < mid
 print("PASS: initial level, rise, repeats, reversal, fall, CEC and small-step visibility")
+
+# A repeated key stretches only the pressed end. Late reports must not
+# create another pulse, and reversing direction immediately releases it.
+limit = next(c for c in hud.findChildren(QObject) if c.property("stretch") is not None)
+bar = hud.childItems()[0]
+hud.setHeight(1080)
+for level, direction in ((1, 1), (0, -1)):
+    hud.step(level, direction, False, False, False)
+    assert not limit.property("running")
+    top, bottom, width = bar.y(), bar.y() + bar.height(), bar.width()
+    hud.step(level, direction, False, False, False)
+    limit.setProperty("elapsed", 90)
+    assert abs(bar.height() / (bottom - top) - 1.04) < .001
+    assert abs(bar.width() / width - .9) < .001
+    assert abs(bar.y() + bar.height() - bottom if direction > 0 else bar.y() - top) < .001
+    limit.setProperty("elapsed", 217)
+    hud.confirmLevel(level, False)
+    assert limit.property("elapsed") == 217
+    height = bar.height()
+    hud.step(level, direction, False, False, False)
+    assert abs(bar.height() - height) < .001
+    hud.step(level - .02 * direction, -direction, False, False, False)
+    assert not limit.property("running")
+    hud.step(level, direction, True, False, True)
+    hud.step(level, direction, True, False, True)
+    assert not limit.property("running")
+print("PASS: limit stretch, repeat, reversal and pending CEC")

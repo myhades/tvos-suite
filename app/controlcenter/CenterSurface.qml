@@ -138,7 +138,7 @@ ShaderEffect {
             lowp float luma = panelLuma(frosted);
             mediump vec3 grade = mix(tone, nestedTone, nested);
             lowp vec3 body = clamp(transmitPanel(frosted,grade), 0.0, 1.0);
-            lowp vec3 selected=clamp(vec3(0.922)+0.18*frosted-0.02*luma,0.0,1.0);
+            lowp vec3 selected=clamp(vec3(0.946)+0.11*frosted-0.02*luma,0.0,1.0);
             if (shortcut && strongInk)
                 body=clamp(body+.09,.15,.57);
             if (pictureControl) {
