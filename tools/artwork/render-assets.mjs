@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 const cwd = fileURLToPath(new URL('../../assets/ui/launcher/', import.meta.url));
 const logo = readFileSync(cwd + 'logo.svg', 'utf8');
 // webOS supplies the panel silhouette. Extend the base color to its edges.
-const panel = logo.replace(/<path [^>]*fill="(#[\da-f]+)"\s*\/>/i,
-    '<rect width="1024" height="1024" fill="$1"/>');
+const panel = logo.replace(/<g id="tile">[\s\S]*?<\/g>/,
+    '<rect width="256" height="256" fill="url(#base)"/>');
 if (panel === logo) throw new Error('Missing app mask');
 
 function render(svg, size, file) {

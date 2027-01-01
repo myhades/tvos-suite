@@ -1,8 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <path d="M 708.0000 0.0000 C 764.8698 0.0000 866.9129 0.0000 945.4565 78.5435 C 1024.0000 157.0871 1024.0000 259.1302 1024.0000 316.0000 L 1024.0000 708.0000 C 1024.0000 764.8698 1024.0000 866.9129 945.4565 945.4565 C 866.9129 1024.0000 764.8698 1024.0000 708.0000 1024.0000 L 316.0000 1024.0000 C 259.1302 1024.0000 157.0871 1024.0000 78.5435 945.4565 C 0.0000 866.9129 0.0000 764.8698 0.0000 708.0000 L 0.0000 316.0000 C 0.0000 259.1302 0.0000 157.0871 78.5435 78.5435 C 157.0871 0.0000 259.1302 0.0000 316.0000 0.0000 Z" fill="#626262"/>
-  <rect x="56" y="624" width="912" height="286" rx="104" fill="#929292"/>
-  <rect x="120" y="685" width="160" height="160" rx="46" fill="#D0D0D0"/>
-  <rect x="328" y="685" width="160" height="160" rx="46" fill="#D0D0D0"/>
-  <rect x="536" y="685" width="160" height="160" rx="46" fill="#D0D0D0"/>
-  <rect x="744" y="685" width="160" height="160" rx="46" fill="#D0D0D0"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="base" x2="0" y2="1">
+      <stop stop-color="#a0a0a5"/>
+      <stop offset="1" stop-color="#8d8d92"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".13"/>
+    </linearGradient>
+    <filter id="shadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="5"/>
+      <feOffset dy="3"/>
+      <feComponentTransfer><feFuncA type="linear" slope=".16"/></feComponentTransfer>
+      <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <g id="tile">
+    <path fill="url(#base)" d="M88 8H168C225 8 248 31 248 88V168C248 225 225 248 168 248H88C31 248 8 225 8 168V88C8 31 31 8 88 8Z"/>
+    <path fill="url(#rim)" fill-rule="evenodd" d="M88 8H168C225 8 248 31 248 88V168C248 225 225 248 168 248H88C31 248 8 225 8 168V88C8 31 31 8 88 8Z M88 11H168C223 11 245 33 245 88V168C245 223 223 245 168 245H88C33 245 11 223 11 168V88C11 33 33 11 88 11Z"/>
+  </g>
+  <!-- SF Pro Display Regular, tv (medium) -->
+  <g filter="url(#shadow)">
+    <g transform="translate(128 131) scale(.072 -.072) translate(-1505 -722)">
+      <path fill="#f8f8f9" fill-rule="evenodd" d="M512 61H2498C2658 61 2755 159 2755 318V1465C2755 1624 2658 1722 2498 1722H512C353 1722 255 1624 255 1465V318C255 159 353 61 512 61ZM515 222C453 222 416 259 416 320V1463C416 1524 453 1561 515 1561H2495C2557 1561 2594 1524 2594 1463V320C2594 259 2557 222 2495 222Z"/>
+      <path fill="#c9c9cd" d="M1002 -278H2008C2052 -278 2089 -242 2089 -197C2089 -152 2052 -116 2008 -116H1002C958 -116 921 -152 921 -197C921 -242 958 -278 1002 -278Z"/>
+    </g>
+  </g>
 </svg>
