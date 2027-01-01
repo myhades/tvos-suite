@@ -19,7 +19,7 @@
 #include <QThread>
 
 namespace {
-const QString iconRoot = QStringLiteral("/var/lib/tvos-suite/custom/icons/");
+const QString iconRoot = QStringLiteral("/media/internal/tvos_suite/apps/");
 const QString thumbRoot = QStringLiteral("/var/lib/tvos-suite/cache/tiles/");
 
 class SaveTile final : public QRunnable {
@@ -46,8 +46,8 @@ public:
     }
     QImage requestImage(const QString &id, QSize *size, const QSize &request) override {
         const QString name = id.section('?', 0, 0);
-        if (name.contains('/') || !name.endsWith(".png", Qt::CaseInsensitive)
-                || name.contains(QChar::Null)) return {};
+        static const QRegularExpression allowed(QStringLiteral("^[a-zA-Z0-9_][a-zA-Z0-9_.-]*/icon\\.[pP][nN][gG]$"));
+        if (!allowed.match(name).hasMatch()) return {};
         QFile file(iconRoot + name);
         if (QFileInfo(file).canonicalFilePath() != file.fileName() || !file.open(QIODevice::ReadOnly))
             return {};
@@ -70,7 +70,7 @@ public:
         // The TV's PNG decoder may discard text chunks. Prefix the PNG
         // with the fixed-length digest and commit both in one rename.
         const QByteArray key = hash.result();
-        const QString path = thumbRoot + name + ".tile";
+        const QString path = thumbRoot + name.section('/', 0, 0) + ".png.tile";
         QFile cached(path);
         if (QFileInfo(path).canonicalFilePath() == path && cached.open(QIODevice::ReadOnly)
                 && cached.size() <= 2 * 1024 * 1024 && cached.read(key.size()) == key) {

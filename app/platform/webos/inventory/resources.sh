@@ -2,6 +2,12 @@
 DATA=/var/lib/tvos-suite
 RESOURCES=/media/developer/apps/usr/palm/applications/io.github.myhades.tvossuite/app/platform/webos/maintenance/resources.py
 
+refresh_shelf() (
+  flock "$@" 6 || exit 1
+  exec python3 "$DATA/shelf/providers.py"
+) 6>/tmp/tvos-suite-shelf.lock
+if [ "$1" = "--refresh-shelf" ]; then refresh_shelf; exit $?; fi
+
 # Kodi receives focus after the QML launcher has saved a fresh play request. The foreground
 # subscription also works on a clean install where "kodiPlay" has never been written.
 kodi_watch() {
@@ -67,7 +73,7 @@ while :; do
     ( flock -n 9 || exit 0; timeout 45 python3 -B "$RESOURCES" ) 9>/tmp/tvos-suite-resources.lock &
   fi
   # Refresh personalized shelves independently of inventory changes, once per watch cycle.
-  ( flock -n 6 || exit 0; python3 "$DATA/shelf/providers.py" ) 6>/tmp/tvos-suite-shelf.lock &
+  refresh_shelf -n &
   # The webOS shell builtin can return early when a background worker exits.
   /bin/sleep 300
 done

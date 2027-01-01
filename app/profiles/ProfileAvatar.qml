@@ -56,7 +56,7 @@ Item {
             active:!!face.photo
             sourceComponent: ShaderEffect {
                 property variant source: Image {
-                    source:face.photo ? String(Ui.profileFolder)+encodeURIComponent(face.photo) : ""
+                    source:face.photo ? String(Ui.profileFolder)+encodeURIComponent(face.photo)+"?v="+Ui.profileRevision : ""
                     asynchronous:true; autoTransform:true; cache:false
                     sourceSize:Qt.size(768,768)
                     fillMode:Image.PreserveAspectFit

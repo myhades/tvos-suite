@@ -9,7 +9,7 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [
@@ -42,6 +42,7 @@ class Maintenance(unittest.TestCase):
         self.root = root = Path(tmp.name)
         for obj, key, p in [
             (tv, "DATA", "data"),
+            (tv, "LIBRARY", "tvos_suite"),
             (tv, "ACTIVE", "installed"),
             (tv, "SELECTION", "selection"),
             (tv, "CACHE", "cache"),
@@ -55,6 +56,7 @@ class Maintenance(unittest.TestCase):
             stub.start()
             self.addCleanup(stub.stop)
         tv.DATA.mkdir()
+        tv.LIBRARY.mkdir()
         self.db = sqlite3.connect(user_data.DB)
         self.addCleanup(self.db.close)
         self.db.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
@@ -151,7 +153,8 @@ class Maintenance(unittest.TestCase):
                 service.perform(tv, request)
             apply.assert_not_called()
             self.assertTrue(service.perform(tv, {**request, "password": pw}))
-            apply.assert_called_once_with(tv, {"operation": "import", "archive": doc})
+            apply.assert_called_once_with(tv, {"operation": "import", "archive": doc},
+                                          before_commit=ANY, on_rollback=ANY)
 
     def test_component(self):
         runtime = self.root / "runtime"
@@ -374,6 +377,23 @@ class Maintenance(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 service.perform(tv, req)
         self.assertFalse(service.setup.state(tv)["complete"])
+
+    def test_settings_import_reconciles_privacy_without_changing_home(self):
+        flag = tv.DATA / "privacy/enabled"
+        tv.atomic(flag, b"1")
+        doc = user_data.export(tv)
+        flag.unlink()
+        doc["useHome"] = True
+        with (
+            patch.object(tv, "active", return_value=False), patch.object(tv, "stop_services"),
+            patch.object(tv, "stop_launcher"), patch.object(tv, "start_services"), patch.object(tv, "present"),
+            patch.object(service.setup, "apply_privacy") as privacy,
+            patch.object(service.setup, "select_home") as home,
+        ):
+            service.restore_backup(tv, {"action":"import"}, doc)
+            privacy.assert_called_once_with(tv, True)
+            home.assert_not_called()
+            self.assertTrue(flag.exists())
 
     def test_setup_import_cold_starts_home(self):
         tv.save(tv.ACTIVE, {"id": tv.ID})

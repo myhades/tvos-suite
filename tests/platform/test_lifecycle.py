@@ -26,6 +26,7 @@ class Runtime(unittest.TestCase):
             CACHE=root / "cache",
             APP=root / "ipk",
             DATA=root / "data",
+            LIBRARY=root / "tvos_suite",
             INIT=root / "init",
             STATE=state,
             WORK=work,
@@ -40,12 +41,12 @@ class Runtime(unittest.TestCase):
         tv.save(tv.APP / "appinfo.json", {"id": tv.ID, "version": "1"})
         tv.save(tv.SELECTION, {"previous": "lg"})
         tv.atomic(tv.APP / "app/main.qml", b"existing", 0o644)
-        tv.atomic(tv.DATA / "screensaver/photos/family.jpg", b"user")
+        tv.atomic(tv.LIBRARY / "photos/family.jpg", b"user")
         tv.atomic(tv.DATA / "companion/config", b"paired")
         self.files = payload.hooks()
         self.files["package/app/platform/webos/qml_permissions.py"] = b"# helper"
         for name, src in tv.COPIES.items():
-            body = b"# helper\n"
+            body = (payload.APP / src).read_bytes() if name == "shelf/defaults.json" else b"# helper\n"
             self.files["support/" + name] = self.files["package/app/" + src] = body
         self.files["package/app/main.qml"] = b"updated"
         self.files["package/assets/stable.jpg"] = b"image"
@@ -78,7 +79,7 @@ class Runtime(unittest.TestCase):
         return tv.stage(m, changes, io.BytesIO(data))
 
     def assert_user(self):
-        self.assertEqual((tv.DATA / "screensaver/photos/family.jpg").read_bytes(), b"user")
+        self.assertEqual((tv.LIBRARY / "photos/family.jpg").read_bytes(), b"user")
         self.assertEqual((tv.DATA / "companion/config").read_bytes(), b"paired")
         self.assertEqual(tv.read(tv.SELECTION), {"previous": "lg"})
         self.assertFalse(tv.JOURNAL.exists())
@@ -124,10 +125,15 @@ class Runtime(unittest.TestCase):
         tv.activate(b"manager")
         self.assert_user()
         self.assertEqual(self.upload()["changed"], 0)
+        rules = tv.LIBRARY / "apps/netflix/adapter.json"
+        self.assertFalse(rules.exists())
+        self.assertIn("amazon", tv.read(tv.DATA / "shelf/defaults.json"))
+        tv.save(rules, {"enabled":False})
         del self.files["package/assets/stable.jpg"]
         self.assertEqual(self.upload()["changed"], 1)
         tv.activate(b"manager")
         self.assertFalse((tv.APP / "assets/stable.jpg").exists())
+        self.assertEqual(tv.read(rules), {"enabled":False})
         self.assert_user()
 
     def prepare_first_install(self):
@@ -157,6 +163,20 @@ class Runtime(unittest.TestCase):
         self.assertEqual(tv.read(tv.ACTIVE), manifest)
         self.assertFalse(tv.WORK.exists())
 
+    def test_library_retry(self):
+        tv.atomic(tv.LIBRARY / "backups/saved.tvossuite", b"safe")
+        tv.atomic(tv.LIBRARY / "future/extra", b"remove")
+        external = tv.LIBRARY.parent / "outside"
+        tv.atomic(external, b"safe")
+        (tv.LIBRARY / "link").symlink_to(external)
+        with patch.object(Path, "is_mount", lambda path: path.name == "future"):
+            with self.assertRaises(RuntimeError):
+                tv.clear_user_data(set())
+        tv.clear_user_data(set())
+        self.assertEqual(external.read_bytes(), b"safe")
+        self.assertEqual(list(tv.LIBRARY.iterdir()), [tv.LIBRARY / "backups"])
+        self.assertEqual((tv.LIBRARY / "backups/saved.tvossuite").read_bytes(), b"safe")
+
     def test_reset_returns_to_first_setup_without_removing_installation(self):
         manifest = self.prepare_first_install()
         tv.install_local()
@@ -167,7 +187,7 @@ class Runtime(unittest.TestCase):
         database = tv.PRIVATE_TREES[0] / "QML/OfflineStorage/Databases"
         for suffix in (".sqlite", ".sqlite-wal", ".sqlite-shm", ".ini"):
             tv.atomic(database / ("launcher" + suffix), b"old")
-        tv.atomic(tv.DATA / "backups/export", b"saved")
+        tv.atomic(tv.LIBRARY / "backups/export", b"saved")
         tv.save(tv.DATA / "setup.json", {"complete": True})
         for path in (*tv.PRIVATE_TREES, tv.CACHE):
             tv.atomic(path / "state", b"old")
@@ -189,8 +209,10 @@ class Runtime(unittest.TestCase):
             self.assertFalse(path.exists())
         self.assertEqual({str(p.relative_to(tv.DATA)) for p in tv.DATA.rglob("*") if p.is_file()},
                          {*tv.COPIES, "lifecycle/installed.json", "lifecycle/recover.py",
-                          "lifecycle/registration.json", ".lifecycle.lock", "backups/export",
-                          "screensaver/photos/family.jpg"})
+                          "lifecycle/registration.json", ".lifecycle.lock"})
+        self.assertTrue((tv.LIBRARY/"converters").is_dir())
+        self.assertEqual({str(p.relative_to(tv.LIBRARY)) for p in tv.LIBRARY.rglob("*") if p.is_file()},
+                         {"backups/export"})
         for directory in ("aerials", "thumbnails"):
             self.assertTrue((tv.DATA / "screensaver" / directory).is_dir())
 
@@ -449,7 +471,7 @@ class Runtime(unittest.TestCase):
         tv.activate(b"manager")
         tv.SELECTION.unlink()
         tv.clear_owned(tv.APP)
-        tv.atomic(tv.DATA / "backups/export", b"saved")
+        tv.atomic(tv.LIBRARY / "backups/export", b"saved")
         tv.restore_home.return_value = {"home": "lg", "selection": "lg"}
         with patch.object(tv, "package_absent", return_value=True), patch.object(tv, "luna") as bus, \
                 patch.object(tv, "run"), patch.object(tv, "restore_airplay", side_effect=[RuntimeError("busy"), None]):
@@ -460,8 +482,8 @@ class Runtime(unittest.TestCase):
             bus.assert_not_called()
         self.assertFalse(tv.STATE.exists() or any(tv.INIT.iterdir()))
         self.assertFalse((tv.DATA / "companion").exists())
-        self.assertTrue((tv.DATA / "screensaver/photos/family.jpg").exists())
-        self.assertEqual((tv.DATA / "backups/export").read_bytes(), b"saved")
+        self.assertFalse((tv.LIBRARY / "photos/family.jpg").exists())
+        self.assertEqual((tv.LIBRARY / "backups/export").read_bytes(), b"saved")
 
     def test_uninstall_refuses_modified_shared_hook(self):
         self.upload()
@@ -498,9 +520,9 @@ class Runtime(unittest.TestCase):
     def test_uninstall_erases_suite_data(self):
         for tree in (*tv.PRIVATE_TREES, tv.CACHE):
             tv.atomic(tree / "nested/test", b"data")
-        tv.atomic(tv.DATA / "custom/icons/app.png", b"icon")
+        tv.atomic(tv.LIBRARY / "apps/app/icon.png", b"icon")
         tv.atomic(tv.DATA / "screensaver/aerials/a.mov", b"video")
-        tv.atomic(tv.DATA / "backups/test.tvossuite", b"export")
+        tv.atomic(tv.LIBRARY / "backups/test.tvossuite", b"export")
         tv.atomic(self.root / "external/file", b"original")
         (tv.DATA / "linked").symlink_to(self.root / "external", target_is_directory=True)
         self.upload()
@@ -523,15 +545,15 @@ class Runtime(unittest.TestCase):
         for path in (
             *tv.PRIVATE_TREES,
             tv.CACHE,
-            tv.DATA / "custom",
+            tv.LIBRARY / "apps",
             tv.DATA / "companion",
             tv.DATA / "screensaver/aerials",
             tv.DATA / "linked",
         ):
             self.assertFalse(path.exists())
         self.assertEqual((self.root / "external/file").read_bytes(), b"original")
-        self.assertEqual((tv.DATA / "screensaver/photos/family.jpg").read_bytes(), b"user")
-        self.assertEqual((tv.DATA / "backups/test.tvossuite").read_bytes(), b"export")
+        self.assertFalse((tv.LIBRARY / "photos/family.jpg").exists())
+        self.assertEqual((tv.LIBRARY / "backups/test.tvossuite").read_bytes(), b"export")
 
     def test_uninstall_retries_after_package_removal(self):
         self.upload()

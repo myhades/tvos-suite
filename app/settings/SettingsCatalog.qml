@@ -13,21 +13,8 @@ QtObject {
     property var view
     property var refreshTask
     property var clockDisplay
-    property var hint
     property var dialog
     property MaintenanceCatalog maintenance
-
-    function folderPage(id) {
-        var folder = host.appById[id], rows = [];
-        if (!folder) return { title: Ui.text('Folder'), rows: rows };
-        folder.members.forEach(function (a) {
-            rows.push({ label: Ui.appName(a), image: a.tile || a.icon, glyph: 'apps',
-                act: function () { host.closeSettings(true); host.launch(a); } });
-        });
-        rows.push({ label: Ui.text('Rename Folder'), glyph: 'pencil', act: function () { host.renameFolder(folder); } });
-        rows.push({ label: Ui.text('Move Apps Out'), glyph: 'move', page: 'ungroup:' + id });
-        return { title: folder.name, rows: rows };
-    }
 
     function settingsAppRows(system) {
         var state = host.storeState();
@@ -70,7 +57,7 @@ QtObject {
             {group:Ui.text('Screen Saver Preferences'),label:Ui.text('Aerials'),page:'saver:aerials',
              note:Ui.text('Choose the Aerials you want to see, including landscapes from around the world.')},
             {label:Ui.text('Memories & Slideshows'),page:'saver:photos',
-             note:Ui.text('Slideshows feature photos from your selected albums.')},
+             note:Ui.text('Slideshows display photos from the “photos” folder.')},
             {label:Ui.text('Snoopy'),page:'saver:snoopy'}
         ]};
         if (id==='saver:selection') {
@@ -311,14 +298,6 @@ QtObject {
         if (id==='companion-entities') return companionEntityList();
         if (id.indexOf('companion-entity:') === 0) return companionEntityPage(id.slice(17));
         if (id.indexOf('companion-accessory:') === 0) return companionAccessoryPage(id.slice(20).split(':'));
-        if (id.indexOf('folder:') === 0) return folderPage(id);
-        if (id.indexOf('ungroup:') === 0) {
-            var folder = host.appById[id.slice(8)];
-            return { title: Ui.text('Move to Home Screen'), rows: (folder ? folder.members : []).map(function (a) {
-                return { label: Ui.appName(a), image: a.tile || a.icon, glyph: 'apps',
-                    act: function () { host.closeSettings(true); host.moveToFolder(a, ''); } };
-            }) };
-        }
         if (id === 'top') {
             var sections = [
                 { label: Ui.text('General'), page: 'preferences' },

@@ -176,10 +176,22 @@ Item {
         onChanged: saver.changed()
     }
     FolderListModel {
-        id: photos; folder: String(saver.directory) + '/photos'
+        id: photos; folder: String(Ui.customFolder) + "photos"
         nameFilters: ['*.jpg','*.jpeg','*.png','*.webp','*.JPG','*.JPEG','*.PNG','*.WEBP']
         showDirs: false
         onCountChanged: saver.changed()
+    }
+    property int photoRevision: 0
+    function refreshPhotos() {
+        ++photoRevision;
+        if (!playing || video || leaving || !slides.item) return;
+        var files = candidates("Memories & Slideshows");
+        if (!files.length) { stop(); return; }
+        var keep = queue[current];
+        var next = queue.filter(function(file) { return files.indexOf(file) >= 0; });
+        queue = next.concat(files.filter(function(file) { return next.indexOf(file) < 0; }));
+        current = Math.max(0, queue.indexOf(keep));
+        slides.item.showPhoto();
     }
     function missingContent(mode) {
         if (mode === 'Snoopy') return snoopy && snoopy.installed ? '' : 'Download the base scenes for “Snoopy” first.';
@@ -344,6 +356,7 @@ Item {
                 property int skipped: 0
                 function showPhoto() {
                     var file = saver.queue[saver.current];
+                    if (file) file += "?v=" + saver.photoRevision;
                     if (file) show({key: file, src: file, appId: 'slideshow', style: 'carousel',
                                     turn: {direction: 1, automatic: true}});
                 }

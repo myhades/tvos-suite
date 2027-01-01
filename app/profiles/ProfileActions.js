@@ -5,7 +5,7 @@ function save(index, name, image) {
         people.push(person);
         index=people.length-1;
     } else people[index]=person;
-    setPref("profiles",people);
+    if (!setPref("profiles",people)) return -1;
     if (settings.open) refreshSettings();
     return index;
 }

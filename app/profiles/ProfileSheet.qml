@@ -14,6 +14,7 @@ import "Profiles.js" as Profiles
 FocusScope {
     id: sheet
     property var host
+    readonly property alias sheetDialog: photoHelp
     property Item backdrop
     property string page: ""
     readonly property real pickerMix:alpha("picker")
@@ -100,8 +101,7 @@ FocusScope {
         releasing=true;
     }
     function commitField() {
-        host.saveProfile(owner,draftName,draftImage);
-        leave();
+        if (host.saveProfile(owner,draftName,draftImage) !== -1) leave();
     }
     function cancel() {
         if (editing) { leave(); return; }
@@ -141,6 +141,7 @@ FocusScope {
                 show(cursor ? "image" : "name",cursor ? gallery.indexOf(draftImage) : 0);
             } else {
                 var index=host.saveProfile(owner,draftName,draftImage);
+                if (index < 0) return;
                 if (fromPicker) host.switchProfile(index,true);
                 leave();
             }

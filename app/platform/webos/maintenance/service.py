@@ -1,6 +1,8 @@
 """On-device maintenance worker. Requests arrive on stdin, never in argv."""
 
 import datetime
+import errno
+import tempfile
 import fcntl
 import json
 import shutil
@@ -153,58 +155,29 @@ def perform(tv, req):
         path = BACKUPS / datetime.datetime.now().strftime(
             "tvOS-Suite-%Y%m%d-%H%M%S-%f.tvossuite"
         )
-        data = archive.seal(user_data.export(tv), req["password"])
-        tv.require(len(data) <= 64 * 1024**2, "Oversized backup")
-        tv.atomic(path, data)
+        try:
+            archive.store(path, user_data.export(tv, stream=True), req["password"])
+        except OSError as exc:
+            if isinstance(exc, archive.NoSpace) or exc.errno == errno.ENOSPC:
+                return {"error":"storage"}
+            raise
         return {"path": str(path), "backups": backups()}
     if op in ("import", "setup-verify"):
-        tv.require(req["file"] in backups(), "Unknown backup")
-        path = BACKUPS / req["file"]
-        tv.require(path.stat().st_size <= 64 * 1024 * 1024, "Oversized backup")
+        path = archive.backup_paths(BACKUPS).get(req["file"])
+        tv.require(path is not None, "Unknown backup")
         try:
-            doc = archive.unseal(path.read_bytes(), req["password"])
+            with tempfile.TemporaryDirectory(dir=tv.LIBRARY, prefix=".import-") as stage:
+                with path.open("rb") as src:
+                    doc = archive.unpack(src, req["password"], Path(stage))
+                return restore_backup(tv, req, doc)
+        except OSError as exc:
+            if isinstance(exc, archive.NoSpace) or exc.errno == errno.ENOSPC:
+                return {"error":"storage"}
+            raise
         except archive.AuthenticationError:
             if op == "setup-verify":
                 return {"verification": "password"}
             raise
-        if op == "setup-verify":
-            user_data.validate(tv, doc)
-            return {"verification": "ready"}
-        request = {"operation": "import", "archive": doc}
-        if req.get("finishSetup") is not True:
-            return user_data.perform(tv, request)
-        current = setup.state(tv)
-        tv.require(current["ready"] and not current["complete"], "Setup not pending")
-        use_home = doc.get("useHome", False)
-        tv.require(type(use_home) is bool, "Invalid Home choice")
-        privacy = (tv.DATA / "privacy/enabled").exists()
-
-        marker = tv.DATA / "setup.json"
-        previous_marker = marker.read_bytes() if marker.is_file() else None
-        privacy_changed = False
-
-        def complete():
-            nonlocal privacy_changed
-            setup.select_home(tv, use_home)
-            if privacy != (tv.DATA / "privacy/enabled").exists():
-                privacy_changed = setup.apply_privacy(tv, not privacy)
-            tv.save(marker, {"complete": True})
-
-        def rollback():
-            # restore() already put the files and DB back. Reconcile system effects
-            # before restarting any service that consumes the restored settings.
-            if previous_marker is None:
-                marker.unlink(missing_ok=True)
-            else:
-                tv.atomic(marker, previous_marker)
-            try:
-                if current["selected"] != tv.SELECTION.exists():
-                    setup.select_home(tv, current["selected"])
-            finally:
-                if privacy_changed:
-                    setup.set_privacy(tv, privacy)
-
-        return user_data.perform(tv, request, before_commit=complete, on_rollback=rollback)
     if op == "restore":
         started = time.monotonic()
         status = tv.restore_home()
@@ -223,6 +196,52 @@ def perform(tv, req):
         return airplay_manager.perform(tv, {"operation": "remove-package"})
     tv.require(op == "reset", "Unknown maintenance action")
     return tv.reset()
+
+
+def restore_backup(tv, req, doc):
+    op = req["action"]
+    if op == "setup-verify":
+        user_data.validate(tv, doc)
+        return {"verification": "ready"}
+    request = {"operation": "import", "archive": doc}
+    finish = req.get("finishSetup") is True
+    current = setup.state(tv) if finish else None
+    if finish:
+        tv.require(current["ready"] and not current["complete"], "Setup not pending")
+    use_home = doc.get("useHome", False)
+    tv.require(type(use_home) is bool, "Invalid Home choice")
+    privacy = (tv.DATA / "privacy/enabled").exists()
+
+    marker = tv.DATA / "setup.json"
+    previous_marker = marker.read_bytes() if finish and marker.is_file() else None
+    privacy_changed = False
+
+    def complete():
+        nonlocal privacy_changed
+        if finish:
+            setup.select_home(tv, use_home)
+        if privacy != (tv.DATA / "privacy/enabled").exists():
+            privacy_changed = True
+            setup.apply_privacy(tv, not privacy)
+        if finish:
+            tv.save(marker, {"complete": True})
+
+    def rollback():
+        # restore() already put the files and DB back. Reconcile system effects
+        # before restarting any service that consumes the restored settings.
+        try:
+            if finish:
+                if previous_marker is None:
+                    marker.unlink(missing_ok=True)
+                else:
+                    tv.atomic(marker, previous_marker)
+                if current["selected"] != tv.SELECTION.exists():
+                    setup.select_home(tv, current["selected"])
+        finally:
+            if privacy_changed:
+                setup.set_privacy(tv, privacy)
+
+    return user_data.perform(tv, request, before_commit=complete, on_rollback=rollback)
 
 
 def main():

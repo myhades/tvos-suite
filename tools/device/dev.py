@@ -273,7 +273,7 @@ def manage(args):
     if args.action == "uninstall":
         if not args.confirm:
             raise SystemExit(
-                "Use --confirm to remove tvOS Suite and its data. Exported backups and personal photos will be kept."
+                "Use --confirm to remove tvOS Suite and its data. Exported backups will be kept."
             )
         return remote(args, "uninstall", erase_data=True, homebrew=args.homebrew)
     return remote(args, args.action)

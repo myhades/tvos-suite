@@ -6,7 +6,7 @@ inventory/start.sh) and only talks to itunes.apple.com, apps.apple.com and Apple
 
 Run with --refetch <webOS app id> to download one app's icon again, or --refetch '*' for every app that has one.
 
-Which App Store app: /var/lib/tvos-suite/store-ids.json first ({"<webOS app id>": <App Store id>, or null to leave
+Which App Store app: /media/internal/tvos_suite/config/store_ids.json first ({"<webOS app id>": <App Store id>, or null to leave
 that app's LG icon}), then a built-in list for popular apps, then a search by the app's name that only accepts a
 close match. Hits are refreshed monthly; misses are retried after a week.
 
@@ -93,7 +93,7 @@ def own_tv_icon(page, store_id):
     return None
 
 
-def fetch(store_id, app_id):
+def fetch(store_id, app_id, directory=None):
     """Download the Apple TV tile. Returns {'tile': path}, or {} when the app has no Apple TV version."""
     tv = None
     for country in stores():
@@ -105,7 +105,7 @@ def fetch(store_id, app_id):
             continue   # not sold in this country's store
         if tv:
             break
-    return {'tile': save(tv + '/500x300bb.png', app_id, 'tile')} if tv else {}
+    return {'tile': save(tv + '/500x300bb.png', app_id, 'tile', directory)} if tv else {}
 
 
 def valid_png(data):
@@ -146,18 +146,30 @@ def cached_tile(app_id, entry):
     return None
 
 
-def save(url, app_id, kind):
+def save(url, app_id, kind, directory=None):
     """Save as <app id>-<kind>-<content hash>.png, removing that app's older picture of this kind: a changed picture
     gets a new name (tvos-suite caches images by name, so reusing it would keep showing the old one)."""
     data = get(url, binary=True)
     if not valid_png(data):
         raise ValueError('not a PNG')
     name = f'{app_id}-{kind}-{hashlib.sha1(data).hexdigest()[:10]}.png'
-    path = os.path.join(OUT, name)
+    path = os.path.join(directory or OUT, name)
     with open(path + '.tmp', 'wb') as f:
         f.write(data)
     os.replace(path + '.tmp', path)
-    return os.path.relpath(path, DATA)
+    return name if directory else os.path.relpath(path, DATA)
+
+
+def read_overrides(path):
+    try:
+        with open(path, encoding="utf-8") as stream:
+            overrides = json.load(stream)
+        if isinstance(overrides, dict):
+            return {key: value for key, value in overrides.items()
+                    if value is None or str(value).isdigit()}
+    except (OSError, ValueError):
+        pass
+    return {}
 
 
 def main():
@@ -168,10 +180,7 @@ def main():
         apps = json.load(open(os.path.join(DATA, 'apps.json')))['apps']
     except (OSError, ValueError, KeyError):
         return 1
-    try:
-        overrides = json.load(open(os.path.join(DATA, 'store-ids.json')))
-    except Exception:
-        overrides = {}
+    overrides = read_overrides('/media/internal/tvos_suite/config/store_ids.json')
     try:
         index = json.load(open(INDEX))
     except Exception:
@@ -210,10 +219,10 @@ def main():
         if cached != old.get('tile'):
             old = {'tile': cached, 'ts': 0} if cached else {}
         age_days = (now - old.get('ts', 0)) / 86400
-        if old and (wanted is None or old.get('storeId') == wanted) and \
+        if old and old.get('override') == overrides.get(app_id) and (wanted is None or old.get('storeId') == wanted) and \
                 age_days < (HIT_DAYS if old.get('tile') else MISS_DAYS):
             continue
-        entry = {'ts': now, 'storeId': None}
+        entry = {'ts': now, 'storeId': None, 'override': overrides.get(app_id)}
         try:
             store_id = wanted or search(a.get('title') or app_id)
             entry['storeId'] = store_id

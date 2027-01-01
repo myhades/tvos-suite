@@ -5,7 +5,9 @@ import "../data/Catalog.js" as Catalog
 
 QtObject {
     readonly property url appPlaceholder: Qt.resolvedUrl("../../assets/ui/app-placeholder.png")
-    property url profileFolder: Catalog.dataUrl("custom/profiles/")
+    property url customFolder: "file:///media/internal/tvos_suite/"
+    property int profileRevision: 0
+    readonly property url profileFolder: String(customFolder) + "profiles/"
     property string language: "en"
     readonly property bool chinese: language === "zh-Hans" || language === "zh-Hant"
 

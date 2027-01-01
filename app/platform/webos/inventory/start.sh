@@ -59,11 +59,15 @@ print(json.dumps({"ts": int(time.time() * 1000), "apps": out}, separators=(",", 
 ' "$DATA" > "$OUT.tmp" 2>/dev/null && [ -s "$OUT.tmp" ] && mv -f "$OUT.tmp" "$OUT"
 ) 7>/tmp/tvos-suite-inventory.lock
 
-# App Store icons in the background (one run at a time); new icons rewrite the list.
-store() {
-  [ -f "$DATA/inventory/store_icons.py" ] || return
-  ( flock -n 8 || exit 0; python3 "$DATA/inventory/store_icons.py"; [ $? -eq 3 ] && write ) 8>/tmp/tvos-suite-store.lock &
-}
+# Automatic inventory refreshes can skip a busy worker. File Sharing waits
+# for it so the last store_ids.json change always gets a turn.
+store() (
+  [ -f "$DATA/inventory/store_icons.py" ] || exit 1
+  flock "$@" 8 || exit 1
+  timeout 600 python3 "$DATA/inventory/store_icons.py"
+  case $? in 0) exit 0 ;; 3) write ;; *) exit 1 ;; esac
+) 8>/tmp/tvos-suite-store.lock
+if [ "$1" = "--refresh-store" ]; then store; exit $?; fi
 
 # Settings > Apps > Update Icon Resources sends "*:<time>"; older launchers can also request "<app id>:<time>".
 # Requests use settingsservice, category tvos-suite. The last one handled is kept
@@ -108,7 +112,7 @@ flock -n 9 || exit 0
 refetch_watch &
 python3 -Bu "$DATA/luna.py" inventory |
 while read -r event; do
-  [ "$event" = refresh ] && write && store
+  if [ "$event" = refresh ] && write; then store -n & fi
 done
 # A dead subscription worker must restart this unit with its other watchers.
 exit 1

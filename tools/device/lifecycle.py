@@ -16,6 +16,7 @@ from typing import NamedTuple
 ID = "io.github.myhades.tvossuite"
 APP = Path("/media/developer/apps/usr/palm/applications") / ID
 DATA = Path("/var/lib/tvos-suite")
+LIBRARY = Path("/media/internal/tvos_suite")
 INIT = Path("/var/lib/webosbrew/init.d")
 STATE = DATA / "lifecycle"
 WORK = Path("/mnt/lg/appstore/.tvos-suite-update")
@@ -55,7 +56,7 @@ for directory, modules in {
     "inventory": ("start.sh", "resources.sh", "store_icons.py"),
     "audio": ("bus.py", "routes.py"),
     "maintenance": ("airplay_state.py",),
-    "shelf": ("providers.py", "provider_kodi.py", "provider_webos.py", "provider_spotify.py"),
+    "shelf": ("adapters.py", "converters.py", "defaults.json", "providers.py", "provider_apple.py", "provider_kodi.py", "provider_webos.py", "provider_spotify.py"),
     "aerials": ("download.py", "catalog.json", "apple-root.pem"),
 }.items():
     source = {"shelf": "shelf", "aerials": "screensaver/aerials"}.get(directory, "platform/webos/" + directory)
@@ -756,9 +757,13 @@ def ensure_qml_permissions():
 
 
 def prepare_media_folders():
-    (DATA / "custom/profiles").mkdir(parents=True, exist_ok=True)
-    for directory in ("photos", "aerials", "thumbnails"):
-        (DATA / "screensaver" / directory).mkdir(parents=True, exist_ok=True)
+    require(LIBRARY.resolve() == LIBRARY and not LIBRARY.is_mount(), "Unexpected library path")
+    for folder in ("profiles", "photos", "apps", "converters", "config", "backups"):
+        path = LIBRARY / folder
+        require(not path.is_symlink() and not path.is_mount(), "Unexpected library folder")
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for folder in ("aerials", "thumbnails"):
+        (DATA / "screensaver" / folder).mkdir(parents=True, exist_ok=True)
 
 
 def activate(bootstrap, install=False, standby=False, first_launch=False):
@@ -876,11 +881,19 @@ def clear_owned(path, keep=()):
 
 
 def clear_user_data(keep):
-    # External exports and the user's own photos are never launcher-owned.
+    # Backups survive reset and removal. All imported media belongs to the installation.
+    require(LIBRARY.resolve() == LIBRARY and not LIBRARY.is_mount(), "Unexpected library path")
+    require(not LIBRARY.exists() or LIBRARY.is_dir(), "Unexpected library file")
+    backups = LIBRARY / "backups"
+    if os.path.lexists(backups):
+        require(not backups.is_symlink() and backups.is_dir() and not backups.is_mount(),
+                "Unexpected backup folder")
+    clear_owned(LIBRARY, {backups})
+    require(not LIBRARY.exists() or all(child == backups for child in LIBRARY.iterdir()),
+            "User files remain after cleanup")
     for path in (*PRIVATE_TREES, CACHE):
         clear_owned(path)
-    clear_owned(DATA, {*keep, DATA / "screensaver/photos", DATA / "backups",
-                       DATA / ".lifecycle.lock"})
+    clear_owned(DATA, {*keep, DATA / ".lifecycle.lock"})
 
 
 def reset():

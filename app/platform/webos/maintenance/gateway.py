@@ -70,7 +70,7 @@ def dispatch(bridge, path, data):
         raw = subprocess.check_output(
             cmd,
             input=json.dumps(data).encode(),
-            timeout=1800 if action in ("update", "download", "icons") else 200,
+            timeout=1800 if action in ("update", "download", "icons", "export", "import", "setup-verify") else 200,
         )
         return 200, json.loads(raw)
     except (ValueError, OSError, subprocess.SubprocessError):

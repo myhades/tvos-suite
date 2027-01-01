@@ -7,6 +7,7 @@ import json
 import re
 import secrets
 import sqlite3
+import tempfile
 from contextlib import closing
 from pathlib import Path
 
@@ -25,12 +26,12 @@ FILES = {
     "companion/certificate.pem",
     "spotify-session.json",
     "spotify-client.json",
-    "tmdb.key",
-    "shelf-providers.json",
     "privacy/enabled",
 }
-ICON = re.compile(r"custom/icons/[\w.-]+\.(?:png|jpe?g|webp)", re.I)
-PHOTO = re.compile(r"custom/profiles/[^/\\:\x00-\x1f]+\.(?:png|jpe?g|webp)", re.I)
+CONFIG = {"config/tmdb.key", "config/store_ids.json"}
+CONVERTER = re.compile(r"converters/[a-zA-Z0-9_][a-zA-Z0-9_.-]*\.json")
+PHOTO = re.compile(r"(?:profiles|photos)/[^/\\:\x00-\x1f]+\.(?:png|jpe?g|webp)", re.I)
+APP_FILE = re.compile(r"apps/[a-zA-Z0-9_][a-zA-Z0-9_.-]*/[^/\\:\x00-\x1f]+\.(?:json|png|jpe?g|webp)", re.I)
 FORMAT = "tvOS-Suite/user-data/1"
 
 
@@ -78,29 +79,41 @@ def passcode(request, database=None):
         return {"ok": True}
 
 
+SAVER_PREFERENCES = {"saverSelection", "saverMinutes", "saverDuringAudio",
+                     "snoopySound", "saverHidden", "saverAerialFrequency"}
+
+
 def portable(key):
-    return not key.lower().startswith(("saver", "snoopy", "airplay")) and key not in ("analytics", "analyticsMode", "analyticsEpoch", "homeCameraImage", "homeCameraStream", "homeCameraName")
+    if key in SAVER_PREFERENCES:
+        return True
+    return not key.lower().startswith(("saver", "snoopy", "airplay")) and key not in ("analytics", "analyticsMode", "analyticsEpoch", "analyticsUpload", "homeCameraImage", "homeCameraStream", "homeCameraName")
 
 
-def paths(tv, prefs=None):
-    icons = tv.DATA / "custom/icons"
-    names = FILES | {
-        "custom/icons/" + p.name for p in icons.glob("*") if ICON.fullmatch("custom/icons/" + p.name)
-    }
-    # Only export chosen portraits. Other photos in the import folder remain private.
-    for profile in (prefs or {}).get("profiles", []):
-        image = profile.get("image") if isinstance(profile, dict) else None
-        if isinstance(image, str) and image.startswith("photo:"):
-            name = "custom/profiles/" + image[6:]
-            if PHOTO.fullmatch(name):
+def user_file(name):
+    """Only these resources belong to the editable library. Never expose FILES."""
+    return name in CONFIG or bool(CONVERTER.fullmatch(name) or PHOTO.fullmatch(name) or APP_FILE.fullmatch(name))
+
+
+def paths(tv):
+    names = FILES | CONFIG
+    root = tv.LIBRARY
+    tv.require(root.resolve() == root, "Unexpected library link")
+    for folder in ("photos", "profiles", "apps", "converters"):
+        directory = root / folder
+        tv.require(not directory.is_symlink(), "Unexpected library link")
+        pattern = "*/*" if folder == "apps" else "*"
+        for path in directory.glob(pattern):
+            name = path.relative_to(root).as_posix()
+            if user_file(name):
                 names.add(name)
-    return {name: target(tv, name) for name in names if (tv.DATA / name).is_file()}
+    return {name: path for name in sorted(names) if (path := target(tv, name)).is_file()}
 
 
 def target(tv, name):
-    tv.require(name in FILES or ICON.fullmatch(name) or PHOTO.fullmatch(name), "Unknown user file")
-    path = tv.DATA / name
-    tv.require(path.resolve() == tv.DATA.resolve() / name and not path.is_symlink(), "Unexpected data link")
+    tv.require(name in FILES or user_file(name), "Unknown user file")
+    root = tv.DATA if name in FILES else tv.LIBRARY
+    path = root / name
+    tv.require(path.resolve() == path and not path.is_symlink(), "Unexpected data link")
     return path
 
 
@@ -108,12 +121,13 @@ def settings(db):
     return {key: json.loads(value) for key, value in db.execute("SELECT k,v FROM kv") if key in KEYS}
 
 
-def export(tv):
+def export(tv, *, stream=False):
     with closing(sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True)) as db:
         state = settings(db)
     state["prefs"] = {k: v for k, v in state.get("prefs", {}).items() if portable(k)}
-    files = {k: base64.b64encode(p.read_bytes()).decode() for k, p in paths(tv, state["prefs"]).items()}
-    doc = {"format": FORMAT, "settings": state, "files": files, "useHome": tv.SELECTION.exists()}
+    files = {k: p if stream and user_file(k) else base64.b64encode(p.read_bytes()).decode()
+             for k, p in paths(tv).items()}
+    doc = {"format": FORMAT, "completeUploads": True, "settings": state, "files": files, "useHome": tv.SELECTION.exists()}
     validate(tv, doc)
     return doc
 
@@ -139,8 +153,12 @@ def validate(tv, doc):
     files = {}
     for name, value in doc["files"].items():
         target(tv, name)
+        if isinstance(value, Path):
+            tv.require(user_file(name) and value.is_file(), "Invalid staged upload")
+            files[name] = value
+            continue
         files[name] = base64.b64decode(value, validate=True)
-        if name.endswith(".json"):
+        if name.endswith(".json") and not user_file(name):
             tv.require(isinstance(json.loads(files[name]), dict), "Invalid JSON record")
     pair = {"companion/key.pem", "companion/certificate.pem"}
     tv.require(not pair.intersection(files) or pair.issubset(files), "Incomplete TLS identity")
@@ -184,6 +202,7 @@ def advance_epoch(db):
 def set_analytics(db, mode):
     # Serialize scope changes and deletion with the worker's final consent check.
     epoch = advance_epoch(db)
+    db.execute("DELETE FROM kv WHERE k='analyticsUpload'")
     db.execute("DROP TABLE IF EXISTS diagnostics")
     db.execute("DELETE FROM kv WHERE k='analytics'")
     db.execute("INSERT OR REPLACE INTO kv VALUES('analyticsMode', ?)", (json.dumps(mode),))
@@ -201,7 +220,7 @@ def apply_setup(db, choices):
     if isinstance(name, str) and name.strip():
         image = choices.get("profileImage", "")
         if not isinstance(image, str) or not (re.fullmatch(r"[a-z.]{0,32}", image) or
-                                          image.startswith("photo:") and PHOTO.fullmatch("custom/profiles/" + image[6:])):
+                                          image.startswith("photo:") and PHOTO.fullmatch("profiles/" + image[6:])):
             image = ""
         prefs.update(profiles=[{"name": name.strip()[:32], "image": image}], activeProfile=0)
     # Setup can only opt into limited diagnostics. Full is device-local and explicit.
@@ -214,11 +233,14 @@ def apply_setup(db, choices):
 
 def restore(tv, doc, database=None, *, before_commit=None):
     files = validate(tv, doc)
-    previous = {k: p.read_bytes() for k, p in paths(tv).items()}
-    for name in files:
-        if PHOTO.fullmatch(name) and target(tv, name).is_file():
-            previous[name] = target(tv, name).read_bytes()
-    with closing(sqlite3.connect((database or DB).as_uri() + "?mode=rw", uri=True)) as db:
+    # Keep replaced files on the same filesystem for rollback, including large albums.
+    existing = paths(tv)
+    installed = []
+    moved = {}
+    tv.LIBRARY.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=tv.DATA, prefix=".restore-") as private, \
+            tempfile.TemporaryDirectory(dir=tv.LIBRARY, prefix=".restore-") as uploads, \
+            closing(sqlite3.connect((database or DB).as_uri() + "?mode=rw", uri=True)) as db:
         try:
             with db:
                 db.execute("BEGIN IMMEDIATE")
@@ -228,17 +250,28 @@ def restore(tv, doc, database=None, *, before_commit=None):
                     "INSERT INTO kv(k,v) VALUES (?,?)",
                     [(k, json.dumps(v, ensure_ascii=False)) for k, v in result.items()],
                 )
+                for name, path in existing.items():
+                    # Old archives did not include every upload. Keep unmentioned user files.
+                    if user_file(name) and name not in files and not doc.get("completeUploads"):
+                        continue
+                    previous = Path(uploads if user_file(name) else private) / str(len(moved))
+                    path.replace(previous)
+                    moved[path] = previous
                 for name, content in files.items():
-                    tv.atomic(target(tv, name), content)
-                for name in previous.keys() - files.keys():
-                    target(tv, name).unlink()
+                    path = target(tv, name)
+                    if isinstance(content, Path):
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        content.replace(path)
+                    else:
+                        tv.atomic(path, content)
+                    installed.append(path)
                 if before_commit:
                     before_commit()
         except BaseException:
-            for name in files.keys() - previous.keys():
-                target(tv, name).unlink(missing_ok=True)
-            for name, content in previous.items():
-                tv.atomic(target(tv, name), content)
+            for path in installed:
+                path.unlink(missing_ok=True)
+            for path, previous in moved.items():
+                previous.replace(path)
             raise
     return {"imported": True, "files": len(files)}
 
