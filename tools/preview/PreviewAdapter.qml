@@ -6,6 +6,7 @@ Item {
     property var cameras: []
     property url cameraImage
     property var cameraStream
+    property var backups
     property var readIcons
     property bool privacy: false
     property bool automatic: false

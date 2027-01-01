@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import Qt.labs.folderlistmodel 2.11
 import "../home/AppInventory.js" as AppInventory
 import "../profiles/ProfileActions.js" as ProfileActions
 import "../profiles/Profiles.js" as Profiles
@@ -120,7 +121,14 @@ Item {
     property bool cacheFresh: false
     readonly property alias access: restrictionsGate
     readonly property bool tasksVisible: recentTasks.visible
-    Restrictions { id: restrictionsGate; host: session }
+    Restrictions {
+        id: restrictionsGate
+        host: session
+        onEnforcedChanged: if (session.currentSettingsPage === "maintenance") {
+            maintenancePages.sharingUnlocked = false;
+            session.refreshSettings();
+        }
+    }
     function restoreInputFocus() {
         if (profileSheet.item) profileSheet.item.forceActiveFocus();
         else forceActiveFocus();
@@ -634,6 +642,10 @@ Item {
     readonly property alias restartingDevice: maintenanceController.restartingDevice
     function restartDevice() { maintenanceController.restartDevice(); }
     function requestStandby() { maintenanceController.requestStandby(); }
+    function fileSharing(data, done) {
+        if (!companion.address) { done(null); return; }
+        companion.request("/ui/file-sharing", data, done);
+    }
     function maintenanceRequest(action, data, done) { maintenanceController.maintenanceRequest(action, data, done); }
     function backupPassword(callback, confirm, importing) { return HomeSettingsActions.backupPassword(callback, confirm, importing); }
     function forgetMedia() { return HomeSettingsActions.forgetMedia(); }
@@ -1026,6 +1038,8 @@ Item {
     function selectAirPlayOutput() { return HomeSettingsActions.selectAirPlayOutput(); }
     onCurrentSettingsPageChanged: {
         saveAdjustment.flush();
+        if (currentSettingsPage === "maintenance") maintenancePages.readSharing();
+        else maintenancePages.lockSharing();
         ++audioCheck;
         if (legalLoader.item) legalLoader.item.opened = false;
         if (currentSettingsPage === 'analyticsLogs')

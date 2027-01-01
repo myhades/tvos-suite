@@ -52,6 +52,71 @@ class PreviewDoorbell(QObject):
             return None
 
 
+def user_root():
+    if "--restored-setup" in sys.argv or "--oobe" in sys.argv:
+        return Path(os.environ.get("TVOS_SUITE_RESET_DEMO", CACHE / "setup")) / "tvos_suite"
+    return CACHE / "tvos_suite"
+
+
+sys.path.insert(0, str(ROOT / "app/shelf"))
+sys.path.insert(0, str(ROOT / "app/platform/webos"))
+
+
+def shelf_overrides(native, remote=False, snapshot=None, apple=None, previous=None, changed=None):
+    """Use captured device replies in place of Luna, Kodi and Spotify on desktop."""
+    import adapters
+    import providers
+    library = user_root()
+    result = {}
+    cache = CACHE / "shelf-uploads"
+    for key, rule in adapters.load(library).items():
+        if rule is adapters.DEFAULTS.get(key):
+            # Live snapshots take priority over the built-in discovery fallback.
+            raw = native.get(key, {})
+            if rule.get("fallback", {}).get("converter") == "tmdb" and not shelf_video_enabled():
+                backup = {"source": "tmdb", "presentation": rule.get("presentation", {}), "items": []}
+                if not any(g.get("items") for g in raw.get("sections", [raw])):
+                    result[key] = backup
+                elif raw.get("matchFilms"):
+                    result[key] = dict(raw, fallback=backup)
+            continue
+        if previous and key in previous and not adapters.affected(key, rule, changed):
+            result[key] = previous[key]
+            continue
+        choices = providers.prepare(library, key, rule)
+        if not remote and any(s["converter"] == "apple_tv" or "url" in s.get("definition", {}).get("request", {})
+                              for s in choices):
+            snapshot["remoteShelf"] = True
+
+        def captured(spec):
+            name = spec["converter"]
+            if name == "apple_tv":
+                import provider_apple
+                if apple and provider_apple.APP in apple:
+                    return apple[provider_apple.APP]
+                if remote:
+                    return provider_apple.artwork_feed(snapshot.get("region") or "US", snapshot.get("language") or "en")
+            raw = native.get(key, {})
+            if raw.get("source") != ("custom" if name == "spotify" else name):
+                raise ValueError("No matching snapshot")
+            result = dict(raw)
+            result.pop("matchFilms", None)
+            return result
+
+        try:
+            result[key] = providers.render(library, key, choices, rule.get("presentation", {}),
+                                           captured, providers.http_json if remote else None, cache if remote else None)
+            if not remote and any(item[k].startswith("https://") for item, k in providers.artwork_fields(result[key])):
+                snapshot["remoteShelf"] = True
+        except providers.FEED_ERRORS:
+            result[key] = adapters.EMPTY
+        if "cache" in rule:
+            result[key] = dict(result[key], retentionHours=rule["cache"]["retention_hours"])
+    if remote:
+        providers.prune_artwork(cache, result)
+    return result
+
+
 def load_snapshot():
     name = (CACHE / "current.txt").read_text("ascii").strip()
     if not re.fullmatch(r"[0-9a-f]{32}", name):
@@ -71,26 +136,11 @@ def load_snapshot():
     feed_path = data / "shelf-content.json"
     if "--shelf-feed" in sys.argv:
         feed_path = Path(sys.argv[sys.argv.index("--shelf-feed") + 1]).resolve(strict=True)
-    feeds = {}
     if feed_path.is_file():
         doc = json.loads(feed_path.read_text("utf-8"))
         if doc.get("version") != 1 or not isinstance(doc.get("apps"), dict):
             raise ValueError("Expected a version 1 Top Shelf feed")
-        feeds = doc["apps"]
-    shelves = CACHE / "custom/shelves/index.json"
-    if shelves.is_file():
-        model["shelfOverrides"] = {app: feed for app, feed in json.loads(shelves.read_text("utf-8")).items()
-                                   if app not in feeds}
-        for feed in model["shelfOverrides"].values():
-            if feed.get("kind") == "sectioned":
-                films = [item for section in feed.get("sections", []) for item in section.get("items", [])]
-            else:
-                films = feed.get("items", [])
-            for film in films:
-                for field in ("backdrop", "card", "logo"):
-                    if film.get(field) and not film[field].startswith(("https://", "http://", "file:")):
-                        asset = (shelves.parent / film[field]).resolve(strict=True)
-                        film[field] = QUrl.fromLocalFile(str(asset)).toString()
+    model["shelfOverrides"] = shelf_overrides(doc["apps"] if feed_path.is_file() else {}, snapshot=model)
     # Optional private reference stills for rehearsing the external app handoff.
     model["appFrames"] = {}
     for image in (CACHE / "app-surfaces").glob("*/*.jpg"):
@@ -102,18 +152,63 @@ def load_snapshot():
     return model
 
 
-def icon_resources(data):
+def icon_resources(data, download=False):
     apps = json.loads((data / "apps.json").read_text("utf-8"))["apps"]
+    from inventory import store_icons
+    overrides = store_icons.read_overrides(user_root() / "config/store_ids.json")
+    folder = data / "shared-icons"
+    for app in apps:
+        key = app["id"]
+        if key not in overrides or app.get("systemApp") or store_icons.SKIP.match(key):
+            continue
+        store_id = overrides[key]
+        if store_id is None:
+            app.pop("storeTile", None)
+        elif re.fullmatch(r"[a-zA-Z0-9_.-]+", key):
+            cached = next(folder.glob(str(store_id)+"-tile-*.png"), None)
+            if download and not cached:
+                folder.mkdir(exist_ok=True)
+                try:
+                    tile = store_icons.fetch(store_id, str(store_id), folder).get("tile")
+                    if tile:
+                        cached = folder / tile
+                except (ValueError, OSError):
+                    pass
+            if cached:
+                app["storeTile"] = cached.relative_to(data).as_posix()
     return {"installed": {app["id"]: app for app in apps}}
 
 
 class Host(QObject):
+    shared = pyqtSignal(str, "QVariantMap", arguments=["topic", "payload"])
+
+    def refresh_shared(self, topic, changed=None):
+        payload = {}
+        if topic == "apps":
+            native = {}
+            if self.feed_path and self.feed_path.is_file():
+                native = json.loads(self.feed_path.read_bytes())["apps"]
+            payload = shelf_overrides(native, remote=True, apple=self.apple_feeds,
+                                      previous=self.overrides, changed=changed, snapshot=self.locale)
+            self.overrides = payload
+        elif topic == "icons":
+            payload = icon_resources(self.snapshot_dir, download=True)
+        self.shared.emit(topic, payload)
+
+    @pyqtSlot(result="QStringList")
+    def backups(self):
+        from maintenance.backup_archive import backups
+        return backups(user_root() / "backups")
+
     def __init__(self, snapshot_id):
         super().__init__()
         self.snapshot_dir = CACHE / "snapshots" / snapshot_id
-        for directory in ('icons', 'profiles'):
-            (CACHE / 'custom' / directory).mkdir(parents=True, exist_ok=True)
-        for name in ('aerials', 'photos', 'thumbnails'):
+        root = user_root()
+        self.feed_path = None
+        self.apple_feeds = {}
+        for directory in ("apps", "converters", "profiles", "photos", "config", "backups"):
+            (root / directory).mkdir(parents=True, exist_ok=True)
+        for name in ('aerials', 'thumbnails'):
             (CACHE / 'screensaver' / name).mkdir(parents=True, exist_ok=True)
 
     finishing = pyqtSignal()
@@ -257,14 +352,13 @@ def prepare(app, engine, setup, snapshot):
         from preview_setup_video import SetupVideo
 
         qmlRegisterType(SetupVideo, "TvosSuite.Preview", 1, 0, "SetupVideo")
-    sys.path.insert(0, str(ROOT / "app/platform/webos"))
     companion_address = ""
     restored = "--restored-setup" in sys.argv
     if setup or restored:
         from preview_setup_service import PreviewSetupService
         directory = Path(os.environ.get("TVOS_SUITE_RESET_DEMO", CACHE / "setup"))
         snapshot["freshSetup"] = directory != CACHE / "setup"
-        bridge = PreviewSetupService(directory, app, backups=CACHE / "setup" / "Backups")
+        bridge = PreviewSetupService(directory, app, backups=CACHE / "tvos_suite" / "backups")
         engine.rootContext().setContextProperty("setupService", bridge)
         engine.rootContext().setContextProperty("setupBackupPath", bridge.backups.as_posix())
         if restored:
@@ -280,6 +374,7 @@ def prepare(app, engine, setup, snapshot):
         dedicated = "--home-assistant" in sys.argv
         directory = CACHE / "ha-companion" if dedicated else CACHE / "local-state" / snapshot["id"] / "companion"
         bridge = LauncherService(directory, "tvOS Suite Preview", ui_port=UI_PORT if dedicated else 0)
+        bridge.library = user_root().resolve()
         app.aboutToQuit.connect(bridge.close)
         companion_address = f"http://127.0.0.1:{bridge.local_port}"
     engine.rootContext().setContextProperty("previewCompanionAddress", companion_address)
@@ -295,8 +390,28 @@ def prepare(app, engine, setup, snapshot):
     snoopy = SnoopyPreview(CACHE / "screensaver")
     app.aboutToQuit.connect(snoopy.shutdown)
     engine.rootContext().setContextProperty("previewSnoopy", snoopy)
+    engine.rootContext().setContextProperty("previewCustomFolder", user_root().as_uri() + "/")
     host = Host(snapshot["id"])
+    host.locale = {k: snapshot.get(k) for k in ("language", "region")}
+    host.overrides = snapshot.get("shelfOverrides", {})
     host.engine = engine
+    if snapshot.get("shelfFeedFile"):
+        host.feed_path = Path(QUrl(snapshot["shelfFeedFile"]).toLocalFile())
+    bridge.library_changed = host.refresh_shared
+    if setup or restored:
+        if bridge.receiver:
+            bridge.receiver.library_changed = host.refresh_shared
+    else:
+        if (user_root() / "config/store_ids.json").is_file():
+            bridge.queue_change("config/store_ids.json")
+        if hasattr(app, "shelfCache"):
+            def refresh_apple():
+                host.apple_feeds = app.shelfCache.data
+                bridge.queue_change("apple_tv")
+            app.shelfCache.changed.connect(refresh_apple)
+            refresh_apple()
+        if snapshot.get("remoteShelf"):
+            bridge.queue_change("apps")
     app.aboutToQuit.connect(host.finishing)
     engine.rootContext().setContextProperty("tvSnapshot", snapshot)
     engine.rootContext().setContextProperty("previewHost", host)

@@ -69,6 +69,7 @@ QtObject {
     }
     property int progress: 0
     property string availableVersion: ''
+    property string availableBuild: ''
     property var transfer: null
     property bool polling: false
     property bool cancelRequested: false
@@ -97,6 +98,8 @@ QtObject {
 
     property var device: ({})
     property int serial: 0
+    property string readingPage: ""
+    property string failedPage: ""
 
     function size(n) {
         if (typeof n !== 'number') return '—';
@@ -105,10 +108,20 @@ QtObject {
         return n ? Math.ceil(n/1000)+' KB' : '0 KB';
     }
     function loadInfo(page) {
-        if (demo || job) return;
+        if (demo && page === "backups") { refresh(); return; }
+        if (demo || job || !/^(about|maintenance|backups|airplay-home|speaker-component|updates)$/.test(page)) return;
         var current = ++serial;
-        host.maintenanceRequest('info', {page:page || 'maintenance'}, function(reply) {
-            if (current !== serial || !reply || reply.error) return;
+        readingPage = page;
+        failedPage = "";
+        host.maintenanceRequest('info', {page:page}, function(reply) {
+            if (current !== serial) return;
+            readingPage = "";
+            if (!reply || reply.error ||
+                    (page === "updates" && (typeof reply.beta !== "boolean" || typeof reply.automatic !== "boolean"))) {
+                failedPage = page;
+                refresh();
+                return;
+            }
             device = Object.assign({}, device, reply);
             if (reply.hasOwnProperty('lastCheck')) lastCheck = reply.lastCheck;
             if (reply.hasOwnProperty('automatic')) automatic = reply.automatic;
@@ -126,6 +139,7 @@ QtObject {
             return;
         }
         ++serial;
+        readingPage = "";
         data = data || {};
         if (action === 'update' || action === 'download') {
             progress = 0;
@@ -167,6 +181,7 @@ QtObject {
                 homeChooserAlert();
             } else if (host.settingsOpenNow()) {
                 dialog.alert(Ui.text('Unable to Complete Request'), Ui.text(
+                    reply && reply.error === 'storage' ? 'There is not enough storage for this backup.' :
                     reply && reply.error === 'busy' ? 'Try again when the current task is complete.' :
                     action === 'import' ? 'Check the backup and password, then try again.' : 'Try again later.'));
             }
@@ -209,11 +224,11 @@ QtObject {
         });
     }
     function backupRows() {
-        var list = demo ? [backupName || Ui.text('Living Room')] : (device.backups || []);
+        var list = demo ? host.previewAdapter.backups() : (device.backups || []);
+        if (demo && backupName) list.unshift(backupName);
         if (!list.length) return [info('No Backups', '', Ui.text('Backups'))];
         return list.map(function(name, i) {
             return {group:i ? '' : Ui.text('Backups'), label:name, restriction:'import', readOnly:!!job,
-                value:demo && !backupName ? Ui.text('Yesterday') : '',
                 act:function(){ask(Ui.text('Import Settings?'),Ui.text('Your current settings and Home Assistant pairing will be replaced.'),
                                     Ui.text('Import Settings'),true,function(){password('import',name);});}};
         });
@@ -236,7 +251,7 @@ QtObject {
     function run(action) {
         if (!demo) {
             if (!action) { cancelRequested = true; return; }
-            execute(action, action === 'update' ? {version:availableVersion} : {});
+            execute(action, action === 'update' ? {version:availableVersion,build:availableBuild} : {});
             return;
         }
         progress = 0;
@@ -309,6 +324,7 @@ QtObject {
     function checkedRelease(reply) {
         lastCheck = reply.lastCheck;
         availableVersion = reply.version;
+        availableBuild = reply.build || '';
         if (reply.queued) {
             software.finish(reply);
             if (host.currentSettingsPage === 'updates') software.showReady();
@@ -356,12 +372,15 @@ QtObject {
         });
     }
     function updates() {
+        var waiting = !demo && (readingPage === "updates" || typeof device.beta !== "boolean");
+        var check = software.row();
+        if (waiting && !software.downloading) { check.readOnly=true; check.note=""; }
         return {title: Ui.text('Software Updates'), rows:[
-            software.row(),
-            {label: Ui.text('Automatically Update'), value: host.onOff(automatic), readOnly: !!job || software.downloading,
+            check,
+            {label: Ui.text('Automatically Update'), value: waiting ? '—' : host.onOff(automatic), readOnly: waiting || !!job || software.downloading,
              note: Ui.text('tvOS Suite can automatically install new updates when they’re available.'),
              act:function(){ if (demo) {automatic = !automatic; refresh();} else execute('auto-setting', {enabled:!automatic}); }},
-            {label:Ui.text('Beta Updates'), value:host.onOff(beta), readOnly:savingBeta, act:toggleBeta}
+            {label:Ui.text('Beta Updates'), value:waiting ? '—' : host.onOff(beta), readOnly:waiting || savingBeta, act:toggleBeta}
         ]};
     }
     function speaker() {
@@ -405,6 +424,7 @@ QtObject {
     function beginOperation(action) {
         if (job) return;
         ++serial;
+        readingPage = "";
         job = action;
     }
     property Timer operationDelay: Timer {
@@ -445,16 +465,64 @@ QtObject {
     }
     function speakerRow() {
         return {group:Ui.text('Optional Components'),label:Ui.text('AirPlay Speakers'),page:'speaker-component',
-             value:installed ? (demo ? '86.4 MB' : size(device.bytes)) : '',note:Ui.text('Play TV audio on one or more AirPlay speakers.')};
+             value:!demo && (failedPage==='airplay-home' || readingPage==='airplay-home') ? '—' : installed ? (demo ? '86.4 MB' : size(device.bytes)) : '',note:Ui.text('Play TV audio on one or more AirPlay speakers.')};
+    }
+    property var sharing: ({})
+    property bool sharingUnlocked: false
+    function lockSharing() {
+        if (!sharingUnlocked) return;
+        sharingUnlocked = false;
+        if (host.currentSettingsPage === "maintenance") refresh();
+    }
+    function selectSharing() {
+        // With sharing already on, the first verified press reveals its details.
+        var reveal = sharing.url && host.access.blocked("launcher") && !sharingUnlocked;
+        sharingUnlocked = host.access.blocked("launcher");
+        if (reveal) refresh();
+        else readSharing(true);
+    }
+    property bool changingSharing: false
+    property int sharingRequest: 0
+    property Timer sharingExpiry: Timer {
+        onTriggered: pages.readSharing()
+    }
+    function readSharing(toggle) {
+        if (changingSharing) return;
+        var request = ++sharingRequest;
+        changingSharing = !!toggle;
+        if (toggle) refresh();
+        host.fileSharing(toggle ? {enabled: !sharing.url} : {}, function(reply) {
+            if (request !== sharingRequest) return;
+            changingSharing = false;
+            sharingExpiry.stop();
+            if (reply) sharing = reply;
+            if (!reply || !sharing.url) sharingUnlocked = false;
+            if (!reply && toggle && host.currentSettingsPage === "maintenance")
+                dialog.alert(Ui.text("Unable to Complete Request"), Ui.text("Try again later."));
+            if (sharing.url && host.currentSettingsPage === "maintenance") {
+                sharingExpiry.interval = (reply ? reply.remaining : 15) * 1000;
+                sharingExpiry.start();
+            }
+            if (host.currentSettingsPage === "maintenance") refresh();
+        });
     }
     function maintenance() {
-        var canSelect = host.homeChooserInstalled ? !chooserSelected :
+        var unknown = !demo && (readingPage==="maintenance" || failedPage==="maintenance");
+        var canSelect = host.homeChooserInstalled ? !chooserSelected : !unknown &&
             host.supports("home") && host.homeSelection !== true && (demo || device.defaultHome !== undefined);
         return {title:Ui.text('Manage Launcher'),rows:[
-            {group:Ui.text('Data'),label:Ui.text('Clear Cache'),value:job==='clear' ? '' : demo ? '384 MB' : size(device.cache),busy:job==='clear',readOnly:!!job,
+            {group:Ui.text('Data'),label:Ui.text('File Sharing'), value:host.onOff(!!sharing.url), restriction:sharingUnlocked ? '' : 'launcher',
+             busy:changingSharing, readOnly:!!job || changingSharing,
+             note:sharing.url && !sharingUnlocked && host.access.blocked("launcher") ?
+                 Ui.text("Enter your passcode to view the File Sharing address and password.") :
+                 sharing.url ? Ui.text('Open this address in a browser on the same network.') + '\n' +
+                 sharing.url + '\n' + Ui.text('Password: %1', sharing.code) :
+                 Ui.text('Access your tvOS Suite files from a browser on a trusted local network. File Sharing turns off after 15 minutes of inactivity.'),
+             act:selectSharing},
+            {label:Ui.text('Clear Cache'),value:job==='clear' ? '' : demo ? '384 MB' : unknown ? '—' : size(device.cache),busy:job==='clear',readOnly:!!job,
              act:function(){ask(Ui.text('Clear Cache?'),Ui.text('This removes automatically downloaded aerials and cached media, including posters. Your manual downloads and optional components will be kept.'),
                                 Ui.text('Clear Cache'),true,function(){execute('clear');});}},
-            {label:Ui.text('Export Settings'),busy:job==='export' || job==='export-password',readOnly:!!job,
+            {label:Ui.text('Export Settings'),restriction:'launcher',busy:job==='export' || job==='export-password',readOnly:!!job,
              note:Ui.text('Back up your Home Screen layout, preferences and Home Assistant pairing.'),
              act:function(){password('export');}},
             {label:Ui.text('Import Settings'),page:'backups',readOnly:!!job},
@@ -474,6 +542,15 @@ QtObject {
         ]};
     }
     function pageFor(id) {
+        if (!demo && id !== "maintenance" && (failedPage === id || (readingPage === id && id !== "updates"))) {
+            var title = {about:"About", updates:"Software Updates", "speaker-component":"AirPlay Speakers", backups:"Import Settings"}[id];
+            var failed = failedPage === id;
+            return {title:Ui.text(title),rows:[{
+                label:Ui.text(failed ? "Try Again" : "Loading…"), busy:!failed, readOnly:!failed,
+                note:failed ? Ui.text("Unable to Complete Request") : "",
+                act:function(){loadInfo(id); refresh();}
+            }]};
+        }
         switch(id) {
         case 'about': return about();
         case 'updates': return updates();

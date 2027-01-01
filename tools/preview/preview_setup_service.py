@@ -24,9 +24,11 @@ class PreviewSetupService(QObject):
         super().__init__(app)
         self.directory = directory
         self.DATA = directory / "data"
-        self.backups = backups or directory / "Backups"
+        self.LIBRARY = directory / "tvos_suite"
+        self.backups = backups or self.LIBRARY / "backups"
         self.backups.mkdir(parents=True, exist_ok=True)
         self.worker = ThreadPoolExecutor(max_workers=1)
+        self.stage = None
         self.document = None
         self.receiver = None
         self.imported.connect(self._restart_on_success)
@@ -34,6 +36,7 @@ class PreviewSetupService(QObject):
 
     def close(self):
         self.worker.shutdown(wait=True)
+        self.discard()
         self.stop_receiver()
 
     def stop_receiver(self):
@@ -83,6 +86,9 @@ class PreviewSetupService(QObject):
     def listen(self):
         if not self.receiver:
             self.receiver = LauncherService(self.DATA / "companion", "tvOS Suite Preview", ui_port=0)
+        self.receiver.library = self.LIBRARY.resolve()
+        if hasattr(self, "library_changed"):
+            self.receiver.library_changed = self.library_changed
         return f"http://127.0.0.1:{self.receiver.local_port}"
 
     @pyqtSlot(result="QStringList")
@@ -110,18 +116,29 @@ class PreviewSetupService(QObject):
     def verify(self, name, password):
         self.worker.submit(self._verify, name, password)
 
-    def _verify(self, name, password):
+    def discard(self):
         self.document = None
+        if self.stage:
+            self.stage.cleanup()
+            self.stage = None
+
+    def _verify(self, name, password):
+        self.discard()
         try:
             self.require(name in self.scan(), "Missing backup")
             path = self.backups / name
-            self.require(path.stat().st_size <= 64 * 1024**2, "Oversized backup")
-            doc = backup_archive.unseal(path.read_bytes(), password)
+            self.DATA.mkdir(parents=True, exist_ok=True)
+            self.LIBRARY.mkdir(parents=True, exist_ok=True)
+            self.stage = tempfile.TemporaryDirectory(dir=self.LIBRARY)
+            with path.open("rb") as stream:
+                doc = backup_archive.unpack(stream, password, Path(self.stage.name))
             user_data.validate(self, doc)
             self.document = doc
         except backup_archive.AuthenticationError:
+            self.discard()
             self.verified.emit("password")
         except Exception:
+            self.discard()
             self.verified.emit("invalid")
         else:
             self.verified.emit("ready")
@@ -151,7 +168,7 @@ class PreviewSetupService(QObject):
         else:
             self.imported.emit(True)
         finally:
-            self.document = None
+            self.discard()
 
     @pyqtSlot(bool)
     def _restart_on_success(self, ok):

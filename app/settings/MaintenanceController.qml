@@ -57,7 +57,7 @@ Item {
     function requestStandby() {
         if (!onTv || previewReturn) return;
         deviceCommand('power-off', String(Date.now()), function(result) {
-            if (!result || !result.returnValue) console.warn('Standby request failed');
+            if (!result || !result.returnValue) host.reportFailure(Ui.text('Power Off'), result);
         });
     }
 }

@@ -231,7 +231,7 @@ class Bridge:
             self.discovery_thread.join(timeout=1)
 
     def notice_visibility(self, event_id, mode="text"):
-        if mode not in ("text", "door", "full"):
+        if mode not in ("text", "door", "full", "sleep"):
             raise ValueError("invalid notice mode")
         if not isinstance(event_id, str) or (event_id and (
                 len(event_id) > 32 or any(ch not in "0123456789abcdef" for ch in event_id))):

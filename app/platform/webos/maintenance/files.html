@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File Sharing</title>
+<style>
+:root {color-scheme:light dark;--bg:white;--ink:#242424;--muted:#707070;--line:#dedede;--hover:#f5f5f5}
+@media(prefers-color-scheme:dark){
+  :root {--bg:#191919;--ink:#ededed;--muted:#aaa;--line:#404040;--hover:#282828}
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body {font:15px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:1024px;margin:5vh auto;padding:0 24px}
+button,input {font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:5px;padding:6px 12px}
+button {cursor:pointer}
+button:hover,li:hover {background:var(--hover)}
+button:focus-visible,input:focus-visible {outline:2px solid var(--ink)}
+.primary,#tools .primary {background:#1465aa;color:white;border-color:transparent}
+.primary:hover,#tools .primary:enabled:hover {background:#095494}
+h1,h2 {font-size:21px;font-weight:600;overflow-wrap:anywhere}
+dialog {
+  width:min(390px,calc(100% - 32px));margin:auto;padding:0;
+  background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:14px;
+  box-shadow:0 12px 44px #0002
+}
+dialog::backdrop {background:#0b14244d}
+dialog form {padding:24px}
+dialog h2 {margin:0;font-size:19px;line-height:1.4}
+dialog input {width:100%;margin-top:16px;font-size:16px}
+.actions {display:flex;justify-content:flex-end;gap:10px;margin-top:24px}
+.actions button {min-width:80px;border-radius:7px;padding:8px 16px}
+.danger {background:#c33232;border-color:transparent;color:white}
+.danger:hover {background:#ad2828}
+#tools button {display:grid;place-items:center;width:46px;height:34px;padding:0;background:var(--hover)}
+#tools button:hover {background:var(--line)}
+#tools button:disabled {opacity:.5;filter:saturate(.75);pointer-events:none}
+.toolbar,nav,li,.entry {display:flex;align-items:center}
+.toolbar {justify-content:space-between;gap:12px;align-items:flex-start}
+#trail button,.entry,.more {border:none;padding:0}
+#trail button:hover,.entry:hover .name {text-decoration:underline;background:none}
+.toolbar {margin:20px 0}
+nav {gap:8px;flex-wrap:wrap}
+#trail {gap:0;min-height:34px;font-size:21px;font-weight:500;overflow-wrap:anywhere;min-width:0}
+#trail button {max-width:100%;overflow-wrap:anywhere}
+#tools {margin-left:auto;flex:none;flex-wrap:nowrap}
+li {display:grid;grid-template-columns:minmax(0,1fr) 120px 180px 36px;align-items:center;border-bottom:1px solid var(--line)}
+.size,.date {color:var(--muted)}
+ul {padding:0;margin:0;list-style:none}
+.entry {min-height:44px;text-align:left;gap:10px;padding:7px 10px;overflow-wrap:anywhere}
+.icon,.parent::before {width:19px;height:19px;flex:none}
+.parent::before {content:""}
+.entry .icon,.more {color:var(--muted)}
+#tools .icon,.more .icon {width:20px;height:20px;stroke-width:1.9}
+.entry .icon {stroke-width:1.6}
+.folder .icon {color:#4199de}
+.size,.date {font-variant-numeric:tabular-nums;font-size:14px}
+.size {text-align:right;padding-right:24px}
+.date {text-align:right;padding-right:6px}
+.more {display:grid;place-items:center;width:36px;height:40px}
+.more:hover,.more:hover .icon {color:#dc4545}
+@media(max-width:670px){
+  body {margin:20px auto;padding:0 15px}
+  li {grid-template-columns:minmax(0,1fr) 82px 36px}
+  .date {display:none}
+  .size {padding-right:6px;font-size:13px}
+  .entry {padding-left:4px;min-height:48px;gap:7px}
+}
+/* Match the neutral background and 100:180 digit slots in PasscodeView. */
+@font-face {font-family:SuiteLatin;src:url("/signin-en.woff2") format("woff2");font-weight:500;font-display:swap}
+@font-face {font-family:SuiteSC;src:url("/signin-zh.woff2") format("woff2");font-weight:500;font-display:swap}
+@font-face {font-family:SuiteTC;src:url("/signin-tc.woff2") format("woff2");font-weight:500;font-display:swap}
+@font-face {font-family:SuiteJP;src:url("/signin-ja.woff2") format("woff2");font-weight:500;font-display:swap}
+:lang(zh-Hans) {--signin:SuiteSC}
+:lang(zh-Hant) {--signin:SuiteTC}
+:lang(ja) {--signin:SuiteJP}
+body.signin {
+  --slot:#ffffff32;background:#bab9bb;color:black;
+  font:500 clamp(17px,1.52vw,25px)/1.4 var(--signin,SuiteLatin),"SF Pro Display",-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",system-ui,sans-serif;
+  text-align:center;letter-spacing:.012em;margin:0 auto;
+}
+@media(prefers-color-scheme:dark){
+  body.signin {--slot:#00000059;background:#1c1c1c;color:white;--focus:#fff6}
+}
+#login {padding-top:clamp(28px,29vh,32dvh)}
+#login h1 {font-size:clamp(28px,2.5vw,43px);font-weight:500;line-height:1.2;letter-spacing:.008em;margin:0}
+#login p {display:grid;margin:.8em 0 0}
+#login p span {grid-area:1/1}
+#reserve {visibility:hidden}
+#digits {
+  position:relative;display:grid;grid-template-columns:repeat(6,1fr);gap:2.857%;
+  width:min(100%,clamp(300px,36.46vw,590px));margin:clamp(32px,8vh,90px) auto 0
+}
+#digits span {display:grid;place-items:center;aspect-ratio:5/9;background:var(--slot);border-radius:20% / 11.11%}
+#digits span.filled::after {content:"";width:17%;aspect-ratio:1;border-radius:50%;background:currentColor}
+#code {position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:20px;cursor:text}
+#digits:focus-within span.next {box-shadow:inset 0 0 0 1.5px var(--focus,#0005)}
+@media(prefers-reduced-motion:no-preference){
+  #digits.error {animation:shake .1s ease-in-out 5}
+  @keyframes shake {50%{transform:translateX(-2.57%)}}
+}
+</style>
+</head>
+<body class="signin">
+<form id="login">
+  <h1></h1><p><span id="instruction" aria-live="polite"></span><span id="reserve" aria-hidden="true"></span></p>
+  <div id="digits">
+    <span></span><span></span><span></span><span></span><span></span><span></span>
+    <input id="code" type="password" inputmode="numeric" autocomplete="one-time-code" aria-describedby="instruction" pattern="[0-9]{6}" maxlength="6" required autofocus>
+  </div>
+</form>
+<main hidden>
+  <div class="toolbar"><nav id="trail"></nav><nav id="tools"></nav></div>
+  <ul id="list"></ul>
+</main>
+<dialog aria-labelledby="question">
+  <form method="dialog">
+    <h2 id="question"></h2>
+    <input id="name" aria-label="App ID" autocomplete="off">
+    <div class="actions">
+      <button value="cancel" type="button"></button>
+      <button value="yes"></button>
+    </div>
+  </form>
+</dialog>
+<script>
+const $=s=>document.querySelector(s)
+const languages=["en","de","zh-Hans","zh-Hant","es","fr","ja"]
+const tag=navigator.language.toLowerCase()
+const locale=tag.startsWith('zh')?(/-hant|-(tw|hk|mo)/.test(tag)&&!tag.includes('-hans')?'zh-Hant':'zh-Hans'):tag.split('-')[0]
+const index=Math.max(0,languages.indexOf(locale))
+const messages={
+  "title":["File Sharing", "Dateifreigabe", "文件共享", "檔案共享", "Compartir archivos", "Partage de fichiers", "ファイル共有"],
+  "heading":["Enter Password", "Passwort eingeben", "输入密码", "輸入密碼", "Introducir contraseña", "Saisir le mot de passe", "パスワードを入力"],
+  "instruction":["Enter the six-digit password shown on your TV.", "Gib das sechsstellige Passwort ein, das auf deinem Fernseher angezeigt wird.", "输入电视上显示的六位数密码。", "輸入電視上顯示的六位數密碼。", "Introduce la contraseña de seis dígitos que aparece en el televisor.", "Saisissez le mot de passe à six chiffres affiché sur votre téléviseur.", "テレビに表示されている6桁のパスワードを入力してください。"],
+  "password":["Password", "Passwort", "密码", "密碼", "Contraseña", "Mot de passe", "パスワード"],
+  "401":["The password is incorrect or File Sharing is turned off.", "Das Passwort ist falsch oder die Dateifreigabe ist deaktiviert.", "密码不正确或文件共享已关闭。", "密碼不正確或檔案共享已關閉。", "La contraseña es incorrecta o Compartir archivos está desactivado.", "Le mot de passe est incorrect ou le partage de fichiers est désactivé.", "パスワードが正しくないか、ファイル共有がオフになっています。"],
+  "locked":["Too many incorrect attempts. Turn on File Sharing again on your TV.", "Zu viele Fehlversuche. Aktiviere die Dateifreigabe erneut auf deinem Fernseher.", "密码错误次数过多。请在电视上重新打开文件共享。", "密碼錯誤次數過多。請在電視上重新開啟檔案共享。", "Demasiados intentos fallidos. Vuelve a activar Compartir archivos en el televisor.", "Trop de tentatives incorrectes. Réactivez le partage de fichiers sur votre téléviseur.", "パスワードを何度も間違えました。テレビでファイル共有をオンにし直してください。"],
+  "400":["Check the file name, format or folder contents.", "Überprüfe den Dateinamen, das Format oder den Ordnerinhalt.", "请检查文件名、格式或文件夹内容。", "請檢查檔名、格式或檔案夾內容。", "Comprueba el nombre, el formato o el contenido de la carpeta.", "Vérifiez le nom du fichier, son format ou le contenu du dossier.", "ファイル名、形式、またはフォルダの内容を確認してください。"],
+  "notAllowed":["“%1” can’t be uploaded to this folder.", "„%1“ kann nicht in diesen Ordner hochgeladen werden.", "无法将“%1”上传到此文件夹。", "無法將「%1」上傳到此檔案夾。", "No se puede subir “%1” a esta carpeta.", "Impossible de charger « %1 » dans ce dossier.", "このフォルダに“%1”をアップロードできません。"],
+  "OK":["OK", "OK", "好", "好", "Aceptar", "OK", "OK"],
+  "409":["File already exists.", "Die Datei ist bereits vorhanden.", "文件已存在。", "檔案已存在。", "El archivo ya existe.", "Le fichier existe déjà.", "ファイルはすでに存在します。"],
+  "413":["JSON files must be under 2 MB.", "JSON-Dateien müssen kleiner als 2 MB sein.", "JSON 文件大小不能超过 2 MB。", "JSON 檔案大小不能超過 2 MB。", "El archivo JSON no puede superar los 2 MB.", "Le fichier JSON ne doit pas dépasser 2 Mo.", "JSONファイルは2 MB以下にしてください。"],
+  "507":["Not enough storage.", "Nicht genügend Speicherplatz.", "储存空间不足。", "儲存空間不足。", "No hay suficiente espacio.", "Espace de stockage insuffisant.", "ストレージの空き領域が不足しています。"],
+  "replaceFile":["Replace “%1”?", "„%1“ ersetzen?", "要替换“%1”吗？", "要取代「%1」嗎？", "¿Reemplazar “%1”?", "Remplacer « %1 » ?", "“%1”を置き換えますか？"],
+  "Replace":["Replace", "Ersetzen", "替换", "取代", "Reemplazar", "Remplacer", "置き換える"],
+  "Download":["Download %1", "%1 laden", "下载 %1", "下載 %1", "Descargar %1", "Télécharger %1", "%1をダウンロード"],
+  "remove":["Delete %1", "%1 löschen", "删除 %1", "刪除 %1", "Eliminar %1", "Supprimer %1", "%1を削除"],
+  "deleteFile":["Delete “%1”?", "„%1“ löschen?", "要删除“%1”吗？", "要刪除「%1」嗎？", "¿Eliminar “%1”?", "Supprimer « %1 » ?", "“%1”を削除しますか？"],
+  "Delete":["Delete", "Löschen", "删除", "刪除", "Eliminar", "Supprimer", "削除"],
+  "New Folder":["New Folder", "Neuer Ordner", "新建文件夹", "新增檔案夾", "Nueva carpeta", "Nouveau dossier", "新規フォルダ"],
+  "New App Folder":["New App Folder", "Neuer App-Ordner", "新建 App 文件夹", "新增 App 檔案夾", "Nueva carpeta de app", "Nouveau dossier d’app", "新規アプリフォルダ"],
+  "Create":["Create", "Erstellen", "创建", "建立", "Crear", "Créer", "作成"],
+  "Upload":["Upload", "Hochladen", "上传", "上傳", "Subir", "Envoyer", "アップロード"],
+  "Parent folder":["Parent folder", "Übergeordneter Ordner", "上级目录", "上一層檔案夾", "Carpeta superior", "Dossier parent", "上の階層"],
+  "Refresh":["Refresh", "Aktualisieren", "刷新", "重新整理", "Actualizar", "Actualiser", "再読み込み"],
+  "Cancel":["Cancel", "Abbrechen", "取消", "取消", "Cancelar", "Annuler", "キャンセル"]
+}
+const t=(key,value)=>messages[key][index].replace('%1',()=>value)
+const login=$('#login'),main=$('main'),dialog=$('dialog'),tools=$('#tools'),trail=$('#trail')
+let folder='',pin='',busy=false
+function element(tag,text,cls){
+  const node=document.createElement(tag)
+  if(text)node.textContent=text
+  if(cls)node.className=cls
+  return node
+}
+function icon(name){
+  const paths={
+    refresh:'<path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6"/>',
+    newFolder:'<path d="M21.5 10V8a2 2 0 0 0-2-2H12L9 3.5H4.5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2H11M17.5 13v8m-4-4h8"/>',
+    upload:'<path d="M12 15V3m-5 5 5-5 5 5M3.5 14v4.5a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2V14"/>',
+    folder:'<path fill="currentColor" stroke="none" d="M2 5a2 2 0 0 1 2-2h6l3 3h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/>',
+    file:'<path d="M5 2h9l5 5v15H5Z M14 2v6h5 M9 12h6 M9 16h6"/>',
+    remove:'<path d="M5.5 5.5l13 13m0-13-13 13"/>'
+  }
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+  svg.setAttribute('class','icon')
+  svg.setAttribute('viewBox','0 0 24 24')
+  svg.setAttribute('aria-hidden','true')
+  svg.innerHTML='<g fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round">'+paths[name]+'</g>'
+  return svg
+}
+function instruction(text){
+  $('#instruction').textContent=text||t('instruction')
+  $('#reserve').textContent=text?t('instruction'):t('401')
+}
+const offline=Symbol('offline')
+async function run(fn){
+  if(busy)return
+  busy=true
+  try{await fn()}catch(e){
+    if(e===offline)return
+    if(!login.hidden)instruction(e.message)
+    else await ask(e.message)
+  }finally{busy=false}
+}
+function button(parent,label,fn,symbol,cls=''){
+  const b=element('button','',cls)
+  b.title=label
+  b.setAttribute('aria-label',label)
+  if(symbol)b.append(icon(symbol))
+  else b.textContent=label
+  b.onclick=()=>run(fn)
+  parent.append(b)
+  return b
+}
+function ask(heading,action,create=false){
+  const input=$('#name')
+  $('dialog h2').textContent=heading
+  input.hidden=!create
+  input.required=create
+  input.value=''
+  input.placeholder='App ID'
+  input.pattern='[a-zA-Z0-9_][a-zA-Z0-9_.\\-]*'
+  const confirm=$('dialog button[value=yes]')
+  const cancel=$('dialog button[value=cancel]')
+  cancel.hidden=!action
+  confirm.className=create?'primary':action?'danger':''
+  confirm.textContent=action||t('OK')
+  dialog.returnValue=''
+  dialog.showModal()
+  if(create)input.focus()
+  else (action?cancel:confirm).focus()
+  return new Promise(resolve=>dialog.onclose=()=>resolve(dialog.returnValue==='yes'?(create?input.value:true):false))
+}
+function disconnect(){
+  document.body.classList.add("signin")
+  main.hidden=true
+  login.hidden=false
+  pin=''
+  login.reset()
+  $('#code').focus()
+}
+async function request(action,name,file,replace=false){
+  const headers={'X-Access-Code':pin}
+  if(replace)headers['X-Replace']='yes'
+  const read=action==='list'||action==='file'&&!file
+  let response,body
+  try{
+    response=await fetch('/'+action+'/'+encodeURIComponent(name),{headers,method:read?'GET':'POST',body:file})
+    body=await (response.ok&&action==='file'&&!file?response.blob():response.json())
+  }catch(error){
+    if(error instanceof TypeError || error.name==='AbortError')throw offline
+    throw error
+  }
+  if(response.status===401){
+    disconnect()
+    code.disabled=body.remaining===0
+    throw Error(t(code.disabled?'locked':'401'))
+  }
+  if(!response.ok){
+    throw Object.assign(Error(messages[response.status]?t(response.status):body),{status:response.status})
+  }
+  return body
+}
+async function download(name,item){
+  const a=element('a')
+  a.href=URL.createObjectURL(await request('file',name))
+  a.download=item.name
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+}
+function upload(){
+  const input=element('input')
+  input.type='file'
+  input.multiple=true
+  input.onchange=()=>run(async()=>{
+    try{
+      for(const f of input.files){
+        const path=folder+'/'+f.name
+        try{
+          const exists=await request('check',path)
+          if(f.name.endsWith('.json')&&f.size>2000000){await ask(t('413'));continue}
+          if(exists&&!await ask(t('replaceFile',f.name),t('Replace')))continue
+          await request('file',path,f,exists)
+        }catch(e){
+          if(e===offline||!pin)throw e
+          await ask(e.status===415?t('notAllowed',f.name):e.message)
+        }
+      }
+    }finally{if(pin)await openFolder(folder)}
+  })
+  input.click()
+}
+function sizeText(bytes){
+  if(bytes==null)return '—'
+  let unit=0
+  while(bytes>=1024&&unit<3){bytes/=1024;unit++}
+  return Number(bytes.toFixed(1))+' '+['B','KB','MB','GB'][unit]
+}
+const dateFormat=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'})
+function addRow(ul,item){
+  const name=folder?folder+'/'+item.name:item.name
+  const li=element('li')
+  const entry=button(li,item.folder?item.name:t('Download',item.name),
+    ()=>item.folder?openFolder(name):download(name,item),null,'entry'+(item.folder?' folder':''))
+  entry.replaceChildren(icon(item.folder?'folder':'file'),element('span',item.name+(item.folder?'/':''),'name'))
+  li.append(element('span',sizeText(item.size),'size'),
+            element('span',dateFormat.format(item.modified*1000),'date'))
+  if(folder)button(li,t('remove',item.name),async()=>{
+    if(await ask(t('deleteFile',item.name),t('Delete'))){
+      await request(item.folder?'rmdir':'delete',name)
+      await openFolder(folder)
+    }
+  },'remove','more')
+  ul.append(li)
+}
+async function openFolder(path){
+  const items=await request('list',path)
+  folder=path
+  document.body.classList.remove("signin")
+  main.hidden=false
+  login.hidden=true
+  trail.replaceChildren()
+  button(trail,'/',()=>openFolder(''))
+  let parent=''
+  for(const part of folder.split('/').filter(Boolean)){
+    const path=parent?parent+'/'+part:part
+    button(trail,part+'/',()=>openFolder(path))
+    parent=path
+  }
+  tools.replaceChildren()
+  button(tools,t('Refresh'),()=>openFolder(folder),'refresh','refresh')
+  button(tools,t('New Folder'),async()=>{
+    const id=await ask(t('New App Folder'),t('Create'),true)
+    if(id){await request('mkdir','apps/'+id);await openFolder('apps/'+id)}
+  },'newFolder').disabled=folder!=='apps'
+  button(tools,t('Upload'),upload,'upload','primary').disabled=!folder||folder==='apps'
+  const list=$('#list')
+  list.replaceChildren()
+  if(folder){
+    const row=element('li')
+    const up=button(row,t('Parent folder'),()=>openFolder(folder.split('/').slice(0,-1).join('/')),null,'entry parent')
+    up.textContent='../'
+    list.append(row)
+  }
+  for(const item of items)addRow(list,item)
+  window.scrollTo(0,0)
+}
+$('dialog button[value=cancel]').onclick=()=>dialog.close('cancel')
+dialog.onclick=e=>{
+  if(e.target===dialog)dialog.close('cancel')
+}
+document.documentElement.lang=languages[index]
+document.title=t('title')
+const code=$('#code'),digits=$('#digits')
+$('#login h1').textContent=t('heading')
+instruction()
+code.setAttribute('aria-label',t('password'))
+$('dialog button[value=cancel]').textContent=t('Cancel')
+function showDigits(){
+  digits.querySelectorAll('span').forEach((slot,i)=>{
+    slot.classList.toggle('filled',i<code.value.length)
+    slot.classList.toggle('next',i===code.value.length)
+  })
+}
+showDigits()
+code.onclick=()=>code.setSelectionRange(code.value.length,code.value.length)
+code.oninput=()=>{
+  digits.classList.remove('error')
+  instruction()
+  code.value=code.value.replace(/[^0-9]/g,'')
+  showDigits()
+  if(code.value.length===6)login.requestSubmit()
+}
+login.onsubmit=e=>{
+  e.preventDefault()
+  run(async()=>{
+    code.readOnly=true
+    pin=code.value
+    try{await openFolder('')}
+    catch(error){
+      if(error!==offline)digits.classList.add('error')
+      throw error
+    }finally{
+      code.readOnly=false
+      code.value=''
+      showDigits()
+      if(!login.hidden)code.focus()
+    }
+  })
+}
+</script>
+</body>
+</html>

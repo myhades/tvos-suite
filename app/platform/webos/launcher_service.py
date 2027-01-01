@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import logging
+import os
 import socket
 import subprocess
 import sys
@@ -28,6 +29,11 @@ class LauncherService:
         self.directory = Path(directory)
         self.on_tv = on_tv
         self.journal = None
+        self.library = Path("/media/internal/tvos_suite") if on_tv else None
+        self.sharing = None
+        self.library_changed = self.refresh_tv
+        self.pending_changes = {}
+        self.change_lock = threading.Lock()
         self.lock = threading.Lock()
         self.bridge = None
         self.companion_ready = threading.Event()
@@ -81,6 +87,8 @@ class LauncherService:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
+        if self.sharing:
+            self.sharing.stop()
         if self.bridge:
             self.bridge.close()
             self.address_changed.set()
@@ -170,7 +178,75 @@ class LauncherService:
                 bridge.set_network("enabled", False)
         self.pairing_address()
 
+    def queue_change(self, name):
+        topic = {"config/store_ids.json": "icons", "config/tmdb.key": "tmdb"}.get(name, name.split("/")[0])
+        if topic in ("converters", "apple_tv"):
+            topic = "apps"
+        if topic == "apps" and Path(name).stem in ("icon", "background") and Path(name).suffix != ".json":
+            return  # CustomIcons watches these directly.
+        with self.change_lock:
+            active = topic in self.pending_changes
+            self.pending_changes.setdefault(topic, set()).add(name)
+            if active:
+                return
+        threading.Thread(target=self.flush_changes, args=(topic,), daemon=True).start()
+
+    def flush_changes(self, topic):
+        import time
+        while True:
+            time.sleep(.15)  # Collapse bursts of uploads, including changes while a job is running.
+            with self.change_lock:
+                changed, self.pending_changes[topic] = self.pending_changes[topic], set()
+            try:
+                self.library_changed(topic, changed)
+            except Exception:
+                logging.exception("Could not refresh %s", topic)
+            with self.change_lock:
+                if not self.pending_changes[topic]:
+                    del self.pending_changes[topic]
+                    return
+
+    def refresh_tv(self, topic, changed):
+        import time
+        root = Path("/var/lib/tvos-suite")
+        jobs = {"apps": ("resources.sh", "--refresh-shelf"), "icons": ("start.sh", "--refresh-store")}
+        if topic in jobs:
+            script, flag = jobs[topic]
+            env = None
+            if topic == "apps" and len(changed) <= 64:
+                env = dict(os.environ, TVOS_SUITE_SHELF_CHANGED=json.dumps(sorted(changed)))
+            subprocess.run(["sh", str(root / "inventory" / script), flag], check=True, env=env)
+        # One token per topic. Replacing the filename also signals same-size overwrites.
+        marker = root / ("%s-%d.shared" % (topic, time.time_ns()))
+        old = list(root.glob(topic + "-*.shared"))
+        marker.touch()
+        for path in old:
+            path.unlink(missing_ok=True)
+
+    def file_sharing(self, enabled):
+        import time
+        with self.lock:
+            if self.sharing and (enabled is False or self.sharing.stopped.is_set()
+                                 or time.monotonic() >= self.sharing.deadline):
+                self.sharing.stop()
+                self.sharing = None
+            if enabled is True and not self.sharing:
+                from maintenance.sharing import listen
+                address = local_address() if self.on_tv else "127.0.0.1"
+                if not address or address == "0.0.0.0":
+                    return 503, {}
+                try:
+                    self.sharing = listen(address, self.library, self.queue_change)
+                except (OSError, ValueError):
+                    return 503, {}
+            if not self.sharing:
+                return 200, {}
+            return 200, {"url": "http://" + self.sharing.host, "code": self.sharing.pin,
+                         "remaining": max(1, int(self.sharing.deadline - time.monotonic()) + 1)}
+
     def dispatch(self, method, path, data):
+        if self.library and path == "/ui/file-sharing" and method == "POST":
+            return self.file_sharing(data.get("enabled"))
         if self.on_tv and method == "GET" and path == "/ui/setup":
             try:
                 state = json.loads((self.directory.parent / "setup.json").read_text(encoding="utf-8"))
