@@ -20,11 +20,13 @@ QtObject {
             if (!repeat) notices.dismissNotice();
             return true;
         }
-        if (key === Qt.Key_Home && notices.canExpand) {
+        if (key === Qt.Key_Home && (notices.canExpand || notices.sleepVisible)) {
             if (!repeat) {
                 // A notification command with an ID is already a resolved single press.
-                if (id) notices.toggleCamera();
-                else host.homeDown();
+                if (id) {
+                    if (notices.sleepVisible) notices.cancelSleep();
+                    else notices.toggleCamera();
+                } else host.homeDown();
             }
             return true;
         }

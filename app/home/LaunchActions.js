@@ -306,6 +306,7 @@ function openAt(index) {
 function relaunch(p) {
     if (operationLocked) return;
     p = p || {};
+    if (p.activateType === 'home' && passive.cancelSleep()) return;
     if (wakeScreenSaver('relaunch')) return;
     backSaverDelay.stop();
     if (aerialChooser) aerialChooser.opened=false;

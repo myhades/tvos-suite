@@ -143,6 +143,7 @@ Item {
     readonly property alias rewind: rewindPicture
     readonly property bool statusVisible: status.visible && statusReveal.visible
     readonly property real statusWidth: statusVisible && status.opacity>.95 ? status.width : 0
+    readonly property real statusLayoutWidth: status.width
     readonly property alias avatar: passiveAvatar
     function faceAt(i) { return faces.itemAt(i); }
 
@@ -263,6 +264,13 @@ Item {
             property real mediaReveal: session.mediaActive ? 1 : 0
             Behavior on mediaReveal { NumberAnimation { duration: 240; easing.type: Easing.InOutCubic } }
             property real quietReveal: session.prefs.doNotDisturb ? 1 : 0
+            readonly property bool timerActive: session.deviceStatus.seconds > 0
+            onTimerActiveChanged: if (timerActive) timerHold.stop(); else timerHold.restart()
+            Timer { id: timerHold; interval: 500 }
+            property real timerReveal: timerActive || timerHold.running ? 1 : 0
+            Behavior on timerReveal {
+                NumberAnimation { duration: 300; easing.type: Easing.OutCubic }
+            }
             Behavior on quietReveal { NumberAnimation { duration:195; easing.type:Easing.OutCubic } }
             // The passive status indicators occupy 60-point slots on the 1080p Home layout.
             readonly property real indicatorSlot: 60
@@ -272,7 +280,7 @@ Item {
                                              opacity * statusReveal.opacity
             readonly property real slotWidth: indicatorSlot * Math.max(0,(presence-.26)/.74)
             readonly property real indicatorInk: Math.max(0,(presence-.63)/.37)
-            width: Math.ceil(statusRow.implicitWidth) + 26
+            width: statusRow.width + 26
             height: 60
             transformOrigin: Item.Right
             property real modeScale: 1
@@ -308,15 +316,16 @@ Item {
                                  status.y + status.height * (1 - sampleScale) / 2)
             }
             MouseArea { anchors.fill: parent; onClicked: session.toggleControlCenter() }
-            Row {
+            Item {
                 id: statusRow
+                width: Math.ceil(indicators.width) + 10 + passiveAvatar.width
                 parent: session.outgoingStatus || status
                 opacity: session.outgoingStatus || session.slotProgress <= 0 ? 1 : 0
                 x: session.outgoingStatus ? passiveAvatar.width / 2 - width : status.width - width - 6
                 height: status.height
-                spacing: 10
                 Item {
-                    width: clockLabel.implicitWidth + status.slotWidth * (status.mediaReveal + status.quietReveal)
+                    id: indicators
+                    width: clockLabel.implicitWidth + status.slotWidth * (status.mediaReveal + status.quietReveal + status.timerReveal)
                     height: parent.height
                     UiText {
                         id: clockLabel
@@ -324,6 +333,15 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         font: Style.homeClock
                         color: Qt.rgba(1, 1, 1, 0.60)
+                    }
+                    SleepTimerGlyph {
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: indicators.width + 22 - status.slotWidth
+                        width: 27; height: 27
+                        opacity: status.timerReveal * status.indicatorInk
+                        visible: opacity > 0; scale: .8 + .2 * status.timerReveal
+                        device: session.deviceStatus
+                        ink: Qt.rgba(1,1,1,.6)
                     }
                     PlaybackGlyph {
                         anchors.verticalCenter: parent.verticalCenter
@@ -344,10 +362,11 @@ Item {
                 }
                 Rectangle {
                     id: passiveAvatar
+                    anchors.right: parent.right
                     width: 48; height: 48; radius: 24
                     anchors.verticalCenter: parent.verticalCenter
                     antialiasing: true
-                    opacity: session.outgoingStatus || (controlCenter.item && controlCenter.item.usesStatusAvatar) ? 0 : 1
+                    opacity: controlCenter.item && controlCenter.item.usesStatusAvatar ? 0 : 1
                     gradient: Gradient { GradientStop { position: 0; color: '#8e8e93' } GradientStop { position: 1; color: '#48484a' } }
                     Image {
                         id: avatarImage

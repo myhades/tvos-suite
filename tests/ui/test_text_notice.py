@@ -47,6 +47,11 @@ Window {
     function showText(title, body, icon) {
         card.present("companion", body, "", "", "", icon, 10, false, "", title)
     }
+    function showSleep() {
+        card.cameraHost = {statusShown: true, surface: {statusWidth: 212, statusLayoutWidth: 228}, deviceStatus: {deadline: Date.now()+11500}}
+        card.present("sleep", "")
+    }
+    function closeBanner() { card.dismiss() }
 }
 """, QUrl.fromLocalFile(str(Path(__file__).with_suffix(".qml"))))
 assert engine.rootObjects(), warnings
@@ -87,5 +92,29 @@ assert any(item.isVisible() and item.property("text") == long_title and item.pro
 QTest.qWait(2250)
 assert moving[0].property("scrollX") > 0
 assert not check("Front Door", "Locked", "unknown.symbol", "")
+window.closeBanner()
+QTest.qWait(400)
+window.showSleep()
+QTest.qWait(650)
+assert card.property("sleep") and card.property("phase") == "holding"
+expanded_width = card.width()
+assert card.height() == 80 and expanded_width >= 360
+banner = next(i for i in descendants(card) if i.property("remainingMs") is not None)
+remaining = banner.property("remainingMs")
+QTest.qWait(85)
+assert 0 < banner.property("remainingMs") < remaining
+banner.setProperty("deadline", 0)
+banner.setProperty("remainingMs", 10900)
+assert 0 < banner.property("digitScale") < 1
+banner.setProperty("remainingMs", 11080)
+assert banner.property("phase") < 0
+banner.setProperty("remainingMs", 10820)
+assert 1 < banner.property("digitScale") < 1.1
+window.closeBanner()
+QTest.qWait(150)
+assert card.property("startWidth") == 228
+assert 228 <= card.width() < expanded_width and card.property("travel") > 0
+QTest.qWait(500)
+assert card.property("phase") == "idle"
 assert not warnings, warnings
-print("PASS: single-line fields, width cap, title elision and body scroll priority")
+print("PASS: text layout, scroll priority and sleep banner return to status")

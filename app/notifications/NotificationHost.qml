@@ -20,7 +20,7 @@ Item {
             pending = null;
             if (phase === "waiting") phase = "idle";
         }
-        if (!showing) return;
+        if (!showing || sleep) return;
         if (centerBusy) {
             if (profile) { leave(); return; }
             // Other notices count only visible time and resume with at least 5 seconds.
@@ -34,9 +34,11 @@ Item {
     property var profileInfo:null
     property real startWidth:0
     readonly property bool profile:kind==='profile'
+    readonly property bool sleep:kind==='sleep'
     readonly property bool morph:!Accessibility.reduced && startWidth>0
     readonly property bool sliding:!Accessibility.reduced && profile && !morph && phase==="entering"
-    readonly property real slotProgress:startWidth>0 && phase!=="idle" ? (phase==="leaving" ? 1 : reveal) : -1
+    property bool returningToStatus: false
+    readonly property real slotProgress:startWidth>0 && phase!=="idle" ? (phase==="leaving" && !returningToStatus ? 1 : reveal) : -1
     property string location: ''
     property string title: ''
     readonly property bool titled: companion && title.length > 0
@@ -142,7 +144,7 @@ Item {
     property real reveal: 0
 
     function present(type, label, picture, video, id, icon, seconds, homeAssistantEvent, entityId, headingText) {
-        if (type !== 'profile' && type !== 'screenshot' && type !== 'doorbell' && type !== 'companion') return;
+        if (type !== 'profile' && type !== 'screenshot' && type !== 'doorbell' && type !== 'companion' && type !== 'sleep') return;
         if (type === 'profile' && centerBusy) return;
         if (homeAssistantEvent && doNotDisturb) return;
         var camera = "";
@@ -210,9 +212,8 @@ Item {
         if (previousPhoto) previousPhoto.destroy();
         if (reveal < 1 && !entry.running) {
             phase = 'entering';
-            // tvOS 26 power banner, frames 25–47 at 30 fps. The icon
-            // replaces the avatar, then travels with the outgoing clock.
-            const duration = Accessibility.reduced ? 220 : sliding ? 475 : profile ? 560 : morph ? 740 : 317;
+            // Retail 20 and 31: the old avatar and new icon cross in flight.
+            const duration = Accessibility.reduced ? 220 : sliding ? 475 : profile ? 560 : morph ? 450 : 317;
             expand.duration = Math.max(1, Math.round(duration * (1 - reveal)));
             entry.start();
         } else if (!entry.running) {
@@ -220,6 +221,7 @@ Item {
         }
         // Keep the waiting banner alive until the visible phase owns it.
         pending = null;
+        if (sleep) { hold.stop(); pausedMs=-1; return; }
         arm((next.camera || next.kind === 'companion') ? next.seconds * 1000 :
             next.stream && !(doorLoader.item && doorLoader.item.liveReady) ? 7500 : profile ? 4000 : 2917);
     }
@@ -228,26 +230,32 @@ Item {
         viewer.active = false;
         hold.stop();
         entry.stop();
+        returningToStatus = morph && !profile && !pending && !centerBusy && cameraHost &&
+                            !cameraHost.away && !cameraHost.pickerOpen && !!cameraHost.statusShown;
+        // The clock or another indicator may have changed while hidden.
+        if (returningToStatus && reveal === 1 && cameraHost.surface)
+            startWidth = cameraHost.surface.statusLayoutWidth || startWidth;
         phase = 'leaving';
-        collapse.duration = Math.max(1, Math.round(233 * reveal));
+        collapse.duration = Math.max(1, Math.round((returningToStatus ? 360 : 233) * reveal));
         departure.start();
     }
 
     onSlotReadyChanged: if (slotReady && phase === 'waiting' && pending) showPending()
     readonly property bool door: kind === 'doorbell'
     readonly property bool companion: kind === 'companion'
-    readonly property real fullWidth: profile ? (profileBody.item ? profileBody.item.implicitWidth : 340) : door ? 444 : companion
+    readonly property real fullWidth: sleep ? (sleepBody.item ? sleepBody.item.implicitWidth : 360) :
+        profile ? (profileBody.item ? profileBody.item.implicitWidth : 340) : door ? 444 : companion
         ? Math.max(minimumCompanionWidth, Math.min(maximumCompanionWidth,
                    Math.ceil(Math.max(hasBody ? singleBody.implicitWidth : 0, titled ? heading.implicitWidth + titleInset : 0)) + copyInsets)) : 320
-    readonly property real travel:morph && phase==="entering" ? 1-reveal : 0
-    readonly property bool exchanging: !profile && travel > 0 && reveal > 0
+    readonly property real travel:morph && (phase==="entering" || (returningToStatus && phase==="leaving")) ? 1-reveal : 0
+    readonly property bool exchanging: !profile && travel > 0
     readonly property Item outgoingStatus: exchanging ? statusOrigin : null
     width:fullWidth-(fullWidth-Math.max(startWidth,1))*travel
     readonly property real statusHeight: 60
     height: fullHeight - (fullHeight - statusHeight) * travel
-    readonly property real fullHeight: profile ? 78 : door ? width * 9 / 16 + 72 : companion
+    readonly property real fullHeight: profile ? 78 : sleep ? 80 : door ? width * 9 / 16 + 72 : companion
         ? Math.max(minimumHeight, copyBlock.implicitHeight + 24) : minimumHeight
-    visible: reveal > 0 && exposure > 0
+    visible: (reveal > 0 || exchanging) && exposure > 0
     scale: Accessibility.reduced ? 1 : (1 - .12*(1-exposure)) * (sliding || travel>0 ? 1 : .8+.2*reveal)
     opacity: exposure * (sliding || exchanging ? 1 : travel>0 ? Math.min(1,reveal*4) : reveal)
     transformOrigin: Item.Right
@@ -259,7 +267,7 @@ Item {
             easing.type: Easing.Bezier
             easing.bezierCurve: notice.sliding ? [0.17, 0.76, 0.50, 1, 1, 1] :
                                 notice.profile ? [0.25, 0.79, 0.37, 1, 1, 1] :
-                                notice.morph ? [0.28, 0.90, 0.26, 1, 1, 1] : [0.21, 0.88, 0.39, 0.97, 1, 1]
+                                notice.morph ? [0.16,0.82,0.25,1,1,1] : [0.21, 0.88, 0.39, 0.97, 1, 1]
         }
         ScriptAction { script: notice.phase = 'holding' }
     }
@@ -267,7 +275,8 @@ Item {
         id: departure
         NumberAnimation {
             id: collapse; target: notice; property: 'reveal'; to: 0
-            easing.type: Easing.Bezier; easing.bezierCurve: [0.12, 0.24, 0.09, 0.98, 1, 1]
+            easing.type: Easing.Bezier; easing.bezierCurve: notice.returningToStatus ?
+                [0.14,0.88,0.24,1,1,1] : [0.12, 0.24, 0.09, 0.98, 1, 1]
         }
         ScriptAction { script: {
             if (notice.pending) notice.showPending();
@@ -321,6 +330,17 @@ Item {
                 }"
         }
         Loader {
+            id:sleepBody
+            active:notice.sleep && notice.ownsSlot
+            height:notice.height
+            x:notice.travel * notice.startWidth
+            opacity:notice.morph ? notice.reveal : 1
+            sourceComponent:SleepNotice {
+                preference:notice.buttonHint
+                deadline:notice.cameraHost.deviceStatus.deadline
+            }
+        }
+        Loader {
             id:profileBody
             active:notice.profile && !!notice.profileInfo
             width:notice.fullWidth; height:notice.height
@@ -330,16 +350,15 @@ Item {
         // as part of the glass, or it refracts back through the moving rim.
         Item {
             id: statusOrigin
-            x: noticeContent.x + notice.iconSize / 2
+            x: 35 + (notice.startWidth - 65) * Math.pow(notice.travel,.81)
             height: notice.statusHeight
             opacity: notice.travel
         }
         Row {
             id: noticeContent
-            visible: !notice.door && !notice.profile
-            readonly property real origin: notice.startWidth - statusOrigin.height / 2 - notice.iconSize / 2
-            x: notice.iconInset + (origin - notice.iconInset) * notice.travel
-            opacity: notice.exchanging ? Math.min(1, .10 + notice.reveal * 1.04) : 1
+            visible: !notice.door && !notice.profile && !notice.sleep
+            x: notice.iconInset + notice.startWidth * notice.travel
+            opacity: notice.exchanging ? notice.reveal : 1
             height: notice.fullHeight
             spacing: notice.iconGap
             SymbolIcon { visible: !notice.companion; anchors.verticalCenter:parent.verticalCenter; glyph:"notice-screenshot" }

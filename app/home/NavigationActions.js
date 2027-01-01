@@ -124,7 +124,7 @@ function toggleControlCenter() {
 
 function previewGesture(button,gesture) {
     if (operationLocked) return;
-    if (button==='home' && gesture==='single' && (passive.toggleCamera() || activatePinControls())) return;
+    if (button==='home' && gesture==='single' && (passive.cancelSleep() || passive.toggleCamera() || activatePinControls())) return;
     var config=buttonMap.remoteButton(button);
     var action=remoteAvailable && config.enabled ? config[gesture] : button==='home' && gesture==='single' ? 'home' : 'none';
     if (action==='home') singleHome();

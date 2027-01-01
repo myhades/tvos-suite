@@ -113,9 +113,10 @@ ShaderEffect {
             mediump float diffuse = smoothstep(0.19, 0.36, peak);
             mediump vec3 art = mix(frost, detail, transmission * (1.0 - diffuse));
             mediump float luma = panelLuma(art);
-            // Avoid adding a second wash of colour over already saturated artwork.
             mediump float saturation = max(art.r, max(art.g,art.b)) - min(art.r, min(art.g,art.b));
-            mediump float colour = smoothstep(0.09, 0.20, saturation);
+            // Retail 35: the blue aerial retains the same chroma gain as
+            // the neutral banner. The doorbell footer has its own grade.
+            mediump float colour = joinedTop ? smoothstep(0.09, 0.20, saturation) : 0.0;
             mediump vec3 col = transmitPanel(art, mix(tone, colourTone, colour));
             mediump float shadow = 1.0 - smoothstep(0.0, 0.10, luma);
             col += shadow * ((art - vec3(luma)) * 0.9 - 0.062);
@@ -167,14 +168,17 @@ ShaderEffect {
                 col += tint * reflection * (1.0 - 0.60 * smoothstep(0.34, 0.80, luma));
             } else if (d < 3.25) {
                 highp float top = 1.0 - smoothstep(0.65 + 0.52 * smoothstep(0.06,0.32,saturation), 2.55, d);
-                highp float bottom = mix(0.80, 0.32, smoothstep(0.24,0.85,luma)) * (1.0 - smoothstep(0.45,3.25,d));
-                bottom *= 0.52 + 0.48 * smoothstep(0.02, 0.22, luma);
+                // The lower lip fades within two points on all three Retail backgrounds.
+                highp float bottom = mix(.36, .46, smoothstep(.16,.33,luma))
+                                   * (1.0 - smoothstep(.38,2.1,d));
                 highp float reflection = mix(0.025 * (1.0 - smoothstep(0.5,1.8,d)),
                                              normal.y < 0.0 ? top : bottom, pow(abs(normal.y), 3.0));
-                mediump vec3 tint = (art - vec3(luma)) * (1.80 - 1.5 * colour);
+                mediump vec3 tint = (art - vec3(luma)) * mix(.2, 1.5, smoothstep(.08,.38,saturation));
+                tint += vec3(.04 * smoothstep(.16,.55,luma));
                 mediump vec3 incident = texture2D(source, uv + normal * band * 0.75 / extent).rgb;
                 tint += max(incident - art, vec3(0.0)) * (1.0 - smoothstep(0.08, 0.30, luma));
-                col += (vec3(0.181 + 0.12 * luma) + tint) * reflection;
+                mediump vec3 highlight = vec3(.181 + .12 * luma) + tint;
+                col += min(highlight, (1.0-col)*.81) * reflection;
             }
             gl_FragColor = ditherSdr(vec4(clamp(col, 0.0, 1.0), 1.0) * alpha);
         }"

@@ -228,6 +228,14 @@ QtObject {
     signal saved(int duration)
     signal failed(var result)
     readonly property int seconds: deadline ? Math.max(0,Math.ceil((deadline-now)/1000)) : 0
+    readonly property bool endingSoon: minutes > 0 && seconds > 0 && seconds <= 20
+    // Outside Control Center wake once, then verify the TV's remaining time.
+    // A timer may have been changed in system settings while we were away.
+    property Timer reminder: Timer {
+        running: !device.watchingTimer && device.seconds > 20
+        interval: Math.max(1, device.deadline - device.now - 20000)
+        onTriggered: device.refreshTimer()
+    }
     readonly property string timerText: minutes && deadline ? formatTime(seconds) : Ui.text(minutes ? 'Timer Active' : 'Sleep Timer')
     readonly property string settingsUri: 'luna://com.webos.settingsservice/'
     function formatTime(seconds) {
@@ -271,9 +279,9 @@ QtObject {
             if (seq!==timerRequest || !r || !r.returnValue) return;
             var remaining=Math.max(0,(Number(r.sleepTimeMinute)||0)*60+(Number(r.sleepTimeSecond)||0));
             var record=Store.get('sleepTimerDeadline',{});
-            device.now=Date.now();
+            var checkedAt=Date.now();
             if (remaining) {
-                var end=device.now+remaining*1000;
+                var end=checkedAt+remaining*1000;
                 var previousEnd=device.deadline;
                 if (!device.deadline || Math.abs(end-device.deadline)>1500) device.deadline=end;
                 var same=Math.abs(end-(record.end||0))<2500;
@@ -283,6 +291,7 @@ QtObject {
                 device.minutes=0; device.deadline=0;
                 if (record.end) Store.set('sleepTimerDeadline',{});
             }
+            device.now=checkedAt;
             device.nativeClock=true;
         });
     }
@@ -309,7 +318,7 @@ QtObject {
         }
     }
     property Timer ticker: Timer {
-        interval:250; repeat:true; running:device.watchingTimer && device.deadline>0
+        interval:250; repeat:true; running:(device.watchingTimer || device.endingSoon) && device.deadline>0
         onTriggered: device.now=Date.now()
     }
 }

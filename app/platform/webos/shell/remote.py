@@ -189,7 +189,7 @@ def notice_key(code, directory=Path("/tmp/tvos-suite-app-frames"), *, probe=Fals
         if not 0 <= time.time() - marker.stat().st_mtime < 2:
             return False
         token, _, mode = marker.read_text(encoding="ascii").partition(":")
-        if code != BACK and mode != "full" and not (code == HOME and mode == "door"):
+        if code != BACK and mode != "full" and not (code == HOME and mode in ("door", "sleep")):
             return False
         if not 1 <= len(token) <= 32 or any(ch not in "0123456789abcdef" for ch in token):
             return False

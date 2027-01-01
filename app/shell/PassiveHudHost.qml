@@ -25,9 +25,26 @@ Item {
     property Item cameraFeed
     property url cameraPlayer
     property string buttonHint: "LG Magic Remote"
-    readonly property string noticeId: notice ? notice.visibleId : ""
+    readonly property bool sleepVisible: showing && notice.kind === "sleep"
+    readonly property string noticeId: sleepVisible ? notice.eventId : notice ? notice.visibleId : ""
     function renewDoorbell(event) { if (notice) notice.renewDoorbell(event.id, event.duration); }
     function dismissNotice() { return !!notice && notice.dismiss(); }
+    function sleepReminder(active) {
+        if (active) {
+            if (noticeLoader.ensure()) notice.present("sleep", "", null, null, Date.now().toString(16));
+        } else if (notice) {
+            if (notice.pending && notice.pending.kind === "sleep") {
+                notice.pending = null;
+                if (notice.phase === "waiting") notice.phase = "idle";
+            }
+            if (notice.kind === "sleep" && notice.showing) notice.leave();
+        }
+    }
+    function cancelSleep() {
+        if (!sleepVisible || !cameraHost.deviceStatus.endingSoon) return false;
+        cameraHost.deviceStatus.setTimer(0);
+        return true;
+    }
     property bool away: false
     property bool cameraPinned: false
     property bool doNotDisturb: false
@@ -57,7 +74,7 @@ Item {
         parent: host.hudSurface
         sceneSource: host.glassScene
         anchors.fill: parent
-        z: 105
+        z: parent === host.localSurface && host.localScene ? Math.max(105, host.localScene.z + 1) : 105
     }
     readonly property bool preparing: noticeLoader.status === Loader.Loading
     readonly property Item notice: noticeLoader.item

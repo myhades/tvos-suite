@@ -512,6 +512,8 @@ var entries = {
     "Ethernet": ["Ethernet", "以太网", "乙太網路", "Ethernet", "Ethernet", "Ethernet"],
     "Do Not Disturb": ["Nicht stören", "勿扰模式", "勿擾模式", "No molestar", "Ne pas déranger", "おやすみモード"],
     "Sleep Timer": ["Ruhezustandstimer", "睡眠定时", "睡眠計時器", "Temporizador de reposo", "Mise en veille", "スリープタイマー"],
+    "TV turning off soon": ["TV wird bald ausgeschaltet", "电视即将关闭", "電視即將關閉", "El televisor se apagará pronto", "Extinction imminente du téléviseur", "まもなくテレビがオフになります"],
+    "Press %1 to cancel": ["Zum Abbrechen %1 drücken", "按下%1取消", "按下%1取消", "Pulsa %1 para cancelar", "Appuyez sur %1 pour annuler", "%1を押してキャンセル"],
     "Not Connected": ["Nicht verbunden", "未连接", "未連線", "No conectado", "Non connecté", "未接続"],
     "2 Hours": ["2 Stunden", "2 小时", "2 小時", "2 horas", "2 heures", "2時間"],
     "1 Hour": ["1 Stunde", "1 小时", "1 小時", "1 hora", "1 heure", "1時間"],

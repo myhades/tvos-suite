@@ -1094,6 +1094,7 @@ Item {
             session.reportFailure(Ui.text('Unable to Change Audio Output'),result);
         }
         watchingTimer: controlCenter.opened
+        onEndingSoonChanged: passive.sleepReminder(endingSoon)
         onNetworkChanged: Qt.callLater(function(){ if (session.networkPageOpen) session.refreshSettings(); })
         onSaved: if (controlCenter.opened) controlCenter.item.timerSaved(duration)
         onFailed: {
@@ -1292,7 +1293,7 @@ Item {
         id: companion
         onSoftwareChanged: maintenancePages.software.receive(software)
         visibleNotice: passive.noticeId
-        noticeMode: passive.expanded ? "full" : passive.canExpand ? "door" : "text"
+        noticeMode: passive.sleepVisible ? "sleep" : passive.expanded ? "full" : passive.canExpand ? "door" : "text"
         address: session.companionAddress
         onDoorbell: session.ringDoorbell(event, true)
         onDoorbellRenew: if (!session.watchingDoorbell(event.cameraId)) passive.renewDoorbell(event)
@@ -1878,5 +1879,6 @@ Item {
         else if (p.activateType === 'settings') openSettings();
         else if (p.activateType === 'network' || p.activateType === 'accessibility') openSettingsSection(true,p.activateType==='network' ? 'network' : 'ax:main');
         sessionReady = true;
+        if (Store.get('sleepTimerDeadline',{}).end > Date.now()) Qt.callLater(device.refreshTimer);
     }
 }
