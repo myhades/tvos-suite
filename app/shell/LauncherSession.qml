@@ -1126,10 +1126,10 @@ Item {
     function resumeLauncherSettings() { return HomeSettingsActions.resumeLauncherSettings(); }
     function openPage(id,forceFree) { panelOnly = false; return HomeSettingsActions.openPage(id,forceFree); }
     function closeSettings(instant) { return HomeSettingsActions.closeSettings(instant); }
-    function openLegal() {
+    function openLegal(document) {
         legalLoader.active = true;
         if (legalLoader.item) {
-            legalLoader.item.analytics = currentSettingsPage === 'privacy';
+            legalLoader.item.document = currentSettingsPage === 'privacy' ? 'analytics' : document || 'project';
             legalLoader.item.opened = true;
         }
     }

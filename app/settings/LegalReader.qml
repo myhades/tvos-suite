@@ -12,7 +12,8 @@ import "../design/materials/Dither.js" as Dither
 Item {
     id: reader
     property Item scene
-    property bool analytics: false
+    property string document: 'project'
+    readonly property bool analytics: document === 'analytics'
     property bool light
     property bool opened: false
     signal finished()
@@ -54,6 +55,10 @@ Item {
         [0, 2, 4.5, 9.4, 20, 24, 28, 33, 51, 62, 72, 79, 85, 89, 92],
         [0, 0, 1, 2, 3, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4].map(function(v) { return v / 4; }))
     onOpenedChanged: {
+        if (opened) {
+            slide.stop();
+            startOffset = targetOffset = 0;
+        }
         transition.stop();
         initial = [blurAmount, footprint / 186, textInk, (textScale - .9) * 10];
         entering = opened;
@@ -75,7 +80,7 @@ Item {
     property real startOffset: 0
     property real phase: 1
     readonly property real offset: startOffset + (targetOffset - startOffset) * Curves.progressAt(timing, phase)
-    readonly property real maximum: Math.max(0, body.height - 774)
+    readonly property real maximum: Math.max(0, (licenses.active ? licenses.height : body.height) - 774)
     function advance(direction) {
         if (!opened) return;
         var next = Math.max(0, Math.min(maximum, targetOffset + direction * 412.5));
@@ -153,18 +158,26 @@ Item {
         UiText {
             anchors.horizontalCenter: parent.horizontalCenter
             y: Math.round(135 - height / 2)
-            text: reader.analytics ? Ui.text('About Analytics & Privacy') : Ui.text('Legal')
+            text: reader.analytics ? Ui.text('About Analytics & Privacy') :
+                  reader.document === 'license' ? Ui.text('License') : Ui.text('Project Information')
             color: reader.ink
             font: Style.face(57, Font.Medium)
         }
         Item {
             x: 413; y: 195; width: 1094; height: 825
             clip: true
+            Loader {
+                id: licenses
+                active: reader.document === 'license'
+                width: parent.width; y: body.y
+                sourceComponent: LicenseBody { ink: reader.ink; offset: reader.offset }
+            }
             UiText {
                 id: body
+                visible: !licenses.active
                 y: 20 - Math.round(reader.offset * Screen.devicePixelRatio) / Screen.devicePixelRatio
                 width: parent.width
-                text: reader.analytics ? Ui.spaced(AnalyticsText.content(Ui.language)) : LegalText.content
+                text: licenses.active ? "" : Ui.spaced(reader.analytics ? AnalyticsText.content(Ui.language) : LegalText.content(Ui.language))
                 textFormat: Text.PlainText
                 color: reader.ink
                 wrapMode: Text.Wrap

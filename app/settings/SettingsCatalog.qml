@@ -402,6 +402,10 @@ QtObject {
             { label: Ui.text('Sound Effects and Music'), value: host.onOff(host.prefs.soundEffectsAndMusic !== false),
               act: function () { host.setPref('soundEffectsAndMusic', host.prefs.soundEffectsAndMusic === false); host.refreshSettings(); } }
         ] };
+        if (id === 'legal') return { title: Ui.text('Legal'), rows: [
+            { label:Ui.text('Project Information'), disclosure:true, act:host.openLegal },
+            { label:Ui.text('License'), disclosure:true, act:function() { host.openLegal('license'); } }
+        ] };
         if (id === 'privacy') return { title: Ui.text('Privacy & Security'), rows: [
             { label: Ui.text('Reduce Tracking'), hidden: !host.supports('privacy'), value: host.privacySaving ? '' : host.onOff(host.privacyEnabled),
               note: Ui.text('Limit ads, viewing activity tracking, and diagnostic uploads. Turning this off preserves the privacy settings already applied.'),
@@ -443,7 +447,7 @@ QtObject {
               choose: function (v) { host.setPref('appearance', v); } },
             { label: Ui.text("Restrictions"), page:"restrictions", value:host.onOff(host.access.enforced) },
             { label: Ui.text('Privacy & Security'), page: 'privacy' },
-            { label: Ui.text('Legal'), disclosure: true, act: host.openLegal },
+            { label: Ui.text('Legal'), page: 'legal' },
             { group: Ui.text('Language & Region'), label: Ui.text('Language'), value: Ui.localizedLanguageName(Ui.language),
               illustration: 'globe', choices: Messages.languageChoices(Ui.language),
               current: !host.prefs.uiLanguage || host.prefs.uiLanguage === 'auto' ? 'auto' : Ui.language,

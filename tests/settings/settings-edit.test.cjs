@@ -138,7 +138,7 @@ assert.equal(clicks().label,'Navigation Clicks');assert.equal(clicks().value,'On
 clicks().act();assert.equal(c.prefs.navigationClicks,false);assert.equal(clicks().value,'Off');
 clicks().act();assert.equal(c.prefs.navigationClicks,true);assert.equal(clicks().value,'On');
 c.companionSettings={enabled:true,paired:false};
-assert.deepEqual(Array.from(pages('preferences').filter(Boolean)),['about','restrictions','privacy']);
+assert.deepEqual(Array.from(pages('preferences').filter(Boolean)),['about','restrictions','privacy','legal']);
 c.analyticsMode='off';
 c.setAnalytics=mode=>{c.analyticsMode=mode;};
 for (const [i,mode] of ['full','limited','off'].entries()) {
@@ -147,7 +147,13 @@ for (const [i,mode] of ['full','limited','off'].entries()) {
     assert.deepEqual(Array.from(c.pageFor('analytics').rows,r=>r.checked),[0,1,2].map(n=>n===i));
 }
 const general=c.pageFor('preferences').rows;
-assert(general[4].act===c.openLegal && general[4].disclosure && !general[4].page);
+assert.equal(general[4].page,'legal');
+const documents=[];
+c.openLegal=doc=>documents.push(doc);
+const legal=c.pageFor('legal').rows;
+assert.deepEqual(Array.from(legal,r=>r.label),['Project Information','License']);
+legal.forEach(r=>r.act());
+assert.deepEqual(documents,[undefined,'license']);
 const appearance = general[1];
 assert.deepEqual(Array.from(appearance.choices), ['Automatic', 'Light', 'Dark']);
 assert.equal(appearance.current, 'Automatic');
