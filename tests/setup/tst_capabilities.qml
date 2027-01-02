@@ -11,8 +11,9 @@ TestCase {
             var caps={home:!!(mask&1), privacy:!!(mask&2), companion:!!(mask&4), remote:!!(mask&8)};
             var f=flow.createObject(this,{capabilities:caps});
             f.reset("setup");
-            var expected=["setup","profileName"];
+            var expected=["setup"];
             if (caps.home) expected.push("home");
+            expected.push("profileCreated");
             if (caps.privacy) expected.push("privacy");
             expected.push("analytics","tmdb");
             if (caps.companion) expected.push("paired");
@@ -21,9 +22,13 @@ TestCase {
             expected.push("done");
             for (var i=1;i<expected.length;i++) {
                 if (f.step==="remote") f.cursor=1;
-                // SetupWizard resumes manual setup after the profile is saved.
-                if (f.step==="profileName") f.nextManual("setup",false);
-                else f.confirm(true);
+                f.confirm(true);
+                if (expected[i]==="profileCreated") {
+                    compare(f.step,"profileName");
+                    // SetupWizard replaces the name page after saving the profile.
+                    f.profileName="Ada";
+                    f.visit("profileCreated",false,0,true);
+                }
                 compare(f.step,expected[i]);
             }
             var choices=f.choices("en","US");
@@ -44,11 +49,12 @@ TestCase {
         f.reset("profileName");
         f.cursor=1;
         f.confirm(false);
-        compare(f.step,"home");
+        compare(f.step,"privacy");
         compare(f.profileName,"");
         compare(f.profileImage,"");
         f.previous();
-        compare(f.cursor,1);
+        compare(f.step,"profileName");
+        compare(f.cursor,0);
         f.destroy();
     }
 
@@ -57,7 +63,8 @@ TestCase {
         f.reset("setup");
         f.confirm(false);
         compare(f.step,"profileName");
-        f.nextManual("setup",false);
+        f.cursor=1;
+        f.confirm(false);
         compare(f.cursor,0);
         compare(f.choices("en","US").analytics,"off");
         f.confirm(false);
@@ -77,7 +84,8 @@ TestCase {
         f.reset("setup");
         f.confirm(false);
         compare(f.step,"profileName");
-        f.nextManual("setup",false);
+        f.cursor=1;
+        f.confirm(false);
         compare(f.step,"privacy");
         f.confirm(false);
         compare(f.step,"analytics");
@@ -97,6 +105,9 @@ TestCase {
             var f=flow.createObject(this,{capabilities:{privacy:false,companion:false}});
             f.reset("home");
             f.cursor=i;
+            f.confirm(false);
+            compare(f.step,"profileName");
+            f.cursor=1;
             f.confirm(false);
             compare(f.step,"analytics");
             compare(f.cursor,0);

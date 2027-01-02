@@ -61,7 +61,7 @@ Item {
             imageMask:visible ? Qt.resolvedUrl("../../assets/ui/home-symbols/film.fill.png") : ""
             ink:Style.setupAccent
         }
-        Text {
+        UiText {
             visible:step.name==="profileName"
             anchors.centerIn:parent
             font:Style.face(90,Font.Normal)
