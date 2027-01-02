@@ -822,13 +822,14 @@
       "Aus Backup wiederherstellen"
     ],
     "profileName": [
-      "Standardprofil",
+      "Profile",
       "Wähle einen Namen für das Standardprofil. Weitere Profile kannst du später in den Einstellungen hinzufügen.",
-      "Standardprofil erstellen"
+      "Standardprofil erstellen",
+      "Später"
     ],
     "backup": [
       "Backup wiederherstellen",
-      "Lege dein Backup vor der Einrichtung über die Dateifreigabe im folgenden Ordner ab. Die Liste wird automatisch aktualisiert."
+      "Füge über die Dateifreigabe ein Backup zum Ordner „backups“ hinzu. Die Liste wird automatisch aktualisiert."
     ],
     "password": "Backup-Passwort eingeben",
     "incorrect": "Prüfe das Passwort und versuche es erneut.",
@@ -889,7 +890,7 @@
     ],
     "offline": "Koppeln mit Home Assistant nicht möglich. Versuche es später erneut.",
     "paired": [
-      "Home Assistant gekoppelt",
+      "Steuerung eingerichtet",
       "Du kannst jetzt im Kontrollzentrum auf deine Geräte zugreifen.",
       "Weiter"
     ],
@@ -903,7 +904,7 @@
       "LG Magic Remote",
       "Erfahre, wie du mit der LG Magic Remote das Kontrollzentrum und den App-Umschalter öffnest.",
       "Weiter",
-      "Überspringen"
+      "Später"
     ],
     "controlLesson": [
       "Kontrollzentrum",
@@ -916,7 +917,28 @@
     "learnMore": [
       "Weitere Informationen",
       "Passe deine Fernbedienung unter „Einstellungen“ > „Fernbedienung und Geräte“ an. Weitere Informationen findest du unter github.com/myhades/tvos-suite."
-    ]
+    ],
+    "tmdb": [
+      "TMDB",
+      "Lade deinen TMDB-API-Schlüssel über die Dateifreigabe hoch, um hochauflösende Film- und Serienposter auf dem Home-Bildschirm anzuzeigen.",
+      "Dateifreigabe aktivieren",
+      "Später"
+    ],
+    "sharingFailed": "Die Dateifreigabe ist nicht verfügbar. Versuche es später erneut.",
+    "profileCreated": [
+      "Profil erstellt",
+      "Du kannst in den Einstellungen weitere Profile hinzufügen.",
+      "Weiter"
+    ],
+    "openSharing": "Dateifreigabe aktivieren",
+    "viewSharing": "Dateifreigabe anzeigen",
+    "tmdbInstructions": "Melde dich im Browser bei TMDB an und öffne themoviedb.org/settings/api. Falls du noch keinen API-Schlüssel hast, folge den Anweisungen, um einen anzufordern.\n\nKopiere den 32-stelligen API-Schlüssel, nicht das Lesezugriffstoken. Speichere nur den Schlüssel als reine Textdatei mit dem Namen tmdb.key ohne die Endung .txt.\n\nGehe zurück und aktiviere die Dateifreigabe. Öffne auf einem Gerät im selben Netzwerk die angezeigte Adresse im Browser und gib das Passwort ein. Lade tmdb.key in den Ordner config hoch.",
+    "tmdbAbout": "Schlüssel anfordern",
+    "privacyAbout": "Über die Einschränkung von Tracking",
+    "privacyInstructions": "Diese Option beschränkt die Erkennung angesehener Inhalte und den Versand von Diagnoseberichten durch den Fernseher. Auf unterstützten Geräten schränkt sie auch Ad-Tracking ein und deaktiviert bestimmte Werbehinweise.\n\nDie Optionen hängen vom Fernseher ab. Wie einzelne Apps deine Daten verwenden, bleibt unverändert. Beim Ausschalten werden bereits geänderte Datenschutzeinstellungen des Fernsehers nicht zurückgesetzt.",
+    "familyAbout": "Über die Home Assistant-Integration",
+    "familyInstructions": "Home Assistant bündelt deine Smart-Home-Geräte. Mit der Integration für tvOS Suite wählst du aus, welche Kameras, Geräte und Szenen auf dem Fernseher verfügbar sind.\n\nHome Assistant liefert auch die Zeiten für Sonnenaufgang und Sonnenuntergang. Wenn du eine Wetterentität freigibst, kann der Snoopy-Bildschirmschoner neben der Tageszeit auch das Wetter vor Ort berücksichtigen.\n\nÖffne in den Einstellungen von Home Assistant den Marketplace. Wähle „Über Link hinzufügen“ und gib die folgende Adresse ein. Verbinde bei Bedarf GitHub. Füge das Repository hinzu, installiere tvOS Suite und starte Home Assistant neu.\n\nhttps://github.com/myhades/ha-tvos-suite\n\nÖffne in den Einstellungen von Home Assistant „Geräte & Dienste“ und füge tvOS Suite hinzu. Wähle den Fernseher oder gib die angezeigte Adresse ein. Gib den sechsstelligen Code ein und wähle die freizugebenden Entitäten aus.",
+    "moreInfo": "Weitere Informationen findest du unter %1."
   },
   "labels": [
     "Sprache",

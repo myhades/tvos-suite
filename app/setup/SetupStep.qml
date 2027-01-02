@@ -6,7 +6,11 @@ import "SetupPages.js" as Pages
 Item {
     id: step
     signal tutorialUnavailable()
-    property string backupPath
+    property string shareAction
+    property real pageTime
+    property bool keyAdded
+    property bool clearing
+    readonly property real headerHeight:caption.y+caption.height
     property string name
     property Item surface
     property var strings
@@ -14,12 +18,10 @@ Item {
     property bool current
     property bool turning
     property bool pressed
-    property real pageTime
     property bool waiting
     property bool suspended
     property int lesson
     property int tutorialDirection
-    property var backups
     property var settings
     property string address
     property string code
@@ -27,20 +29,20 @@ Item {
     readonly property var words: strings[name]
     readonly property bool remote: name==="remote"
     readonly property int familyHeight:360
-    readonly property bool family: name==="family"
+    readonly property bool illustrated: name==="family"
     readonly property bool restore: name==="backup"
     readonly property bool pairing: name==="pair" || name==="code"
     width:740; height:900
     Loader {
         id:illustration
-        active:step.remote || step.family
+        active:step.remote || step.illustrated
         anchors.fill:parent
         onStatusChanged: if (status===Loader.Error && step.remote) Qt.callLater(step.tutorialUnavailable)
         Component.onCompleted: if (active) setSource("SetupIllustration.qml", {
             surface:Qt.binding(function(){return step.surface;}),
             remote:step.remote,
-            familyHeight:step.familyHeight,
             pageTime:Qt.binding(function(){return step.pageTime;}),
+            familyHeight:step.familyHeight,
             panelOffset:Qt.binding(function(){return step.parent.x;}),
             lesson:Qt.binding(function(){return step.lesson;}),
             tutorialDirection:Qt.binding(function(){return step.tutorialDirection;}),
@@ -51,15 +53,28 @@ Item {
     }
     SetupSymbol {
         x:325; y:57; width:90; height:90
-        visible:!step.remote && !step.family
+        visible:!step.remote && !step.illustrated
         symbol:Pages.symbols[step.name] || ""
+        SymbolIcon {
+            anchors.fill:parent
+            visible:step.name==="tmdb"
+            imageMask:visible ? Qt.resolvedUrl("../../assets/ui/home-symbols/film.fill.png") : ""
+            ink:Style.setupAccent
+        }
+        Text {
+            visible:step.name==="profileName"
+            anchors.centerIn:parent
+            font:Style.face(90,Font.Normal)
+            color:Style.setupAccent
+            text:"\uDBC0\uDE6D"
+        }
         elapsed:step.iconTime
         departure:step.current ? 1 : Math.max(0,1-Math.abs(parent.x)/340)
     }
     Column {
         id:caption
         opacity:step.remote && illustration.item ? 1-illustration.item.hideHeading : 1
-        x:50; width:640; y:step.remote ? 60 : step.family ? step.familyHeight+30 : 184; spacing:10
+        x:50; width:640; y:step.remote ? 60 : step.illustrated ? step.familyHeight+30 : 184; spacing:10
         Item {
             width:parent.width; height:title.implicitHeight
             UiText {
@@ -76,16 +91,9 @@ Item {
         }
         SetupBody {
             surface:step.surface
-            panelPosition:Qt.point(caption.x,caption.y+y)
+            panelPosition:Qt.point(caption.x,caption.y+y+(step.restore ? step.parent.y : 0))
             width:parent.width
             text:step.words[1].replace(/Home Assistant/g,"Home\u00a0Assistant").replace(/tvOS Suite/g,"tvOS\u00a0Suite")
-        }
-        SetupBody {
-            visible:step.restore
-            surface:step.surface
-            panelPosition:Qt.point(caption.x,caption.y+y)
-            width:parent.width; wrapMode:Text.Wrap
-            text:visible ? step.backupPath : ""
         }
     }
     Column {
@@ -106,37 +114,19 @@ Item {
             text:step.strings.offline
         }
     }
-    Loader {
-        active:step.restore
-        x:64; width:612; y:caption.y+caption.height+16; height:900-y
-        sourceComponent:Item {
-            clip:true
-            ListView {
-                anchors.fill:parent
-                topMargin:20; bottomMargin:32; spacing:0
-                model:step.backups
-                currentIndex:step.cursor
-                highlightMoveDuration:180; highlightMoveVelocity:-1
-                preferredHighlightBegin:20; preferredHighlightEnd:height-32
-                highlightRangeMode:ListView.ApplyRange
-                interactive:false
-                delegate:SetupButton {
-                    width:500; x:56
-                    surface:step.surface
-                    label:modelData.replace(/\.tvossuite$/i,"")
-                    suspended:step.suspended
-                    highlighted:step.current && index===step.cursor
-                    pressed:highlighted && step.pressed
-                    turning:step.turning
-                    readonly property real rowTop:y-ListView.view.contentY
-                    opacity:Math.min(1,Math.max(0,(rowTop+height)/56),Math.max(0,(ListView.view.height-rowTop)/56))
-                }
-            }
-        }
-    }
     Column {
         x:120; anchors.bottom:parent.bottom; anchors.bottomMargin:42
         opacity:step.remote && illustration.item ? 1-illustration.item.hideButtons : 1
+        SetupButton {
+            visible:!!Pages.about[step.name]
+            compact:true
+            surface:step.surface
+            label:Pages.aboutTitle(step.name,step.strings,Ui.text("About Analytics & Privacy"))
+            highlighted:step.current && step.cursor===-1
+            pressed:highlighted && step.pressed
+            suspended:step.suspended
+            turning:step.turning
+        }
         Repeater {
             model:step.words.slice(2)
             SetupButton {
@@ -145,7 +135,9 @@ Item {
                 waiting:step.waiting
                 busy:waiting && index===0
                 z:highlighted ? -1 : 0
-                label:modelData; highlighted:step.current && !waiting && index===step.cursor
+                label:step.name!=="tmdb" ? modelData : index===0 ? step.shareAction :
+                    step.keyAdded ? step.strings.paired[2] : modelData
+                highlighted:step.current && !step.clearing && !waiting && index===step.cursor
                 pressed:highlighted && step.pressed
                 turning:step.turning
             }

@@ -368,7 +368,6 @@ def prepare(app, engine, setup, snapshot):
         snapshot["freshSetup"] = directory != CACHE / "setup"
         bridge = PreviewSetupService(directory, app, backups=CACHE / "tvos_suite" / "backups")
         engine.rootContext().setContextProperty("setupService", bridge)
-        engine.rootContext().setContextProperty("setupBackupPath", bridge.backups.as_posix())
         if restored:
             snapshot["setupChoices"] = {
                 "privacy": (bridge.DATA / "privacy/enabled").is_file(),

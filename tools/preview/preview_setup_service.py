@@ -12,10 +12,12 @@ from PyQt5.QtCore import QObject, QProcess, pyqtSignal, pyqtSlot
 
 from launcher_service import LauncherService
 from maintenance import backup_archive, user_data
+from maintenance.sharing import SetupShare
 from preview_paths import REOPEN_PROFILE
 
 
 class PreviewSetupService(QObject):
+    shared = pyqtSignal(bool, "QVariantMap", arguments=["enabled", "details"])
     listening = pyqtSignal(str, str, arguments=["address", "host"])
     verified = pyqtSignal(str, arguments=["result"])
     imported = pyqtSignal(bool, arguments=["ok"])
@@ -31,10 +33,16 @@ class PreviewSetupService(QObject):
         self.stage = None
         self.document = None
         self.receiver = None
+        self.setup_share = SetupShare()
         self.imported.connect(self._restart_on_success)
         app.aboutToQuit.connect(self.close)
 
+    @pyqtSlot(bool, bool)
+    def share(self, enabled, renew):
+        self.shared.emit(enabled, self.setup_share.update("127.0.0.1", self.LIBRARY.resolve(), enabled, renew))
+
     def close(self):
+        self.setup_share.close()
         self.worker.shutdown(wait=True)
         self.discard()
         self.stop_receiver()
@@ -93,7 +101,11 @@ class PreviewSetupService(QObject):
 
     @pyqtSlot(result="QStringList")
     def scan(self):
-        return backup_archive.backups(self.backups)
+        files = backup_archive.backups(self.backups)
+        local = self.LIBRARY / "backups"
+        if local != self.backups and local.is_dir():
+            files = sorted(set(files + backup_archive.backups(local)), reverse=True)
+        return files
 
     @staticmethod
     def require(condition, error):
@@ -126,7 +138,9 @@ class PreviewSetupService(QObject):
         self.discard()
         try:
             self.require(name in self.scan(), "Missing backup")
-            path = self.backups / name
+            path = self.LIBRARY / "backups" / name
+            if not path.is_file():
+                path = self.backups / name
             self.DATA.mkdir(parents=True, exist_ok=True)
             self.LIBRARY.mkdir(parents=True, exist_ok=True)
             self.stage = tempfile.TemporaryDirectory(dir=self.LIBRARY)

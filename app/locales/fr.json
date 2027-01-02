@@ -822,13 +822,14 @@
       "Restaurer une sauvegarde"
     ],
     "profileName": [
-      "Profil par défaut",
+      "Profils",
       "Choisissez un nom pour le profil par défaut. Vous pourrez ajouter d’autres profils dans Réglages.",
-      "Créer le profil par défaut"
+      "Créer le profil par défaut",
+      "Plus tard"
     ],
     "backup": [
       "Restaurer une sauvegarde",
-      "Avant la configuration, utilisez « Partage de fichiers » pour placer votre sauvegarde dans le dossier ci-dessous. La liste s’actualise automatiquement."
+      "Utilisez le partage de fichiers pour ajouter une sauvegarde au dossier « backups ». La liste s’actualise automatiquement."
     ],
     "password": "Mot de passe de la sauvegarde",
     "incorrect": "Vérifiez le mot de passe, puis réessayez.",
@@ -889,7 +890,7 @@
     ],
     "offline": "Impossible de jumeler le téléviseur avec Home Assistant. Réessayez plus tard.",
     "paired": [
-      "Home Assistant jumelé",
+      "Commandes de Maison configurées",
       "Vous pouvez maintenant accéder à vos accessoires depuis le centre de contrôle.",
       "Continuer"
     ],
@@ -903,7 +904,7 @@
       "LG Magic Remote",
       "Découvrez comment ouvrir le centre de contrôle et le sélecteur d’app avec votre LG Magic Remote.",
       "Continuer",
-      "Ignorer"
+      "Plus tard"
     ],
     "controlLesson": [
       "Centre de contrôle",
@@ -916,7 +917,28 @@
     "learnMore": [
       "En savoir plus",
       "Personnalisez votre télécommande dans Réglages > Télécommande et appareils.\nEn savoir plus sur github.com/myhades/tvos-suite."
-    ]
+    ],
+    "tmdb": [
+      "TMDB",
+      "Pour afficher des affiches de films et de séries en haute définition sur l’écran d’accueil, transférez votre clé API TMDB via le partage de fichiers.",
+      "Activer le partage de fichiers",
+      "Plus tard"
+    ],
+    "sharingFailed": "Le partage de fichiers est indisponible. Réessayez dans un instant.",
+    "profileCreated": [
+      "Profil créé",
+      "Vous pouvez ajouter d’autres profils dans Réglages.",
+      "Continuer"
+    ],
+    "openSharing": "Activer le partage de fichiers",
+    "viewSharing": "Voir le partage de fichiers",
+    "tmdbInstructions": "Connectez-vous à TMDB dans un navigateur et accédez à themoviedb.org/settings/api. Si vous n’avez pas de clé API, suivez les instructions pour en demander une.\n\nCopiez la clé API de 32 caractères et non le jeton de lecture. Enregistrez uniquement la clé dans un fichier texte brut nommé tmdb.key, sans extension .txt.\n\nRevenez en arrière et activez le partage de fichiers. Sur un appareil du même réseau, ouvrez l’adresse affichée sur votre téléviseur et saisissez le mot de passe. Transférez tmdb.key dans le dossier config.",
+    "tmdbAbout": "Obtenir une clé",
+    "privacyAbout": "À propos de la limitation du suivi",
+    "privacyInstructions": "Cette option limite la reconnaissance des contenus regardés et l’envoi de rapports de diagnostic par le téléviseur. Elle limite également le suivi publicitaire et désactive certaines promotions si le téléviseur le permet.\n\nLes options varient selon le téléviseur. Les apps conservent leurs propres réglages. Désactiver cette option ne rétablit pas les réglages de confidentialité précédents du téléviseur.",
+    "familyAbout": "À propos de l’intégration Home Assistant",
+    "familyInstructions": "Home Assistant regroupe vos appareils connectés. L’intégration tvOS Suite vous permet de choisir les caméras, accessoires et scènes disponibles sur votre téléviseur.\n\nHome Assistant fournit aussi les heures de lever et de coucher du soleil. Si vous partagez une entité météo, l’économiseur d’écran Snoopy peut tenir compte de la météo locale et du moment de la journée.\n\nDans les réglages de Home Assistant, ouvrez Marketplace. Choisissez « Ajouter à partir d’un lien » et saisissez l’adresse ci-dessous. Connectez GitHub si nécessaire. Ajoutez le dépôt, installez tvOS Suite et redémarrez Home Assistant.\n\nhttps://github.com/myhades/ha-tvos-suite\n\nDans les paramètres de Home Assistant, ouvrez « Appareils et services » et ajoutez tvOS Suite. Choisissez le téléviseur ou saisissez son adresse, entrez le code à six chiffres, puis sélectionnez les entités à partager.",
+    "moreInfo": "Pour en savoir plus, consultez %1."
   },
   "labels": [
     "Langue",

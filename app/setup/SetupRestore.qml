@@ -23,9 +23,9 @@ Item {
         if (!backend || paused || checking || entering || importing) return;
         var list=restore.backend.scan();
         if (JSON.stringify(list)===JSON.stringify(backups)) return;
-        var previous=backups[cursor];
+        var previous=backups[cursor-1];
         backups=list;
-        restore.selected(Math.max(0,list.indexOf(previous)));
+        restore.selected(cursor===0 ? 0 : Math.min(list.length,Math.max(1,list.indexOf(previous)+1)));
     }
     Timer {
         interval:800; running:restore.scanning; repeat:true; triggeredOnStart:true
@@ -45,8 +45,8 @@ Item {
         failed();
     }
     function begin() {
-        if (!backups[cursor] || checking || importing) return;
-        selectedFile=backups[cursor];
+        if (!backups[cursor-1] || checking || importing) return;
+        selectedFile=backups[cursor-1];
         wrongPassword=false;
         checkPassword("");
     }

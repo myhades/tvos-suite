@@ -18,8 +18,13 @@ function localized(language, spaced) {
     return result;
 }
 
-var symbols = {setup:"sparkles.tv", profileName:"house.fill", backup:"externaldrive.badge.timemachine", home:"home-screen",
+var symbols = {setup:"sparkles.tv", profileCreated:"checkmark.circle.fill", backup:"externaldrive.badge.timemachine", home:"home-screen",
                privacy:"privacy.handshake", analytics:"analytics", pair:"house.fill", catalog:"house.fill", code:"lock.fill",
                paired:"checkmark.circle.fill", updates:"gearshape.arrow.triangle.2.circlepath"}
 
-var panels = ["setup","profileName","backup","home","privacy","analytics","family","pair","code","catalog","paired","updates","remote"];
+var about = {analytics:true, tmdb:true, privacy:true, family:true};
+function aboutTitle(page,strings,analytics) {
+    return page==="analytics" ? analytics : strings[page+"About"] || "";
+}
+
+var panels = ["setup","profileName","profileCreated","home","privacy","analytics","tmdb","family","pair","code","catalog","paired","updates","remote"];

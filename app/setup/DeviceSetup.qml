@@ -1,7 +1,6 @@
 import QtQuick 2.9
 import WebOS.Global 1.0
 import "../data/Store.js" as Store
-import "../data/Catalog.js" as Catalog
 
 FocusScope {
     id: boot
@@ -76,7 +75,6 @@ FocusScope {
             deviceRegion:boot.country
             deviceBack:WebOS.Key_webOS_Back
             backend:service
-            backupPath:Catalog.BACKUP_DIR
             moviePlayer:boot.decoder && boot.decoder.status===Component.Ready ? boot.decoder : null
             onPrepareHome:service.finish(choices)
             onFinished:boot.finished()

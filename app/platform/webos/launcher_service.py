@@ -31,6 +31,7 @@ class LauncherService:
         self.journal = None
         self.library = Path("/media/internal/tvos_suite") if on_tv else None
         self.sharing = None
+        self.setup_share = None
         self.library_changed = self.refresh_tv
         self.pending_changes = {}
         self.change_lock = threading.Lock()
@@ -87,6 +88,8 @@ class LauncherService:
     def close(self):
         self.server.shutdown()
         self.server.server_close()
+        if self.setup_share:
+            self.setup_share.close()
         if self.sharing:
             self.sharing.stop()
         if self.bridge:
@@ -244,15 +247,28 @@ class LauncherService:
             return 200, {"url": "http://" + self.sharing.host, "code": self.sharing.pin,
                          "remaining": max(1, int(self.sharing.deadline - time.monotonic()) + 1)}
 
+    def setup_complete(self):
+        try:
+            state = json.loads((self.directory.parent / "setup.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return isinstance(state, dict) and state.get("complete") is True
+
     def dispatch(self, method, path, data):
+        if self.library and path == "/ui/setup/sharing" and method == "POST":
+            from maintenance.sharing import SetupShare
+            with self.lock:
+                if self.on_tv and data.get("enabled") and self.setup_complete():
+                    return 403, {}
+                if not self.setup_share:
+                    self.setup_share = SetupShare()
+                renew = data.get("renew") is True
+                return 200, self.setup_share.update("" if renew else local_address(), self.library,
+                                                    data.get("enabled"), renew)
         if self.library and path == "/ui/file-sharing" and method == "POST":
             return self.file_sharing(data.get("enabled"))
         if self.on_tv and method == "GET" and path == "/ui/setup":
-            try:
-                state = json.loads((self.directory.parent / "setup.json").read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                state = {}
-            complete = isinstance(state, dict) and state.get("complete") is True
+            complete = self.setup_complete()
             files = []
             if not complete:
                 if not self.companion_ready.is_set():

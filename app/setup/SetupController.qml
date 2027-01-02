@@ -21,6 +21,12 @@ Item {
     function request(action,data,done) {
         Maintenance.send(client,appId,call,action,data,done);
     }
+    signal shared(bool enabled, var details)
+    function share(enabled, renew) {
+        client.request("/ui/setup/sharing",{enabled:enabled,renew:renew},function(reply) {
+            service.shared(enabled,reply || {});
+        });
+    }
     function scan() {
         if (!reading) {
             reading=true;

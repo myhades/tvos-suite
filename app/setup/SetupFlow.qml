@@ -15,8 +15,10 @@ QtObject {
     }
     function nextManual(after, knownPairing) {
         if (after==="setup" && supports("home")) { visit("home"); return; }
-        if ((after==="setup" || after==="home") && supports("privacy")) { visit("privacy"); return; }
-        if (after!=="analytics") { visit("analytics"); return; }
+        if (after==="setup" || after==="home") { visit(profileName ? "profileCreated" : "profileName"); return; }
+        if (after==="profile" && supports("privacy")) { visit("privacy"); return; }
+        if (after==="analytics") { visit("tmdb"); return; }
+        if (after!=="tmdb") { visit("analytics"); return; }
         if (!supports("companion")) { visit("updates"); return; }
         paired=paired || knownPairing;
         visit(paired ? "paired" : "family");
@@ -54,7 +56,7 @@ QtObject {
         if (!history.length) return;
         var last=history[history.length-1];
         history=history.slice(0,-1);
-        visit(last.step,true,last.cursor);
+        visit(last.step,true,last.step==="profileName" ? 0 : last.cursor);
     }
     function pairingChangedTo(next) {
         if (!pairing || next===step) return;
@@ -72,9 +74,15 @@ QtObject {
         var yes=cursor===0;
         switch (step) {
         case "setup":
-            visit(yes ? "profileName" : "backup");
+            if (yes) nextManual("setup",false);
+            else visit("backup");
             break;
-        case "profileName": nameRequested(); break;
+        case "profileCreated": nextManual("profile",false); break;
+        case "profileName":
+            if (yes) nameRequested();
+            else { profileName=""; profileImage=""; nextManual("profile",false); }
+            break;
+        case "tmdb": nextManual(step,knownPairing); break;
         case "backup": restoreRequested(); break;
         case "home": useHome=yes; nextManual(step,knownPairing); break;
         case "privacy": privacy=yes; nextManual(step,knownPairing); break;

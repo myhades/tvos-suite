@@ -95,8 +95,7 @@ Item {
         width:parent.width; height:art.remote ? 696 : art.familyHeight
         opacity:art.progress
         layer.enabled:true
-        // The remote's shade is a uniform tint. Only Home Controls has
-        // artwork in this layer. The contour and seam still run at full size.
+        // Only the remote uses a uniform tint without artwork.
         layer.textureSize:art.remote ? Qt.size(1,1) : Qt.size(width*2,height*2)
         layer.effect:ShaderEffect {
             property variant source
@@ -135,17 +134,13 @@ Item {
             opacity:art.remote ? 1 : art.active ? mixAmount : 1-mixAmount
         }
         Loader {
-            readonly property real inset:56
-            x:parent.width-width-inset
-            y:inset
-            active: !art.remote
+            active:!art.remote
+            x:art.width-width-56; y:56
             sourceComponent:Rectangle {
-                // Capture of ControlCenter's Home tab, cropped to the TV's upper right.
                 width:704; height:324
                 radius:9; color:"#111316"; border.width:2; border.color:"#60656b"
                 Image {
-                    anchors.top:parent.top; anchors.right:parent.right; anchors.margins:6
-                    width:698; height:305
+                    y:6; width:698; height:305
                     source:"assets/home-controls.jpg"; smooth:true; mipmap:true; asynchronous:true
                 }
             }

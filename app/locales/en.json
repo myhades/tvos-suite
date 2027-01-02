@@ -822,13 +822,14 @@
       "Restore from Backup"
     ],
     "profileName": [
-      "Default Profile",
+      "Profiles",
       "Choose a name for the default profile. You can add more profiles later in Settings.",
-      "Create Default Profile"
+      "Create Default Profile",
+      "Not Now"
     ],
     "backup": [
       "Restore from Backup",
-      "Before setup, use File Sharing to add your backup to the folder below. The list updates automatically."
+      "Use File Sharing to add a backup to the “backups” folder. The list updates automatically."
     ],
     "password": "Enter Backup Password",
     "incorrect": "Check the password and try again.",
@@ -889,7 +890,7 @@
     ],
     "offline": "Unable to pair with Home Assistant. Try again later.",
     "paired": [
-      "Home Assistant Paired",
+      "Home Controls Set Up",
       "You can now access your home accessories in Control Center.",
       "Continue"
     ],
@@ -903,7 +904,7 @@
       "LG Magic Remote",
       "Learn how to open Control Center and the App Switcher with your LG Magic Remote.",
       "Continue",
-      "Skip"
+      "Not Now"
     ],
     "controlLesson": [
       "Control Center",
@@ -916,7 +917,28 @@
     "learnMore": [
       "Learn More",
       "To customize your remote, go to Settings > Remote and Devices.\nFor more information, visit github.com/myhades/tvos-suite."
-    ]
+    ],
+    "tmdb": [
+      "TMDB",
+      "To see high-resolution movie and TV show posters on the Home Screen, use File Sharing to upload your TMDB API key.",
+      "Turn On File Sharing",
+      "Not Now"
+    ],
+    "sharingFailed": "File Sharing is unavailable. Try again in a moment.",
+    "profileCreated": [
+      "Profile Created",
+      "You can add more profiles in Settings.",
+      "Continue"
+    ],
+    "openSharing": "Turn On File Sharing",
+    "viewSharing": "View File Sharing",
+    "tmdbInstructions": "Sign in to TMDB in a web browser and go to themoviedb.org/settings/api. If you don’t have an API key, request one and follow the instructions.\n\nCopy the 32-character API key, not the read access token. Save just the key in a plain text file named tmdb.key. Make sure the name doesn’t end in .txt.\n\nGo back and turn on File Sharing. On a device on the same network, open the address shown on your TV and enter the password. Open the config folder and upload tmdb.key.",
+    "tmdbAbout": "How to Get a Key",
+    "privacyAbout": "About Reduce Tracking",
+    "privacyInstructions": "Reduce Tracking limits how your TV recognizes what you watch and sends diagnostic reports. It also limits ad tracking and turns off some promotions where supported.\n\nAvailable controls vary by TV. This setting doesn’t change how individual apps use your data. Turning it off won’t undo changes already made to your TV’s privacy settings.",
+    "familyAbout": "About Home Assistant Integration",
+    "familyInstructions": "Home Assistant brings your smart home devices together. With the tvOS Suite integration, you can choose which cameras, accessories, and scenes are available on your TV.\n\nHome Assistant also provides sunrise and sunset times. If you share a weather entity, the Snoopy screen saver can reflect local weather as well as the time of day.\n\nIn Home Assistant, open Marketplace in Settings. Choose Add from link and enter the address below. Connect GitHub if prompted. Add the repository, install tvOS Suite, then restart Home Assistant.\n\nhttps://github.com/myhades/ha-tvos-suite\n\nIn Home Assistant, open Devices & services in Settings and add tvOS Suite. Select your TV or enter the address shown. Enter the six-digit code, then choose which entities to share.",
+    "moreInfo": "For more information, visit %1."
   },
   "labels": [
     "Language",

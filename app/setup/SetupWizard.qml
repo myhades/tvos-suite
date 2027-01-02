@@ -3,8 +3,10 @@ import QtQuick.Window 2.3
 import "../data/Store.js" as Store
 import "SetupPages.js" as Pages
 import "controls"
+import "../settings/LegalText.js" as LegalText
 import "greeting"
 import "../design/materials"
+import "../design/materials/GlassLighting.js" as Lighting
 import "../design/motion"
 import "../ui"
 import "../design/motion/Curves.js" as Curves
@@ -15,7 +17,6 @@ FocusScope {
     id: win
     property var capabilities: ({})
     property var backend
-    property string backupPath
     property string deviceLanguage
     property string deviceRegion
     property Component moviePlayer
@@ -49,6 +50,15 @@ FocusScope {
     readonly property alias checking: restore.checking
     readonly property alias importing: restore.importing
     readonly property var strings: Pages.localized(language, Messages.spaced)
+    SetupSharing {
+        id:sharing
+        backend:win.backend; strings:win.strings
+        watchingKey:win.currentStep==="tmdb"
+        photoRequested:!!profileEntry.item && profileEntry.item.sheetDialog.active
+        onCredentials:dialog.alert(Ui.text("File Sharing"),message)
+        onPhotoHint:if (profileEntry.item)
+            profileEntry.item.sheetDialog.message=Ui.text("Use File Sharing to add photos to the “profiles” folder.")+"\n\n"+message
+    }
     property string previous: ""
     property int direction: 1
     readonly property bool teaching: currentStep==="remote" && lesson>0
@@ -108,8 +118,25 @@ FocusScope {
             intro.restart();
         } }
     }
+    readonly property bool hasDetails: !!Pages.about[currentStep]
     function confirm() {
-        var paired=currentStep==="analytics" &&
+        if (hasDetails && cursor===-1) { details.active=true; return; }
+        if ((currentStep==="tmdb" || currentStep==="backup") && cursor===0) {
+            sharing.open();
+            return;
+        }
+        // Keep the outgoing button in place while focus clears. Lists and
+        // the tutorial have their own timing, as do actions that show progress.
+        if (["setup","home","privacy","analytics","updates","paired","profileCreated","tmdb"].indexOf(currentStep)>=0 ||
+                (cursor>0 && (currentStep==="profileName" || currentStep==="family"))) {
+            releaseButton.start();
+            return;
+        }
+        acceptChoice();
+    }
+    Timer { id:releaseButton; interval:185; onTriggered:win.acceptChoice() }
+    function acceptChoice() {
+        var paired=currentStep==="tmdb" &&
                    flow.supports("companion") && (flow.paired || backend.is_paired());
         if (paired) backend.prepare_receiver();
         flow.confirm(paired);
@@ -125,7 +152,7 @@ FocusScope {
         NumberAnimation { target:win; property:"busyFade"; to:1; duration:190; easing.type:Easing.InOutSine }
         ScriptAction { script:win.prepareHome(flow.choices(win.language, win.region)) }
     }
-    function revealHome() { leave.start(); }
+    function revealHome() { sharing.close(); leave.start(); }
     SequentialAnimation {
         id:leave
         NumberAnimation { target:finalStamp; property:"opacity"; to:0; duration:290; easing.type:Easing.InOutSine }
@@ -207,7 +234,7 @@ FocusScope {
     readonly property bool canConfirm: dialog.active || (showingWelcome
         ? !finalStamp.item || finalStamp.item.closingHint>=1
         : currentStep!=="welcome" || (openingStamp.hintOpacity>=1))
-    readonly property bool moving: profileEntry.busy || link.preparing || ending || quickStart.running || checking || importing || restore.entering ||
+    readonly property bool moving: releaseButton.running || sharing.busy || profileEntry.busy || link.preparing || ending || quickStart.running || checking || importing || restore.entering ||
         (showingWelcome && farewell<530) || (turn.running && progress<.982) ||
         (intro.running && (currentStep==="welcome" || introTime<350))
     function open(opening) {
@@ -228,8 +255,8 @@ FocusScope {
         to:win.currentStep==="welcome" ? 0 : win.introDuration
         duration:win.currentStep==="welcome" ? 350 : win.introDuration
     }
-    // Chinese setup recording, 60 Hz. Zero is the old selection clearing
-    // (frame 235). Track the new pill relative to its final left edge.
+    // The 60 Hz Chinese recording tracks the list transition from focus loss.
+    // Detailed Setup at 6:17 holds a plain button still for another ~5–6 frames.
     readonly property var timing: Curves.fromPoints([
         [0,0],[17,0],[33,.01],[50,.04],[83,.14],[133,.32],[183,.505],
         [217,.595],[250,.678],[283,.747],[317,.802],[350,.845],
@@ -265,6 +292,11 @@ FocusScope {
         var back=k===Qt.Key_Backspace || k===Qt.Key_Escape || k===Qt.Key_Back || k===win.deviceBack;
         var ok=isConfirm(k);
         var step=k===Qt.Key_Up ? -1 : k===Qt.Key_Down ? 1 : 0;
+        if (details.item) {
+            if (back) details.item.opened=false;
+            else if (step) details.item.scroll(step);
+            return;
+        }
         if (dialog.blocking) {
             if (!dialog.shown) return;
             if (ok || back) dialog.dismiss(ok);
@@ -301,8 +333,8 @@ FocusScope {
             }
         } else if (ok) confirm();
         else if (!showingWelcome) {
-            var count=currentStep==="backup" ? restore.backups.length : strings[currentStep].length-2;
-            flow.cursor=Math.max(0,Math.min(count-1,cursor+step));
+            var count=currentStep==="backup" ? 1+restore.backups.length : strings[currentStep].length-2;
+            flow.cursor=Math.max(hasDetails ? -1 : 0,Math.min(count-1,cursor+step));
         }
     }
     Item {
@@ -371,159 +403,202 @@ FocusScope {
             SetupGlass {
                 id: panel
                 x:590; y:90; width:740; height:900
-                backdrop:win.glassSource; opacity:win.reveal*(1-win.dismissed)
+                backdrop:win.glassSource; opacity:win.reveal*(1-win.dismissed)*(details.item ? 1-details.item.opacity : 1)
                 visible:opacity>0 || intro.running
                 clip:true
-                Repeater {
-                    model:Pages.panels
-                    Loader {
-                        readonly property string panelName:modelData
-                        readonly property bool selected: win.showingWelcome || win.currentStep==="welcome" ? win.previous===panelName : win.currentStep===panelName
-                        readonly property bool onStage: (selected && win.dismissed<1 && (win.currentStep!=="welcome" || win.reveal>0)) || (win.previous===panelName && win.progress<1)
-                        // Incubate only the upcoming illustrated page. Reuse that
-                        // instance during the turn and release it on departure.
-                        readonly property bool preparing: (panelName==="family" && win.currentStep==="analytics" && flow.supports("companion") && !flow.paired) ||
-                            (panelName==="remote" && win.currentStep==="updates" && flow.useHome && flow.supports("remote") && flow.tutorialAvailable)
-                        active: onStage || preparing
-                        visible: onStage
-                        asynchronous: !onStage
-                        x:win.showingWelcome ? 0 : win.pageOffset(panelName)
-                        opacity:win.content*(selected ? 1 : Math.min(1,10*(1-win.progress)))
-                        sourceComponent:Component {
-                            SetupStep {
-                                onTutorialUnavailable: {
-                                    flow.tutorialAvailable=false;
-                                    if (flow.step==="remote") flow.visit("done", false, 0, true);
+                Item {
+                    anchors.fill:parent
+                    // Only travelling pages can cross the rim. At rest text renders directly.
+                    layer.enabled:win.progress<1
+                    layer.smooth:true
+                    layer.textureSize:Qt.size(Math.ceil(width*canvas.scale),Math.ceil(height*canvas.scale))
+                    layer.effect:ShaderEffect {
+                        property variant source
+                        property real inset:panel.surface.rimExtent
+                        fragmentShader:"
+                            varying highp vec2 qt_TexCoord0;
+                            uniform sampler2D source;
+                            uniform highp float inset;
+                            uniform lowp float qt_Opacity;
+                            "+Lighting.contour+"
+                            void main() {
+                                highp vec2 p=(qt_TexCoord0-.5)*vec2(740.,900.);
+                                highp float d=continuousContour(abs(p)-vec2(281.,361.),vec2(89.),vec2(3.),sign(p)).z;
+                                gl_FragColor=texture2D(source,qt_TexCoord0)*clamp(-d-inset,0.,1.)*qt_Opacity;
+                            }"
+                    }
+                    Repeater {
+                        model:Pages.panels
+                        Loader {
+                            readonly property string panelName:modelData
+                            readonly property bool selected: win.showingWelcome || win.currentStep==="welcome" ? win.previous===panelName : win.currentStep===panelName
+                            readonly property bool onStage: (selected && win.dismissed<1 && (win.currentStep!=="welcome" || win.reveal>0)) || (win.previous===panelName && win.progress<1)
+                            // Incubate only the upcoming illustrated page. Reuse that
+                            // instance during the turn and release it on departure.
+                            readonly property bool preparing: (panelName==="family" && win.currentStep==="tmdb" && flow.supports("companion") && !flow.paired) ||
+                                (panelName==="remote" && win.currentStep==="updates" && flow.useHome && flow.supports("remote") && flow.tutorialAvailable)
+                            active: onStage || preparing
+                            visible: onStage
+                            asynchronous: !onStage
+                            x:win.showingWelcome ? 0 : win.pageOffset(panelName)
+                            opacity:win.content*(selected ? 1 : Math.min(1,10*(1-win.progress)))
+                            sourceComponent:Component {
+                                SetupStep {
+                                    onTutorialUnavailable: {
+                                        flow.tutorialAvailable=false;
+                                        if (flow.step==="remote") flow.visit("done", false, 0, true);
+                                    }
+                                    pageTime:illustrated ? win.turnTime : 0
+                                    shareAction:sharing.label
+                                    keyAdded:sharing.keyAdded
+                                    clearing:current && releaseButton.running
+                                    surface:panel.surface
+                                    name:panelName; strings:win.strings
+                                    current:selected; cursor:win.cursor; turning:win.moving
+                                    waiting:panelName==="tmdb" ? sharing.busy : panelName==="profileName" ? profileEntry.busy || (!current && win.direction>0 && !!flow.profileName)
+                                        : panelName==="family" && (link.preparing || (!current && win.currentStep==="pair" && win.direction>0))
+                                    address:link.deviceAddress
+                                    settings:link.settings
+                                    code:link.code
+                                    lesson:remote ? win.lesson : 0
+                                    tutorialDirection:!win.teaching || !win.heldKey ? 0 :
+                                        win.isConfirm(win.heldKey) || win.heldKey===Qt.Key_Right ? 1 : -1
+                                    suspended:dialog.active || details.active || refocusDetails.running
+                                    pressed:win.isConfirm(win.heldKey) && !details.active && !dialog.active && (!win.teaching || win.lesson===3)
+                                    iconTime:win.iconTime(current)
                                 }
-                                pageTime:family ? win.turnTime : 0
-                                backupPath:win.backupPath
-                                surface:panel.surface
-                                name:panelName; strings:win.strings
-                                current:selected; cursor:win.cursor; turning:win.moving
-                                backups:restore.backups
-                                waiting:panelName==="profileName" ? profileEntry.busy || (!current && win.direction>0)
-                                    : family && (link.preparing || (!current && win.currentStep==="pair" && win.direction>0))
-                                address:link.deviceAddress
-                                settings:link.settings
-                                code:link.code
-                                lesson:remote ? win.lesson : 0
-                                tutorialDirection:!win.teaching || !win.heldKey ? 0 :
-                                    win.isConfirm(win.heldKey) || win.heldKey===Qt.Key_Right ? 1 : -1
-                                suspended:dialog.active
-                                pressed:win.isConfirm(win.heldKey) && !dialog.active && (!win.teaching || win.lesson===3)
-                                iconTime:win.iconTime(current)
                             }
                         }
                     }
-                }
-                Repeater {
-                    model:2
-                    delegate: Item {
-                        id: sheet
-                        readonly property bool second:index===1
-                        readonly property var entries:second ? win.regions : win.languages
-                        readonly property int cursor:second ? win.regionIndex : win.langIndex
-                        readonly property string sheetName:second ? "region" : "language"
-                        readonly property bool current:win.currentStep===sheetName
-                        width:740; height:900
-                        x:win.pageOffset(sheetName)
-                        visible:Math.abs(x)<width
-                        opacity:win.content
-                        onCursorChanged: if (current) list.position(!win.moving)
-                        onCurrentChanged: if (current) list.position(false)
-                        // The heading travels with the rows. Retail 27.3.1 keeps
-                        // focus between y=305 and 775 on the 1080p canvas.
-                        Item {
-                            id: list
-                            x:64; width:612; height:sheet.height
-                            clip:true
-                            readonly property int divider:sheet.second ? win.regionList.divider : -1
-                            readonly property int gap:divider<0 ? 0 : divider===0 ? 95 : 79
-                            readonly property int capacity:Math.ceil(height/86)+4
-                            readonly property int first:Math.max(0,Math.floor((scroll-262-gap)/86)-1)
-                            readonly property int limit:Math.max(0,center(sheet.entries.length-1)-815)
-                            property real scroll:0
-                            function center(i) { return 305+i*86+(i>=divider ? gap : 0); }
-                            function position(animate) {
-                                var y=center(sheet.cursor);
-                                var offset=slide.running ? slide.to : scroll;
-                                var target=Math.max(0,Math.min(limit,Math.max(y-685,Math.min(offset,y-215))));
-                                if (animate && target===offset) return;
-                                slide.stop();
-                                if (!animate || Accessibility.reduced) scroll=target;
-                                else { slide.to=target; slide.start(); }
-                            }
-                            FocusScroll { id:slide; target:list; property:"scroll" }
-                            SetupGlobe {
-                                width:89; height:89
-                                x:(list.width-width)/2; y:103-height/2-list.scroll
-                                region:sheet.second
-                                elapsed:win.iconTime(sheet.current)
-                                departure:sheet.current ? 1 : Math.max(0,1-Math.abs(sheet.x)/340)
-                            }
-                            UiText {
-                                x:56; y:181-list.scroll; height:54; width:500
-                                verticalAlignment:Text.AlignVCenter
-                                text:Pages.labels(sheet.second ? win.language : win.initial)[sheet.second ? 1 : 0]
-                                color:Style.setupHeading; font:Style.setupTitle
-                            }
-                            // Draw glyphs directly at the window resolution. Fade only edge rows.
-                            // Reuse a bounded number of rows. The group label never receives focus.
-                            Repeater {
-                                model:Math.min(list.capacity,sheet.entries.length)
-                                delegate:Item {
-                                    id: row
-                                    readonly property int slot:index+list.capacity*Math.max(0,Math.ceil((list.first-index)/list.capacity))
-                                    readonly property string entry:sheet.entries[slot] || ""
-                                    visible:!!entry && y+height>0 && y<list.height
-                                    y:list.center(slot)-43-groupHeight-list.scroll
-                                    width:612; height:86+groupHeight
-                                    readonly property int groupHeight:slot===list.divider ? list.gap : 0
-                                    readonly property bool hot:(sheet.current || (win.currentStep==="welcome" && !sheet.second)) && sheet.cursor===slot
-                                    // The shadow falls on the panel, underneath adjacent pills.
-                                    z:hot ? -1 : 0
-                                    UiText {
-                                        visible:row.groupHeight>0; x:56; y:row.groupHeight-57; height:38
-                                        verticalAlignment:Text.AlignVCenter
-                                        font:Style.tvBody; color:"#abffffff"
-                                        text:Pages.labels(win.language)[2]
+                    Repeater {
+                        model:3
+                        delegate: Item {
+                            id: sheet
+                            readonly property bool backup:index===2
+                            readonly property bool second:index===1
+                            readonly property var entries:backup ? [sharing.label].concat(restore.backups) : second ? win.regions : win.languages
+                            readonly property int cursor:backup ? flow.cursor : second ? win.regionIndex : win.langIndex
+                            readonly property string sheetName:backup ? "backup" : second ? "region" : "language"
+                            readonly property bool current:win.currentStep===sheetName
+                            width:740; height:900
+                            x:win.pageOffset(sheetName)
+                            visible:Math.abs(x)<width
+                            opacity:win.content
+                            onCursorChanged: if (current) list.position(!win.moving)
+                            onCurrentChanged: if (current) list.position(false)
+                            // The heading travels with the rows. Retail 27.3.1 keeps
+                            // focus between y=305 and 775 on the 1080p canvas.
+                            Item {
+                                id: list
+                                x:sheet.backup ? 44 : 64; width:740-2*x; height:sheet.height
+                                clip:true
+                                readonly property int divider:sheet.backup ? 1 : sheet.second ? win.regionList.divider : -1
+                                readonly property int gap:sheet.backup ? 34 : divider<0 ? 0 : divider===0 ? 95 : 79
+                                readonly property int capacity:Math.ceil(height/86)+4
+                                readonly property int origin:sheet.backup ? backupHeader.height+60 : 305
+                                onOriginChanged:if (sheet.current) Qt.callLater(position,false)
+                                readonly property int first:Math.max(0,Math.floor((scroll-origin+43-gap)/86)-1)
+                                readonly property int limit:Math.max(0,center(sheet.entries.length-1)-815)
+                                property real scroll:0
+                                onLimitChanged:if (sheet.backup && sheet.current) Qt.callLater(position,false)
+                                function center(i) { return origin+i*86+(i>=divider ? gap : 0); }
+                                function position(animate) {
+                                    var y=center(sheet.cursor);
+                                    var offset=slide.running ? slide.to : scroll;
+                                    var target=Math.max(0,Math.min(limit,Math.max(y-685,Math.min(offset,y-215))));
+                                    if (sheet.cursor===0 || (sheet.backup && sheet.cursor===1)) target=0;
+                                    if (animate && target===offset) return;
+                                    slide.stop();
+                                    if (!animate || Accessibility.reduced) scroll=target;
+                                    else { slide.to=target; slide.start(); }
+                                }
+                                FocusScroll { id:slide; target:list; property:"scroll" }
+                                Loader {
+                                    id:backupHeader
+                                    active:sheet.backup && sheet.visible
+                                    x:-list.x; y:-list.scroll
+                                    sourceComponent:SetupStep {
+                                        name:"backup"; strings:win.strings; surface:panel.surface
+                                        current:sheet.current; iconTime:win.iconTime(current)
+                                        height:headerHeight
                                     }
-                                    SetupButton {
-                                        surface:panel.surface
-                                        anchors.horizontalCenter:parent.horizontalCenter
-                                        y:row.groupHeight
-                                        highlighted:row.hot; turning:win.moving
-                                        pressed:highlighted && win.heldKey!==0
-                                        label:!row.entry ? "" : sheet.second ? win.name(row.entry) : Ui.languageName(row.entry)
+                                }
+                                SetupGlobe {
+                                    visible:!sheet.backup
+                                    width:89; height:89
+                                    x:(list.width-width)/2; y:103-height/2-list.scroll
+                                    region:sheet.second
+                                    elapsed:win.iconTime(sheet.current)
+                                    departure:sheet.current ? 1 : Math.max(0,1-Math.abs(sheet.x)/340)
+                                }
+                                UiText {
+                                    visible:!sheet.backup
+                                    x:56; y:181-list.scroll; height:54; width:500
+                                    verticalAlignment:Text.AlignVCenter
+                                    text:Pages.labels(sheet.second ? win.language : win.initial)[sheet.second ? 1 : 0]
+                                    color:Style.setupHeading; font:Style.setupTitle
+                                }
+                                // Draw glyphs directly at the window resolution. Fade only edge rows.
+                                // Reuse a bounded number of rows. The group label never receives focus.
+                                Repeater {
+                                    model:Math.min(list.capacity,sheet.entries.length)
+                                    delegate:Item {
+                                        id: row
+                                        readonly property int slot:index+list.capacity*Math.max(0,Math.ceil((list.first-index)/list.capacity))
+                                        readonly property string entry:sheet.entries[slot] || ""
+                                        visible:!!entry && y+height>0 && y<list.height
+                                        y:list.center(slot)-43-groupHeight-list.scroll
+                                        width:list.width; height:86+groupHeight
+                                        readonly property int groupHeight:slot===list.divider ? list.gap : 0
+                                        readonly property bool hot:(sheet.current || (win.currentStep==="welcome" && !sheet.second && !sheet.backup)) && sheet.cursor===slot
+                                        // The shadow falls on the panel, underneath adjacent pills.
+                                        z:hot ? -1 : 0
+                                        UiText {
+                                            visible:!sheet.backup && row.groupHeight>0; x:56; y:row.groupHeight-57; height:38
+                                            verticalAlignment:Text.AlignVCenter
+                                            font:Style.tvBody; color:"#abffffff"
+                                            text:Pages.labels(win.language)[2]
+                                        }
+                                        SetupButton {
+                                            surface:panel.surface
+                                            anchors.horizontalCenter:parent.horizontalCenter
+                                            y:row.groupHeight
+                                            waiting:sheet.backup && sharing.busy
+                                            busy:waiting && row.slot===0
+                                            suspended:dialog.active
+                                            highlighted:row.hot && !waiting; turning:win.moving
+                                            pressed:highlighted && win.heldKey!==0
+                                            label:!row.entry ? "" : sheet.backup ? row.entry.replace(/\.tvossuite$/i,"") : sheet.second ? win.name(row.entry) : Ui.languageName(row.entry)
+                                        }
                                     }
                                 }
                             }
-                        }
-                        // Blend the resolved panel back only at the two edges.
-                        // No extra capture of the scrolling list or its text.
-                        Repeater {
-                            model:2
-                            ShaderEffect {
-                                width:list.width; height:96; x:list.x
-                                opacity:Math.min(1,Math.max(0,(index===0 ? list.scroll : list.limit-list.scroll)/height))
-                                visible:opacity>0
-                                y:index===0 ? 0 : sheet.height-height
-                                property variant source:panel.surface
-                                property real fadeEnd:index
-                                property rect area:Qt.rect((sheet.x+x)/panel.width,y/panel.height,
-                                                           width/panel.width,height/panel.height)
-                                fragmentShader:"
-                                    varying highp vec2 qt_TexCoord0;
-                                    uniform sampler2D source;
-                                    uniform highp vec4 area;
-                                    uniform lowp float fadeEnd;
-                                    uniform lowp float qt_Opacity;
-                                    void main() {
-                                        highp vec2 uv=qt_TexCoord0;
-                                        lowp float d=mix(uv.y,1.-uv.y,fadeEnd);
-                                        gl_FragColor=texture2D(source,area.xy+uv*area.zw)
-                                            *((1.-smoothstep(0.,1.,d))*qt_Opacity);
-                                    }"
+                            // Blend the resolved panel back only at the two edges.
+                            // No extra capture of the scrolling list or its text.
+                            Repeater {
+                                model:2
+                                ShaderEffect {
+                                    width:list.width; height:96; x:list.x
+                                    opacity:Math.min(1,Math.max(0,(index===0 ? list.scroll : list.limit-list.scroll)/height))
+                                    visible:opacity>0
+                                    y:index===0 ? 0 : sheet.height-height
+                                    property variant source:panel.surface
+                                    property real fadeEnd:index
+                                    property rect area:Qt.rect((sheet.x+x)/panel.width,y/panel.height,
+                                                               width/panel.width,height/panel.height)
+                                    fragmentShader:"
+                                        varying highp vec2 qt_TexCoord0;
+                                        uniform sampler2D source;
+                                        uniform highp vec4 area;
+                                        uniform lowp float fadeEnd;
+                                        uniform lowp float qt_Opacity;
+                                        void main() {
+                                            highp vec2 uv=qt_TexCoord0;
+                                            lowp float d=mix(uv.y,1.-uv.y,fadeEnd);
+                                            gl_FragColor=texture2D(source,area.xy+uv*area.zw)
+                                                *((1.-smoothstep(0.,1.,d))*qt_Opacity);
+                                        }"
+                                }
                             }
                         }
                     }
@@ -532,7 +607,7 @@ FocusScope {
         }
         Timer {
             id:openName
-            interval:300
+            interval:470
             onTriggered:profileEntry.setSource("../profiles/ProfileSheet.qml", {
                 host:profileEntry, backdrop:scene, defaultProfile:true,
                 draftName:flow.profileName, draftImage:flow.profileImage
@@ -570,7 +645,7 @@ FocusScope {
         Timer {
             id:profileSaved
             interval:550
-            onTriggered:flow.nextManual("setup",false)
+            onTriggered:flow.visit("profileCreated",false,0,true)
         }
         SetupRestore {
             id:restore; anchors.fill:parent
@@ -580,6 +655,19 @@ FocusScope {
             onSelected:flow.cursor=index
             onRefocus:canvas.forceActiveFocus()
             onFailed:dialog.alert(win.strings.failed,win.strings.retry)
+        }
+        Timer { id:refocusDetails; interval:150 }
+        Loader {
+            id:details
+            anchors.fill:parent
+            active:false
+            sourceComponent:SetupDetails {
+                backdrop:win.glassSource
+                title:Pages.aboutTitle(win.currentStep,win.strings,Ui.text("About Analytics & Privacy"))
+                body:(win.currentStep==="analytics" ? Ui.spaced(LegalText.analytics(win.language)) : win.strings[win.currentStep+"Instructions"]) +
+                     "\n\n"+win.strings.moreInfo.replace("%1","github.com/myhades/tvos-suite")
+                onClosed:{ refocusDetails.restart(); details.active=false; }
+            }
         }
         ConfirmDialog {
             id:dialog; anchors.fill:parent; sceneSource:scene

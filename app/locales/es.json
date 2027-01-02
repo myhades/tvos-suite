@@ -822,13 +822,14 @@
       "Restaurar copia de seguridad"
     ],
     "profileName": [
-      "Perfil por omisión",
+      "Perfiles",
       "Elige un nombre para el perfil por omisión. Puedes añadir más perfiles en Ajustes.",
-      "Crear perfil por omisión"
+      "Crear perfil por omisión",
+      "Ahora no"
     ],
     "backup": [
       "Restaurar copia de seguridad",
-      "Antes de configurar el dispositivo, usa “Compartir archivos” para guardar la copia de seguridad en la siguiente carpeta. La lista se actualiza automáticamente."
+      "Usa “Compartir archivos” para añadir una copia de seguridad a la carpeta “backups”. La lista se actualiza automáticamente."
     ],
     "password": "Introduce la contraseña de la copia",
     "incorrect": "Comprueba la contraseña e inténtalo de nuevo.",
@@ -889,7 +890,7 @@
     ],
     "offline": "No se ha podido enlazar con Home Assistant. Inténtalo más tarde.",
     "paired": [
-      "Home Assistant enlazado",
+      "Controles de Casa configurados",
       "Ya puedes acceder a los accesorios de Casa desde el centro de control.",
       "Continuar"
     ],
@@ -903,7 +904,7 @@
       "LG Magic Remote",
       "Aprende a abrir el centro de control y el selector de app con el LG Magic Remote.",
       "Continuar",
-      "Omitir"
+      "Ahora no"
     ],
     "controlLesson": [
       "Centro de control",
@@ -916,7 +917,28 @@
     "learnMore": [
       "Más información",
       "Personaliza el mando en Ajustes > Mando y dispositivos.\nMás información en github.com/myhades/tvos-suite."
-    ]
+    ],
+    "tmdb": [
+      "TMDB",
+      "Para ver carteles de películas y series en alta definición en la pantalla de inicio, sube tu clave API de TMDB con “Compartir archivos”.",
+      "Activar Compartir archivos",
+      "Ahora no"
+    ],
+    "sharingFailed": "No se pueden compartir archivos. Inténtalo más tarde.",
+    "profileCreated": [
+      "Perfil creado",
+      "Puedes añadir más perfiles en Ajustes.",
+      "Continuar"
+    ],
+    "openSharing": "Activar Compartir archivos",
+    "viewSharing": "Ver archivos compartidos",
+    "tmdbInstructions": "Inicia sesión en TMDB en un navegador y visita themoviedb.org/settings/api. Si no tienes una clave API, sigue las instrucciones para solicitarla.\n\nCopia la clave API de 32 caracteres, no el token de lectura. Guarda solo la clave en un archivo de texto sin formato llamado tmdb.key, sin la extensión .txt.\n\nVuelve atrás y activa “Compartir archivos”. En un dispositivo de la misma red, abre la dirección que aparece en el televisor e introduce la contraseña. Sube tmdb.key a la carpeta config.",
+    "tmdbAbout": "Cómo obtener una clave",
+    "privacyAbout": "Acerca de la reducción del rastreo",
+    "privacyInstructions": "Esta opción limita el reconocimiento de lo que ves y el envío de informes de diagnóstico por parte del televisor. También limita el rastreo publicitario y desactiva algunas promociones en modelos compatibles.\n\nLas opciones varían según el televisor. No afectan al uso de tus datos en cada app. Desactivar esta opción no restablece los ajustes de privacidad anteriores del televisor.",
+    "familyAbout": "Acerca de la integración con Home Assistant",
+    "familyInstructions": "Home Assistant reúne tus dispositivos inteligentes. La integración con tvOS Suite te permite elegir las cámaras, los accesorios y las escenas disponibles en el televisor.\n\nHome Assistant también proporciona las horas de salida y puesta del sol. Si compartes una entidad meteorológica, el salvapantallas de Snoopy puede adaptarse al tiempo local y al momento del día.\n\nEn los ajustes de Home Assistant, abre Marketplace. Selecciona “Añadir desde un enlace” e introduce la siguiente dirección. Conecta GitHub si se te solicita. Añade el repositorio, instala tvOS Suite y reinicia Home Assistant.\n\nhttps://github.com/myhades/ha-tvos-suite\n\nEn los ajustes de Home Assistant, abre “Dispositivos y servicios” y añade tvOS Suite. Elige el televisor o introduce la dirección que aparece en pantalla. Introduce el código de seis dígitos y elige las entidades que quieres compartir.",
+    "moreInfo": "Para obtener más información, visita %1."
   },
   "labels": [
     "Idioma",

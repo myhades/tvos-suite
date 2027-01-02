@@ -822,13 +822,14 @@
       "从备份恢复"
     ],
     "profileName": [
-      "默认个人资料",
+      "个人资料",
       "为默认个人资料选取名称。你可以稍后在“设置”中添加更多个人资料。",
-      "创建默认个人资料"
+      "创建默认个人资料",
+      "以后"
     ],
     "backup": [
       "从备份恢复",
-      "请在设置前通过“文件共享”将备份放入以下文件夹。列表会自动更新。"
+      "使用“文件共享”将备份添加到“backups”文件夹。列表会自动更新。"
     ],
     "password": "输入备份密码",
     "incorrect": "请检查密码后重试。",
@@ -889,7 +890,7 @@
     ],
     "offline": "无法与 Home Assistant 配对。请稍后再试。",
     "paired": [
-      "Home Assistant已配对",
+      "家庭控制已设置",
       "现在可以在控制中心访问你的家庭配件。",
       "继续"
     ],
@@ -903,7 +904,7 @@
       "LG Magic Remote",
       "了解如何使用 LG Magic Remote 打开控制中心和 App 切换器。",
       "继续",
-      "跳过"
+      "以后"
     ],
     "controlLesson": [
       "控制中心",
@@ -916,7 +917,28 @@
     "learnMore": [
       "进一步了解",
       "你可以在“设置”>“遥控器与设备”中自定遥控器。\n有关更多信息，请访问 github.com/myhades/tvos-suite。"
-    ]
+    ],
+    "tmdb": [
+      "TMDB",
+      "若要在主屏幕上显示高清电影和电视节目海报，请通过“文件共享”上传你的 TMDB API 密钥。",
+      "打开文件共享",
+      "以后"
+    ],
+    "sharingFailed": "“文件共享”不可用。请稍后再试。",
+    "profileCreated": [
+      "个人资料已创建",
+      "你可以在“设置”中添加更多个人资料。",
+      "继续"
+    ],
+    "openSharing": "打开文件共享",
+    "viewSharing": "查看文件共享",
+    "tmdbInstructions": "在浏览器中登录 TMDB，前往 themoviedb.org/settings/api。如果还没有 API 密钥，请按页面提示申请。\n\n拷贝 32 位 API 密钥，注意与读取访问令牌区分。将密钥单独存为纯文本文件，命名为 tmdb.key。请确保文件名末尾没有 .txt。\n\n返回上一页并打开“文件共享”。在同一网络的设备上，用浏览器打开电视上显示的地址并输入密码。打开 config 文件夹，上传 tmdb.key。",
+    "tmdbAbout": "如何获取密钥",
+    "privacyAbout": "关于减少追踪",
+    "privacyInstructions": "“减少追踪”会限制电视识别你观看的内容和发送诊断报告，并在支持的机型上限制广告追踪、关闭部分推广内容。\n\n可用的隐私设置因电视而异。此选项不影响各个 App 使用你数据的方式。关闭“减少追踪”不会还原已更改的电视隐私设置。",
+    "familyAbout": "关于 Home Assistant 集成",
+    "familyInstructions": "Home Assistant 可让你集中管理家中的智能设备。通过 tvOS Suite 集成，你可以选择要在电视上使用的摄像头、配件和场景。\n\nHome Assistant 还会提供当地的日出和日落时间。如果你选择共享天气实体，史努比屏幕保护程序还可根据当地天气和昼夜变化显示不同的场景。\n\n在 Home Assistant 的“设置”中打开 Marketplace，选取“从链接添加”，然后输入以下地址。如有提示，请连接 GitHub。添加存储库后，安装 tvOS Suite 并重新启动 Home Assistant。\n\nhttps://github.com/myhades/ha-tvos-suite\n\n在 Home Assistant 的“设置”中打开“设备与服务”，添加 tvOS Suite。选取这台电视或输入电视上显示的地址，再输入六位配对码，最后选取要共享的实体。",
+    "moreInfo": "如需了解更多信息，请访问 %1。"
   },
   "labels": [
     "语言",

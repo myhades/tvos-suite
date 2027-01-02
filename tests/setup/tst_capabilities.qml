@@ -14,7 +14,7 @@ TestCase {
             var expected=["setup","profileName"];
             if (caps.home) expected.push("home");
             if (caps.privacy) expected.push("privacy");
-            expected.push("analytics");
+            expected.push("analytics","tmdb");
             if (caps.companion) expected.push("paired");
             expected.push("updates");
             if (caps.remote && caps.home) expected.push("remote");
@@ -37,6 +37,19 @@ TestCase {
             }
             f.destroy();
         }
+    }
+
+    function test_skipProfile() {
+        var f=flow.createObject(this,{profileName:"Ada",profileImage:"robot"});
+        f.reset("profileName");
+        f.cursor=1;
+        f.confirm(false);
+        compare(f.step,"home");
+        compare(f.profileName,"");
+        compare(f.profileImage,"");
+        f.previous();
+        compare(f.cursor,1);
+        f.destroy();
     }
 
     function test_analyticsChoice() {
@@ -70,6 +83,8 @@ TestCase {
         compare(f.step,"analytics");
         compare(f.cursor,0);
         f.confirm(false);
+        compare(f.step,"tmdb");
+        f.confirm(false);
         compare(f.step,"updates");
         f.confirm(false);
         compare(f.step,"done");
@@ -85,6 +100,8 @@ TestCase {
             f.confirm(false);
             compare(f.step,"analytics");
             compare(f.cursor,0);
+            f.confirm(false);
+            compare(f.step,"tmdb");
             f.confirm(false);
             compare(f.step,"updates");
             f.tutorialAvailable=!!i;

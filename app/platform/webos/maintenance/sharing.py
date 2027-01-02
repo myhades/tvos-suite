@@ -48,6 +48,41 @@ def checked(root, name, directory):
     return path
 
 
+class SetupShare:
+    """One listener for the setup session. The lease covers unexpected UI exits."""
+    def __init__(self):
+        self.server = None
+
+    def close(self):
+        if self.server:
+            self.server.stop()
+            self.server = None
+
+    def update(self, address, root, enabled, renew):
+        if not renew:
+            self.close()
+            if not enabled or not address or address == "0.0.0.0":
+                return {}
+            try:
+                root.mkdir(parents=True, exist_ok=True)
+                for folder in FOLDERS:
+                    checked(root, folder, True).mkdir(exist_ok=True)
+                self.server = listen(address, root)
+            except (ValueError, OSError):
+                return {}
+        server = self.server
+        if not server or server.stopped.is_set() or time.monotonic() >= server.lease:
+            return {}
+        server.lease = time.monotonic() + 30
+        details = {"url": "http://" + server.host, "code": server.pin}
+        server.deadline = time.monotonic() + IDLE
+        try:
+            details["keyAdded"] = checked(server.root, "config/tmdb.key", False).stat().st_size > 0
+        except (ValueError, OSError):
+            details["keyAdded"] = False
+        return details
+
+
 def listen(address, root, changed=None):
     # Bind directly to a random dynamic port. Windows may reserve entire ranges.
     for _ in range(16):
@@ -66,6 +101,7 @@ class Server(ThreadingHTTPServer):
         if root.resolve() != root or not root.is_dir() or root.is_mount():
             raise ValueError("Invalid library")
         self.root = root
+        self.lease = float("inf")
         self.changed = changed
         self.pin = f"{secrets.randbelow(1000000):06d}"
         self.stopped = threading.Event()
@@ -84,7 +120,7 @@ class Server(ThreadingHTTPServer):
 
     def run(self):
         try:
-            while not self.stopped.is_set() and time.monotonic() < self.deadline:
+            while not self.stopped.is_set() and time.monotonic() < min(self.deadline, self.lease):
                 self.handle_request()
         finally:
             self.stop()
@@ -95,7 +131,7 @@ class Server(ThreadingHTTPServer):
 
     def authorize(self, pin):
         with self.lock:
-            if self.stopped.is_set() or time.monotonic() >= self.deadline:
+            if self.stopped.is_set() or time.monotonic() >= min(self.deadline, self.lease):
                 return False
             if not pin.isascii() or not secrets.compare_digest(pin, self.pin):
                 self.failures += 1

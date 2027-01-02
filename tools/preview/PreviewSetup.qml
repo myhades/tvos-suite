@@ -8,7 +8,6 @@ SetupWizard {
     capabilities: chooserSelected || Qt.application.arguments.indexOf("--home-chooser") >= 0
                   ? ({homeChooser:true, home:false, remote:false}) : ({})
     backend: setupService
-    backupPath: setupBackupPath
     deviceLanguage: tvSnapshot.language
     deviceRegion: tvSnapshot.region
     Component.onCompleted: Store.open()

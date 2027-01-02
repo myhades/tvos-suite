@@ -18,14 +18,8 @@ Item {
         target:link.backend
         onListening: {
             if (!link.preparing) return;
-            link.preparing=false;
-            if (!address || !host) {
-                link.failed();
-                return;
-            }
-            link.deviceAddress=host;
-            link.ready();
-            receiver.address=address;
+            link.pending={address:address,host:host};
+            link.complete();
         }
     }
     CompanionClient {
@@ -34,9 +28,21 @@ Item {
         onPairingChanged:Qt.callLater(link.sync)
     }
     onSuspendedChanged: if (!suspended) Qt.callLater(sync)
+    property var pending:null
+    Timer { id:minimum; interval:500; onTriggered:link.complete() }
+    function complete() {
+        if (!pending || minimum.running) return;
+        preparing=false;
+        if (!pending.address || !pending.host) { failed(); return; }
+        deviceAddress=pending.host;
+        ready();
+        receiver.address=pending.address;
+    }
     function begin() {
         if (preparing) return;
         preparing=true;
+        pending=null;
+        minimum.start();
         receiver.settings=null;
         backend.prepare_receiver();
     }
