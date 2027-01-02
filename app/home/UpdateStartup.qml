@@ -10,26 +10,38 @@ Rectangle {
     property bool prepared: false
     signal finished()
     property bool started: false
-    Connections {
-        target: screen.Window.window
-        enabled: !minimum.running && !screen.elapsed
-        onFrameSwapped: {
-            if (!screen.started) {
-                screen.started = true;
-                if (screen.coverProbe) Mark.releaseCover(screen.coverProbe, minimum);
-                else pause.start();
-            } else if (logo.visible && !minimum.running && !screen.elapsed) {
-                minimum.start();
-            }
+    property bool elapsed: false
+    property bool requested: false
+    function handoff() {
+        if (coverProbe && prepared && started && !requested) {
+            requested = true;
+            Mark.releaseCover(coverProbe, minimum);
         }
     }
-    Timer { id: pause; interval: Mark.restartBlackMs; onTriggered: logo.visible = true }
-    Timer { id: minimum; interval: Mark.whiteMinimumMs(); onTriggered: screen.elapsed = true }
-    property bool elapsed: false
-    Setup.SetupMark { id: logo; visible: !!screen.coverProbe }
+    onPreparedChanged: handoff()
+    Connections {
+        target: screen.Window.window
+        enabled: !screen.started
+        onFrameSwapped: {
+            screen.started = true;
+            if (screen.coverProbe) screen.handoff();
+            else local.start();
+        }
+    }
+    Timer { id: minimum; onTriggered: screen.elapsed = true }
+    Item {
+        id: marks
+        Setup.SetupMark { visible: !!screen.coverProbe }
+        Setup.UpdateMark {
+            id: local
+            visible: !screen.coverProbe
+            progress: screen.prepared ? 100 : 90
+            onFinished: screen.elapsed = true
+        }
+    }
     SequentialAnimation {
         running: screen.elapsed && screen.prepared
-        NumberAnimation { target: logo; property: "opacity"; to: 0; duration: 380; easing.type: Easing.InOutSine }
+        NumberAnimation { target: marks; property: "opacity"; to: 0; duration: 380; easing.type: Easing.InOutSine }
         ScriptAction { script: screen.finished() }
     }
 }

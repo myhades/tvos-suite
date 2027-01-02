@@ -303,8 +303,11 @@ QtObject {
     }
     function version() { return demo ? installedDemoVersion || host.version : device.version || '—'; }
     function build() { return installedDemoVersion ? '' : demo ? host.previewBuild : device.build; }
-    function releaseLabel(number, revision) {
-        return number + (revision && revision !== '—' ? ' (' + revision + ')' : '');
+    function releaseLabel(number, revision, stage) {
+        var match = /^(beta|rc)\.(\d+)$/.exec(stage || '');
+        if (match) number += (match[1] === 'rc' ? ' RC ' : ' Beta ') + match[2];
+        var shortId = /^([a-f0-9]{7})[a-f0-9]{3}-[a-f0-9]{12}$/.exec(revision || '');
+        return number + (revision && revision !== '—' ? ' (' + (shortId ? shortId[1] : revision) + ')' : '');
     }
     function checkNote() {
         if (!lastCheck) return Ui.text('Last check: Never');
@@ -319,7 +322,7 @@ QtObject {
                        date.toLocaleTimeString(locale, clock));
     }
     function versionNote() {
-        return 'tvOS Suite ' + releaseLabel(version(), build()) + '\n' + checkNote();
+        return 'tvOS Suite ' + releaseLabel(version(), build(), demo ? "" : device.prerelease) + '\n' + checkNote();
     }
     function checkedRelease(reply) {
         lastCheck = reply.lastCheck;
@@ -335,7 +338,7 @@ QtObject {
             dialog.alert(Ui.text('Software Updates'), Ui.text('tvOS Suite is up to date.'));
             return;
         }
-        var release = releaseLabel(availableVersion, reply.build);
+        var release = releaseLabel(availableVersion, reply.build, reply.prerelease);
         dialog.presentActions(Ui.text('tvOS Suite Update'),
             Ui.text('An update is available to %1. Do you want to download and install it now?', release) + '\n\n' +
             Ui.text('tvOS Suite will restart automatically to finish installing the update. This may take some time.'),
@@ -351,7 +354,7 @@ QtObject {
         return { title: Ui.text('About'), rows: [
             {group: 'tvOS Suite', label: Ui.text('Project'), value: 'myhades/tvos-suite', disclosure: true,
              act: showProject},
-            info('Version', version()),
+            info('Version', releaseLabel(version(), '', demo ? '' : device.prerelease)),
             info('Build', build() || '—'),
             info('Name', demo ? Ui.text('Living Room') : device.name || '—', Ui.text('Device')),
             info('Model', demo ? 'LG OLED C5' : device.model || '—'),

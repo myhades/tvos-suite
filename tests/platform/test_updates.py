@@ -66,6 +66,8 @@ class Releases(unittest.TestCase):
         tv.activate(b"manager")
         tv.save(tv.ACTIVE, {**tv.read(tv.ACTIVE), "version": "0.1.0"})
         self.files["package/app/main.qml"] = b"newer"
+        for name in tv.COVER_FILES:
+            self.files["package/" + name] = (Path(__file__).resolve().parents[2] / name).read_bytes()
         # Use the real target manager with isolated test roots and OS stubs.
         manager = Path(tv.__file__).read_bytes() + b"""
 import lifecycle as fixture
@@ -408,6 +410,8 @@ HOOKS = (RECOVERY, *SERVICE_HOOKS.values(), '70-tvos-suite-privacy')
         downloaded = updates.perform(tv, request)
         self.assertTrue(downloaded["queued"])
         self.assertEqual(downloaded, tv.read(tv.STATE / "software.json"))
+        for name in tv.COVER_FILES:
+            self.assertEqual((tv.WORK / "cover" / name).read_bytes(), self.files["package/" + name])
         with self.assertRaises(RuntimeError):
             updates.perform(tv, {**downloaded, "action": "install-update"})
         self.assertEqual(tv.read(tv.ACTIVE)["version"], "0.1.0")

@@ -293,6 +293,15 @@ def stage(m, expected, stream, standby=False, repair=False, package=None):
         os.replace(path, WORK / "next.ipk")
         sync_dir(WORK)
         pending["ipk"] = {"sha256": expected_hash, "helper": digest(helper)}
+        # Older updaters call this new manager with their own IPK reader.
+        # Stage the new cover before confirmation, while the old card is intact.
+        if all("package/" + n in m["files"] for n in COVER_FILES):
+            from types import SimpleNamespace
+            reader = SimpleNamespace(ID=ID, require=require)
+            assets = package_tools(pending).contents(reader, WORK / "next.ipk", set(COVER_FILES))
+            for n, data in assets.items():
+                require(digest(data) == m["files"]["package/" + n]["sha256"], "Damaged cover")
+                atomic(WORK / "cover" / n, data)
         if standby:
             pending["automatic"] = True
             atomic(STATE / "next.py", manager)
@@ -641,23 +650,40 @@ def restore_home():
     return status
 
 
+COVER_FILES = ("app/platform/webos/MaintenanceCover.qml", "app/setup/SetupMark.qml",
+               "app/setup/UpdateMark.qml", "app/setup/greeting/SetupMark.js",
+               "assets/ui/settings-device-mark.png")
+
+
 class MaintenanceCover:
     """Optional, transaction-owned window. Never block recovery on the renderer."""
     process = directory = None
 
-    def start(self):
+    def advance(self, value):
+        if self.directory and self.updating:
+            try:
+                atomic(Path(self.directory.name) / "app/platform/webos/progress", str(value).encode())
+            except OSError:
+                self.close()
+
+    def start(self, manifest=None):
+        self.updating = bool(manifest)
         if not Path("/usr/bin/qml-runner").is_file():
             return
         try:
             self.directory = tempfile.TemporaryDirectory(prefix="suite-cover-", dir="/tmp")
             root = Path(self.directory.name)
-            main = "app/platform/webos/MaintenanceCover.qml"
-            for name in (main, "app/setup/SetupMark.qml", "app/setup/greeting/SetupMark.js",
-                         "assets/ui/settings-device-mark.png"):
+            main = COVER_FILES[0]
+            for name in COVER_FILES:
+                data = ((WORK / "cover" if manifest else APP) / name).read_bytes()
+                if manifest and digest(data) != manifest["files"]["package/" + name]["sha256"]:
+                    self.close()
+                    return
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(APP / name, root / name)
+                (root / name).write_bytes(data)
+            (root / "app/platform/webos/progress").write_bytes(b"25" if manifest else b"0")
             env = dict(os.environ, XDG_RUNTIME_DIR="/tmp/xdg", QT_QPA_PLATFORM="wayland-egl",
-                       WAYLAND_DISPLAY="wayland-0", QML_XHR_ALLOW_FILE_WRITE="1",
+                       WAYLAND_DISPLAY="wayland-0", QML_XHR_ALLOW_FILE_WRITE="1", QML_XHR_ALLOW_FILE_READ="1",
                        QML_DISABLE_DISK_CACHE="1", XDG_CACHE_HOME=str(root))
             self.process = subprocess.Popen(
                 ["/usr/bin/qml-runner", "--main", str(root / main)], cwd=root, env=env,
@@ -708,6 +734,8 @@ def present(after_reset=False, after_update=False, cover=None):
             if cover and self.path == "/mark/" + nonce:
                 # The replacement has submitted the same opaque white mark.
                 # Hold the animation until the shared minimum has elapsed.
+                if after_update:
+                    cover.advance(100)
                 cover.wait("ready", 8)
                 cover.close()
                 self.send_response(204)
@@ -736,7 +764,7 @@ def present(after_reset=False, after_update=False, cover=None):
             params["afterUpdate"] = True
         luna(SAM + "launch", id=ID, params=params)
         # Reset and update acknowledge after the black pause and white mark.
-        deadline = time.monotonic() + (25 if after_reset or after_update else 18)
+        deadline = time.monotonic() + (40 if after_update else 25 if after_reset else 18)
         while not server.presented:
             require(time.monotonic() < deadline, "No first-frame confirmation")
             server.handle_request()
@@ -823,6 +851,19 @@ def activate(bootstrap, install=False, standby=False, first_launch=False):
     require(not (STATE / "uninstall.json").exists(), "Resume uninstall first")
     if standby and (not read(PENDING).get("standby") or not standby_ready()):
         return {"deferred": True}
+    cover = MaintenanceCover()
+    try:
+        if not standby and not first_launch:
+            pending = read(PENDING)
+            if pending.get("software"):
+                finish_progress(started)
+                cover.start(pending["manifest"])
+        return activate_prepared(bootstrap, install, standby, first_launch, cover)
+    finally:
+        cover.close()
+
+
+def activate_prepared(bootstrap, install, standby, first_launch, cover):
     tx = prepare()
     if first_launch:
         require(install and not standby and not tx["previous"] and not SELECTION.exists()
@@ -843,7 +884,6 @@ def activate(bootstrap, install=False, standby=False, first_launch=False):
     (STATE / "presented").unlink(missing_ok=True)
     recovery = "hooks/" + RECOVERY
     save(JOURNAL, tx)
-    cover = MaintenanceCover()
     try:
         if recovery in tx["changes"]:
             install_file(recovery, blob(recovery).read_bytes())
@@ -857,16 +897,15 @@ def activate(bootstrap, install=False, standby=False, first_launch=False):
         if standby:
             require(standby_ready(), "Power state changed before activation")
         elif not first_launch:
-            if keep_request:
-                finish_progress(started)
-                cover.start()
             stop_launcher()
             if keep_request:
                 stop_services(["companion"])
         if tx.get("ipk"):
             tx["registrationStarted"] = True
             save(JOURNAL, tx)
+            cover.advance(70)
             register_package(tx)
+        cover.advance(88)
         apply(tx)
         if not first_launch:
             invalidate_qml_cache()
@@ -880,6 +919,7 @@ def activate(bootstrap, install=False, standby=False, first_launch=False):
             wait_for(lambda: (STATE / "presented").is_file(), 30, "Setup did not become interactive")
             require(running(), "Setup exited during initialization")
         elif not standby:
+            cover.advance(96)
             launch = {"after_update": True} if tx.get("software") else {}
             try:
                 present(**launch, **cover.launch_args())
@@ -899,8 +939,6 @@ def activate(bootstrap, install=False, standby=False, first_launch=False):
         cover.close()
         recover(keep_card=first_launch)
         raise
-    finally:
-        cover.close()
     cleanup()
     return {"installed": tx["manifest"]["build"], "services": names}
 

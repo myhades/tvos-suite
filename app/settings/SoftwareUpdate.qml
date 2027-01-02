@@ -78,7 +78,7 @@ QtObject {
     }
     function showReady() {
         if (!ready || dialog.active || pages.job) return;
-        var release = pages.releaseLabel(ready.version, ready.build);
+        var release = pages.releaseLabel(ready.version, ready.build, ready.prerelease);
         var body = Ui.text("The update to %1 has finished downloading. Do you want to update tvOS Suite now?", release);
         var buttons = [];
         if (!pages.automatic) {

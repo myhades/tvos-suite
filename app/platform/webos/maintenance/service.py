@@ -39,6 +39,7 @@ def info(tv, page):
     installed = tv.read(tv.ACTIVE)
     result = {
         "version": installed.get("version"),
+        "prerelease": installed.get("prerelease", ""),
         "build": installed.get("build") or installed.get("commit", "")[:10],
         "name": socket.gethostname(),
         "free": shutil.disk_usage(tv.DATA).free,

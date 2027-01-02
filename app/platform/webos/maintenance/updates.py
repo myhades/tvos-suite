@@ -355,7 +355,8 @@ def stage_archive(tv, doc, path, icons, automatic):
             tv.atomic(tv.STATE / "next.py", bootstrap)
         enabled = (tv.DATA / "automatic-updates").exists()
         tv.save(tv.PENDING, {**pending, "software": True, "standby": enabled})
-        ready = {"queued": True, "version": doc["version"], "build": doc["build"], "automatic": enabled}
+        ready = {"queued": True, "prerelease": doc.get("prerelease", ""),
+                  "version": doc["version"], "build": doc["build"], "automatic": enabled}
         tv.save(tv.STATE / "software.json", ready)
         return ready
     except BaseException:
@@ -418,7 +419,8 @@ def perform(tv, req):
         # Consume this night's attempt even if DNS, verification or download fails.
         tv.save(last, {**previous, "night": tonight})
     if op in ("check", "update") and pending.get("software"):
-        return {"version": pending["manifest"]["version"], "build": pending["manifest"]["build"],
+        return {"prerelease": pending["manifest"].get("prerelease", ""),
+                "version": pending["manifest"]["version"], "build": pending["manifest"]["build"],
                 "lastCheck": last_check(tv), "automatic": pref.exists(), "queued": True}
     tv.require(not pending or op in ("check", "download"), "Deployment pending")
     token = req.get("token") or secrets.token_hex(16)
@@ -434,6 +436,7 @@ def perform(tv, req):
         tv.save(last, record)
         if not automatic:
             return {
+                "prerelease": doc.get("prerelease", ""),
                 "version": doc["version"] if newer(doc, active) else "",
                 "build": doc["build"],
                 "lastCheck": stamp,
