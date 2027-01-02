@@ -109,6 +109,7 @@ function withArt(base, info, opts) {
     // Built-in files can be replaced in place. Refresh their Qt image-cache keys on request.
     var revision = opts.iconRevision ? '?rev=' + opts.iconRevision : '';
     function artworkUrl(path) { return (opts.artworkRoot || '') + path + revision; }
+    if (base.id === OWN_ID) app.tile = 'launcher/tile.png';
     var artwork = opts.layers && opts.layers[base.id];
     app.color = info.iconColor || app.color || '#3a3c46';
     var custom = opts.customIcons && opts.customIcons[base.id];
