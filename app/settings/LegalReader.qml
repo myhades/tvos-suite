@@ -10,6 +10,7 @@ import "../design/materials/Dither.js" as Dither
 
 Item {
     id: reader
+    AppearanceFade { id: appearance; light: reader.light; showing: reader.visible }
     property Item scene
     property string document: 'project'
     readonly property bool analytics: document === 'analytics'
@@ -48,7 +49,7 @@ Item {
     readonly property real footprint: 186 * sample(initial[1], defocus, refocus)
     readonly property real textInk: sample(initial[2], reveal, dismiss)
     readonly property real textScale: .9 + .1 * sample(initial[3], expand, shrink)
-    readonly property real backdropLift: light ? .43 : .103
+    readonly property real backdropLift: appearance.between(.103,.43)
     // Inverse response measured from the actual filter pyramid at spread .75.
     readonly property var filterCurve: Curves.timingForSamples(
         [0, 2, 4.5, 9.4, 20, 24, 28, 33, 51, 62, 72, 79, 85, 89, 92],

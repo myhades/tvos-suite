@@ -17,12 +17,9 @@ Item {
     property string appearance: 'Automatic'
     property bool daylight: new Date().getHours() >= 7 && new Date().getHours() < 19
     readonly property bool light: appearance === 'Light' || (appearance === 'Automatic' && daylight)
-    readonly property real lightMix: appearanceFade.running ? appearanceFade.mix : (light ? 1 : 0)
+    readonly property real lightMix: appearanceFade.value
     property Item saverTexture
     readonly property color baseColor: Accessibility.opaque ? Style.opaqueBackdrop(lightMix) : Qt.tint('#1c1c1c', Qt.rgba(178/255, 177/255, 179/255, lightMix))
-    property bool appearanceReady: false
-    Component.onCompleted: appearanceReady = true
-    onLightChanged: if (appearanceReady && opened && reveal > 0 && appearanceFade) appearanceFade.begin(light)
     readonly property color illustrationColor: light ? '#4d000000' : '#40ffffff'
     readonly property color titleColor: Accessibility.contrast ? (light ? '#b3000000' : '#ccffffff') : light ? '#66000000' : '#40ffffff'
     readonly property color groupColor: Accessibility.contrast ? (light ? '#ad000000' : '#ccffffff') : light ? '#66000000' : '#4dffffff'
@@ -182,31 +179,10 @@ Item {
     }
     onOpenedChanged: {
         if (opened) preparingRoot = false;
-        else { heldIndex = -1; pendingKey = 0; appearanceFade.stop(); }
+        else { heldIndex = -1; pendingKey = 0; }
     }
 
-    // The ink switches on selection. Drive the surface by elapsed time even if the TV skips a frame.
-    Timer {
-        id: appearanceFade
-        interval: 1; repeat: true
-        property real mix: 0
-        property real fromMix: 0
-        property double startedAt: 0
-        readonly property var timing: Motion.timingForSamples(
-            [0, 35, 74, 111, 167, 246, 329, 381, 440, 500],
-            [0, .01, .10, .25, .50, .75, .90, .95, .99, 1])
-        function begin(toLight) {
-            fromMix = running ? mix : (toLight ? 0 : 1);
-            mix = fromMix;
-            startedAt = Date.now();
-            start();
-        }
-        onTriggered: {
-            var t = (Date.now() - startedAt) / timing.duration;
-            if (t >= 1 || t < 0) { stop(); return; }
-            mix = fromMix + ((view.light ? 1 : 0) - fromMix) * Motion.progressAt(timing, t);
-        }
-    }
+    AppearanceFade { id: appearanceFade; light: view.light; showing: view.opened && view.reveal > 0 }
 
     Timer {
         id: slide

@@ -1304,6 +1304,7 @@ Item {
     CompanionPairing {
         id: homePairing
         parent: session.companionModalSurface || session
+        lightAppearance: session.lightWall
         anchors.fill: parent
         z: 150
         scene: session.away ? null : underlying
@@ -1674,7 +1675,7 @@ Item {
     RenameDialog {
         id: nameDialog
         parent: underlying; z: 4
-        lightAppearance: settings.open && session.lightWall
+        lightAppearance: session.lightWall
         anchors.fill: parent
         backKeys: session.backKeys
         backgroundItem: settings.open ? settingsView : folderGrid.blocking ? underlying.folderSurface : underlying.gridLayer

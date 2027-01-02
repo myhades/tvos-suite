@@ -4,6 +4,7 @@ import "../ui"
 
 FocusScope {
     id: pairing
+    property bool lightAppearance: false
     property var challenge
     property var isBack
     property Item scene
@@ -51,6 +52,7 @@ FocusScope {
     ConfirmDialog {
         id: dialog
         anchors.fill: parent
+        lightAppearance: pairing.lightAppearance
         sceneSource: pairing.scene
         onDismissed: if (pairing.challenge) pairing.cancelled()
         onActiveChanged: if (!active) Qt.callLater(pairing.restoreFocus)

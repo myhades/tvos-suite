@@ -23,6 +23,7 @@ Item {
     property string error
     property real time: 0
     property real shake: 0
+    AppearanceFade { id: appearance; light: view.light; showing: view.visible }
     readonly property bool light: !!host && host.lightWall
     readonly property color ink: light ? "black" : "white"
     readonly property bool keyboardFocused: time===1 && !leaving && !notice.active
@@ -144,7 +145,7 @@ Item {
         Rectangle {
             anchors.fill:parent; opacity:view.progress
             visible:!view.inSettings
-            color: Accessibility.opaque ? Style.opaqueBackdrop(view.light ? 1 : 0) : view.light ? "#bab9bb" : "#1c1c1c"
+            color: Accessibility.opaque ? Style.opaqueBackdrop(appearance.value) : Qt.tint("#1c1c1c", Qt.rgba(186/255,185/255,187/255,appearance.value))
             SaverWallpaper {
                 source:view.host ? view.host.settingsTexture : null
                 base:parent.color

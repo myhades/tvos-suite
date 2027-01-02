@@ -13,6 +13,8 @@ import "../design/materials/GlassLighting.js" as Lighting
    its SF Symbol; the focused row is a white pill. Delete is system red. Home places it (x, y) and handles the keys; this only draws. */
 Item {
     id: menu
+    property bool lightAppearance: false
+    AppearanceFade { id: appearance; light: menu.lightAppearance; showing: menu.visible }
     function hoverItem() { return actions.itemAt(Math.min(index,9)); }
     property var rows: []          // [{ id, label, glyph, red }]
     property int index: 0
@@ -112,8 +114,9 @@ Item {
         property variant sharp: underlay.sharp
         property real verticalStep: underlay.blurScale / underlay.textureSize.height
         readonly property real rimBand: Styles.menu.band
-        readonly property vector3d tone: Accessibility.opaque ? Qt.vector3d(0,0,.15) :
-            Accessibility.contrast ? Qt.vector3d(.18,.36,.065) : Styles.menu.tone
+        readonly property vector3d tone: Accessibility.opaque ? Qt.vector3d(0,0,appearance.between(.15,.92)) :
+            Accessibility.contrast ? appearance.tone(Qt.vector3d(.18,.36,.065), Qt.vector3d(.14,.20,.78)) :
+            appearance.tone(Styles.menu.tone, Styles.alertLight.tone)
         property real bend: menu.refraction
         property size panel: Qt.size(width, height)
         property real corner: Math.min(menu.radius, height / 2)
@@ -206,7 +209,7 @@ Item {
                                     profile: "menu"
                                     width: symbol === 'tv.inset.filled' ? 36 : 29; height: width
                                     symbol: Symbols.menu[rowItem.info.glyph || rowItem.info.id] || ''
-                                    ink: rowItem.info.red ? (rowItem.focused ? 'white' : '#ff2039') : rowItem.focused ? '#1c1c1e' : 'white'
+                                    ink: rowItem.info.red ? (rowItem.focused ? 'white' : '#ff2039') : rowItem.focused || menu.lightAppearance ? '#1c1c1e' : 'white'
                                 }
                             }
                             UiText {
@@ -214,7 +217,7 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: rowItem.info.label || ''
                                 font: Style.homeMenuLabel
-                                color: rowItem.info.red ? (rowItem.focused ? 'white' : '#ff2039') : rowItem.focused ? '#1c1c1e' : 'white'
+                                color: rowItem.info.red ? (rowItem.focused ? 'white' : '#ff2039') : rowItem.focused || menu.lightAppearance ? '#1c1c1e' : 'white'
                             }
                         }
                         SymbolIcon {
@@ -223,7 +226,7 @@ Item {
                             width: 13; height: 22
                             visible: rowItem.info.id === 'move'
                             profile: "menu"; symbol: "chevron.right"
-                            ink: rowItem.focused ? '#030303' : '#f4f4f4'
+                            ink: rowItem.focused || menu.lightAppearance ? '#030303' : '#f4f4f4'
                         }
                     }
                     MouseArea {

@@ -113,6 +113,7 @@ Item {
     }
 
     AppMenu {
+        lightAppearance: session.lightWall
         id: appMenu
         onRevealChanged: session.openFolderForRenameWhenReady()
         primary: true
@@ -128,6 +129,7 @@ Item {
     }
 
     AppMenu {
+        lightAppearance: session.lightWall
         id: folderMenu
         parent: underlying; z: 1
         sceneSource: menuScene

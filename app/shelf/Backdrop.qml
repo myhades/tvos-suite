@@ -1,4 +1,5 @@
 import QtQuick 2.9
+import "../ui"
 import "../design/motion/Curves.js" as Curves
 import "ShelfMotion.js" as Motion
 
@@ -14,7 +15,11 @@ Item {
     property real gridFrost: 0
     property real gridShade: 0
     property bool lightAppearance: false
-    readonly property var appearanceGround: lightAppearance ? ['#f5f4f2','#dedee1'] : ['#232325','#18181a']
+    AppearanceFade { id: appearance; light: root.lightAppearance; showing: root.visible }
+    readonly property var appearanceGround: [
+        Qt.tint("#232325", Qt.rgba(245/255,244/255,242/255,appearance.value)),
+        Qt.tint("#18181a", Qt.rgba(222/255,222/255,225/255,appearance.value))
+    ]
     property bool showShelfScrim: true
     property real detailShade: 0
     readonly property real shelfScrim: showShelfScrim ?

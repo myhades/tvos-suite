@@ -35,6 +35,10 @@ ShaderEffect {
         uniform lowp float emphasis;
         uniform lowp float qt_Opacity;
         " + Lighting.panelTone + "
+        mediump vec3 sampleFace(highp vec2 uv) {
+            // Keep every blur tap inside the glass, away from the specular rim.
+            return texture2D(source,clamp(uv,vec2(.04),vec2(.96))).rgb;
+        }
         void main() {
             highp vec2 p = (qt_TexCoord0 - .5) * extent;
             highp float r = extent.y * .5;
@@ -44,9 +48,9 @@ ShaderEffect {
             highp vec2 uv = area.xy + qt_TexCoord0*area.zw;
             highp vec2 stepUV = (1.-emphasis) * 27. * area.zw / extent;
             highp vec2 across = vec2(stepUV.x,-stepUV.y);
-            mediump vec3 ground = texture2D(source,uv).rgb * .2
-                + (texture2D(source,uv+stepUV).rgb + texture2D(source,uv-stepUV).rgb
-                 + texture2D(source,uv+across).rgb + texture2D(source,uv-across).rgb) * .2;
+            mediump vec3 ground = sampleFace(uv) * .2
+                + (sampleFace(uv+stepUV) + sampleFace(uv-stepUV)
+                 + sampleFace(uv+across) + sampleFace(uv-across)) * .2;
             mediump vec3 idle = clamp(transmitPanel(ground,tone),0.,1.);
             mediump vec3 focus = transmitPanel(ground,focusTone);
             gl_FragColor = vec4(mix(idle,clamp(focus,0.,1.),emphasis)*a,a);

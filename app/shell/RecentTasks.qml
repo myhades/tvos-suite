@@ -17,7 +17,10 @@ Item {
     property Item settingsScene
     readonly property bool showingSettings: tasks.some(function(t){return !!t.settings})
     property var ground: [groundTint, groundTint]
-    readonly property color groundTint: lightAppearance ? Styles.switcher.light : Styles.switcher.dark
+    AppearanceFade { id: appearance; light: switcher.lightAppearance; showing: switcher.visible }
+    readonly property color darkTint: Styles.switcher.dark
+    readonly property color lightTint: Styles.switcher.light
+    readonly property color groundTint: appearance.colorAt(darkTint, lightTint)
     property bool lightAppearance
     property var tasks: []
     // Stable model keeps neighbours' textures alive when a card leaves.

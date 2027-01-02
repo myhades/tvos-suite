@@ -12,7 +12,13 @@ Item {
     property Item sceneSource
     property bool lightAppearance: false
     property real blurScale: 1
-    readonly property var material: lightAppearance ? Styles.alertLight : Styles.alertDark
+    AppearanceFade { id: appearance; light: dialog.lightAppearance; showing: dialog.blocking }
+    readonly property var material: ({
+        blur: appearance.between(Styles.alertDark.blur, Styles.alertLight.blur),
+        band: appearance.between(Styles.alertDark.band, Styles.alertLight.band),
+        bend: appearance.between(Styles.alertDark.bend, Styles.alertLight.bend),
+        tone: appearance.tone(Styles.alertDark.tone, Styles.alertLight.tone)
+    })
     property real refraction: material.bend
     property real reveal: 0
     readonly property real restingScale: Accessibility.reduced ? 1 : 0.86
@@ -181,7 +187,7 @@ Item {
         GlassSample {
             id: sample
             blurScale: dialog.blurScale * dialog.material.blur
-            readonly property int bleed: Math.ceil(34 * blurScale + Math.abs(dialog.refraction) + 3)
+            readonly property int bleed: Math.ceil(34 * dialog.blurScale * Styles.alertDark.blur + Styles.alertLight.bend + 3)
             blurInset: bleed
             kernel: MenuBlur.dialogShader
             sceneSource: dialog.blocking ? dialog.sceneSource : null
@@ -193,8 +199,8 @@ Item {
             property variant source: sample
             property real blurScale: sample.blurScale
             readonly property real rimBand: dialog.material.band
-            readonly property vector3d tone: Accessibility.opaque ? Qt.vector3d(0,0,light ? .92 : .12) :
-                Accessibility.contrast ? (light ? Qt.vector3d(.14,.20,.78) : Qt.vector3d(.10,.24,.055)) : dialog.material.tone
+            readonly property vector3d tone: Accessibility.opaque ? Qt.vector3d(0,0,appearance.between(.12,.92)) :
+                Accessibility.contrast ? appearance.tone(Qt.vector3d(.10,.24,.055), Qt.vector3d(.14,.20,.78)) : dialog.material.tone
             property real bend: dialog.refraction
             property size sizePx: Qt.size(width, height)
             property real blurInset: sample.bleed
