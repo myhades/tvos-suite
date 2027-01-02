@@ -65,4 +65,20 @@ Item {
     assert levels[-1][0] == .08 and len(steps) == 4
     QTest.qWait(340)
     assert monitor.property("reads") == 0
+    def mute(route, value):
+        monitor.report(dict(returnValue=True, volumeStatus=dict(soundOutput=route, muteStatus=value)))
+    mute("tv_speaker", False)  # first explicit mute status
+    mute("external_arc", True) # fresh route, no animation
+    assert len(steps) == 4
+    mute("external_arc", False)
+    mute("external_arc", False)
+    report("external_arc", 10)
+    mute("external_arc", True)
+    mute("external_arc", True)
+    assert steps[4:] == [(-1., 0, True, False, False), (.1, 0, True, True, False)]
+    monitor.setProperty("replacing", False)
+    mute("external_arc", False)
+    monitor.setProperty("replacing", True)
+    mute("external_arc", False)
+    assert len(steps) == 6
     print("PASS: toggle, absolute, CEC subscription, route change, silent step")

@@ -10,6 +10,7 @@ Item {
     property Item localSurface
     property Item centerSurface
     property Item floatingSurface
+    property Item volumeOverlay
     property Item localScene
     property bool backdropPending: false
     property Item sampledScene
@@ -73,8 +74,9 @@ Item {
         outputGlyph: host.outputGlyph
         parent: host.hudSurface
         sceneSource: host.glassScene
+        overlaySource: host.volumeOverlay
         anchors.fill: parent
-        z: parent === host.localSurface && host.localScene ? Math.max(105, host.localScene.z + 1) : 105
+        z: 6100 // Above the picker, notices, Control Center and hover text.
     }
     readonly property bool preparing: noticeLoader.status === Loader.Loading
     readonly property Item notice: noticeLoader.item

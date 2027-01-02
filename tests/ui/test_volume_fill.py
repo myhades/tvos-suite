@@ -1,6 +1,7 @@
 """Check the real QML level animation against normalized tvOS fill measurements."""
 from pathlib import Path
 from PyQt5.QtCore import QObject, QUrl
+from PyQt5.QtTest import QTest
 from PyQt5.QtGui import QGuiApplication
 from PyQt5.QtQuick import QQuickItem
 from PyQt5.QtQml import QQmlApplicationEngine
@@ -88,3 +89,25 @@ for level, direction in ((1, 1), (0, -1)):
     hud.step(level, direction, True, False, True)
     assert not limit.property("running")
 print("PASS: limit stretch, repeat, reversal and pending CEC")
+
+# A confirmed mute edge should expand a compact HUD without creating a CEC sweep.
+QTest.qWait(550)
+assert hud.property("narrow") == 1
+hud.step(.4, 0, True, True, False)
+assert hud.property("muted") and hud.property("shown")
+QTest.qWait(550)
+assert hud.property("narrow") == 0 and hud.property("displayedLevel") == 0
+hud.step(.4, 0, True, False, False)
+assert not hud.property("muted") and not hud.property("compact")
+assert 0 < at(100) < .4 and not hud.property("pendingShade")
+print("PASS: mute and unmute reveal the glyph and restore the level")
+
+for silent in (True, False):
+    hud.dismiss()
+    QTest.qWait(550)
+    assert not hud.property("drawing")
+    hud.step(.36, 0, True, silent, False)
+    start, mid, end = at(0), at(100), at(500)
+    assert (start > mid > end) if silent else (start < mid < end)
+    assert hud.property("shown") and hud.property("muted") == silent
+print("PASS: standalone mute and unmute animate from the previous fill")

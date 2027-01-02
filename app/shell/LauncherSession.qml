@@ -615,6 +615,7 @@ Item {
     PassiveHudHost {
         id: passive
         centerBusy: controlCenter.blocking
+        volumeOverlay: controlCenter.blocking ? controlCenter : null
         cameraHost: session
         outputGlyph: device.mixGlyph(session.volumeRoute || device.activeOutput || "tv_speaker")
         buttonHint: session.prefs.buttonHint || "LG Magic Remote"

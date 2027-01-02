@@ -123,7 +123,9 @@ FocusScope {
     }
     readonly property string volumeDevice: !home ? "" : home.deviceStatus.localEnabled
         ? home.deviceStatus.activeOutput || "tv_speaker" : home.deviceStatus.remoteOutputs[0] || ""
+    property bool previewMuted: false
     onVolumeDeviceChanged: {
+        previewMuted=false;
         volumeReply.stop();
         if (home) {
             home.volumeRoute=volumeDevice;
@@ -141,6 +143,7 @@ FocusScope {
     function volumeStep(delta) {
         if (!home || !volumeDevice) return;
         if (!home.requireDefaultHome()) return;
+        previewMuted=false;
         var outputs=home.deviceStatus, route=volumeDevice;
         var receiver=route==="external_arc" || route==="external_earc";
         var level=outputs.stepPreviewVolume(route,delta*2);
@@ -151,6 +154,17 @@ FocusScope {
         if (!wait) confirmedLevel=level;
     }
     property int confirmedLevel: 35
+    Shortcut {
+        sequence: "Ctrl+M"; autoRepeat: false
+        enabled: !!win.home && !!win.volumeDevice && win.home.prefs.replaceVolumeSlider !== false
+        onActivated: {
+            if (!win.home.requireDefaultHome()) return;
+            volumeReply.stop();
+            win.previewMuted = !win.previewMuted;
+            win.confirmedLevel = win.home.deviceStatus.volumeOf(win.volumeDevice);
+            win.home.displayVolume(win.confirmedLevel/100, 0, /^external_e?arc$/.test(win.volumeDevice), win.previewMuted, false);
+        }
+    }
     Shortcut { sequences: ["]","Ctrl+]"]; onActivated: win.volumeStep(1) }
     Shortcut { sequences: ["[","Ctrl+["]; onActivated: win.volumeStep(-1) }
     Shortcut { sequence: "F7"; onActivated: if (home) home.showNotification('screenshot','','') }

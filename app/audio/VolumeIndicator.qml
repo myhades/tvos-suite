@@ -12,6 +12,7 @@ Item {
     id: hud
     readonly property alias barMaterial: material
     property Item sceneSource
+    property Item overlaySource
     property string outputGlyph: "tv-speakers"
     property real level: -1
     property bool cec: false
@@ -35,7 +36,10 @@ Item {
     readonly property real sweepTime: sweep.elapsed / sweepTail.duration
     property real pendingShade: 0
     property bool compact: false
-    readonly property real narrow: compact ? Curves.progressAt(shrinkTiming, shrink.elapsed / shrinkTiming.duration) : 0
+    property real widthStart: 0
+    readonly property real narrow: shrink.running
+        ? widthStart + ((compact ? 1 : 0) - widthStart) * Curves.progressAt(shrinkTiming, shrink.elapsed / shrinkTiming.duration)
+        : compact ? 1 : 0
     property real slideStart: expandedWidth + rightInset
     property real slideEnd: expandedWidth + rightInset
     readonly property real slideTime: slide.duration > 0 ? slide.elapsed / slide.duration : 1
@@ -151,13 +155,22 @@ Item {
             shrink.stop();
             compact = false;
             clearReceiver();
-        } else if (!compact) {
+        } else if (compact !== (delta !== 0)) {
+            // Mute and unmute always reveal the output glyph, even mid-contraction.
+            widthStart = narrow;
+            compact = delta !== 0;
             shrink.play(shrinkTiming.duration);
-            compact = true;
         }
         if (receiver !== cec) level = -1;
-        confirmLevel(value, silenced);
-        direction = delta < 0 ? -1 : 1;
+        if (hidden && delta === 0 && value >= 0) {
+            // Start a fresh mute gesture at the previous audible level (or silence).
+            // A reversal while visible already has a live fill position.
+            level = value;
+            muted = silenced;
+            fillMotion.retarget(silenced ? value : 0, true);
+            fillMotion.retarget(silenced ? 0 : value, false);
+        } else confirmLevel(value, silenced);
+        if (delta !== 0) direction = delta < 0 ? -1 : 1;
         cec = receiver;
         if (!hidden && cec && pending !== false && !muted) {
             if (pendingShade < 1 && (!shade.running || shade.to !== 1)) {
@@ -227,8 +240,9 @@ Item {
             readonly property real fillLift: Styles.volume.fillLift
             property variant source: filtered
             property variant glyphMask: symbolTexture
+            property bool mutedGlyph: hud.muted
             property real glyphAspect: symbol.width / symbol.height
-            property bool hasScene: !!hud.sceneSource
+            property bool hasScene: !!hud.sceneSource || !!hud.overlaySource
             property real fill: hud.displayedLevel
             property real narrow: hud.narrow
             property real front: Curves.progressAt(hud.sweepFront,hud.sweepTime)
@@ -237,9 +251,26 @@ Item {
             property real pulseAlpha: sweep.running ? Curves.progressAt(hud.sweepFade, hud.sweepTime) : 0
             property real shadeAmount: hud.pendingShade
 
+            // Capture only the volume strip. Keep the HUD itself out of both source trees.
+            Item {
+                id: combined
+                visible: false
+                width: hud.width; height: hud.height
+                readonly property bool sampling: hud.drawing && !!hud.overlaySource
+                ShaderEffectSource {
+                    sourceItem: combined.sampling ? hud.sceneSource : null
+                    sourceRect: backdrop.captureRect
+                    x: sourceRect.x; y: sourceRect.y; width: sourceRect.width; height: sourceRect.height
+                }
+                ShaderEffectSource {
+                    sourceItem: combined.sampling ? hud.overlaySource : null
+                    sourceRect: backdrop.captureRect
+                    x: sourceRect.x; y: sourceRect.y; width: sourceRect.width; height: sourceRect.height
+                }
+            }
             GlassSample {
                 id: backdrop
-                sceneSource: hud.drawing ? hud.sceneSource : null
+                sceneSource: !hud.drawing ? null : combined.sampling ? combined : hud.sceneSource
                 fullWidth: true
                 captureRect: Qt.rect(hud.width - material.extent.width, (hud.height-material.extent.height)/2,
                                      material.extent.width, material.extent.height)
@@ -272,6 +303,7 @@ Item {
                 varying highp vec2 qt_TexCoord0;
                 uniform sampler2D source;
                 uniform sampler2D glyphMask;
+                uniform bool mutedGlyph;
                 uniform highp float glyphAspect;
                 uniform highp vec2 px;
                 uniform highp vec2 extent;
@@ -426,7 +458,9 @@ Item {
                         / (px.x * (27./78.) * vec2(glyphAspect,1.)) + .5;
                     if (narrow < 1. && all(lessThan(abs(iconUV-.5),vec2(.5)))) {
                         mediump float mask = texture2D(glyphMask,iconUV,-.8).a * (1.-narrow);
-                        lit *= 1.-.65*mask;
+                        if (mutedGlyph)
+                            lit = mix(lit, vec3(1.-smoothstep(.42,.62,panelLuma(lit))), .82*mask);
+                        else lit *= 1.-.65*mask;
                     }
                     gl_FragColor = ditherSdr(vec4(clamp(lit, 0.0, 1.0) * alpha, alpha));
                 }"

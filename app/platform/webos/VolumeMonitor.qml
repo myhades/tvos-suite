@@ -12,6 +12,7 @@ Item {
     readonly property string route: reportedRoute || fallbackRoute
     property real level: -1
     property bool muted: false
+    property bool muteKnown: false
     property bool initialized: false
     property string lastKey: ""
     property double lastKeyAt: 0
@@ -42,9 +43,17 @@ Item {
             externalControl = status.externalDeviceControl && !status.volumeSyncable;
         else if (!sameRoute) externalControl = false;
         if (sameRoute && absolute < 0) absolute = level;
-        if (sameRoute && typeof status.muteStatus !== "boolean" && typeof status.muted !== "boolean") silent = muted;
+        var hasMute = typeof status.muteStatus === "boolean" || typeof status.muted === "boolean";
+        var toggled = sameRoute && muteKnown && hasMute && silent !== muted;
+        if (sameRoute && !hasMute) silent = muted;
+        muteKnown = hasMute || (sameRoute && muteKnown);
         if (routeId) reportedRoute=routeId;
         level=useArcLevel ? arcLevel : absolute; muted=silent; initialized=true;
+        // A mute edge is a confirmed state change, never a relative CEC step.
+        if (replacing && toggled) {
+            changed(level, 0, receiver, muted, false);
+            return;
+        }
         // A report may arrive before the key marker, or several times after it.
         // It must never count as a second press or restart the HUD timeout.
         if (replacing && (sameRoute || Date.now()-lastKeyAt<1400)) monitor.updateLevel(level,muted);
