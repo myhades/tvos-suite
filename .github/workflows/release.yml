@@ -115,5 +115,5 @@ jobs:
           fi
           RELEASE_FLAG=--latest
           if [[ -n "$TVOS_SUITE_PRERELEASE" ]]; then RELEASE_FLAG=--prerelease; fi
-          gh release create "$RELEASE_TAG" --target "$(git rev-parse HEAD)" --title "tvOS Suite ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/notes.md" "$RELEASE_FLAG" \
+          gh release create "$RELEASE_TAG" --target "$(git rev-parse HEAD)" --title "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/notes.md" "$RELEASE_FLAG" \
             dist/*.ipk dist/airplay.zip dist/icons.zip dist/release.json dist/repo.json dist/*.manifest.json dist/sha256sums dist/description.html
