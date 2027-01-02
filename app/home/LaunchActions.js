@@ -316,7 +316,7 @@ function relaunch(p) {
         if (collapseCenterCamera()) return;
         if (pinControlsActive) dismissPinControls();
     }
-    if (recentTasks.visible && p.activateType === 'home') { recentTasks.toHome(); return; }
+    if (recentTasks.visible && p.activateType === 'home') { recentTasks.back(); return; }
     if (p.activateType === 'controlCenter') { away=false; toggleControlCenter(); return; }
     // Keep the live glass and video surfaces on their own window until
     // ControlCenterHost.finishDismissal unloads them, then hide it.

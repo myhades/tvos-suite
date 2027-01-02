@@ -97,10 +97,18 @@ var drawerLight = Curves.timingForSamples(
 var tasksIn = Curves.timingForSamples(
     [0, 17, 50, 67, 83, 100, 117, 133, 150, 167, 183, 217, 250, 283, 317, 367, 450],
     [0, .044, .133, .252, .363, .467, .556, .637, .711, .763, .815, .867, .919, .948, .97, .985, 1])
-// Header text brightness follows the horizontal card travel in the same frames.
-var tasksSlide = Curves.timingForSamples(
-    [0, 33, 67, 100, 133, 167, 200, 233, 267, 300, 333, 400, 500, 600, 733, 900, 1033],
-    [0, .012, .063, .157, .292, .40, .58, .627, .699, .756, .803, .872, .933, .967, .987, .997, 1])
+// tvOS 27.2 simulator, 60 Hz. The leading edge accelerates by ~14.6 px
+// per frame (10.9 px across Home), then closes a tenth of the gap per frame.
+// Retarget the moving stack without restarting its acceleration.
+function taskVelocity(position, target, velocity) {
+    var acceleration = position < 1 || target === 0 ? .0073 : 1/96;
+    var desired = (target-position)*.1;
+    return Math.max(velocity-acceleration, Math.min(velocity+acceleration, desired));
+}
+// TV button: recenter the deck first, even across several cards.
+var tasksReturn = Curves.timingForSamples(
+    [0, 17, 33, 50, 67, 83, 100, 117, 133, 150, 167, 183, 200, 217, 233, 250, 267, 283, 300],
+    [0, .004, .021, .052, .098, .156, .224, .296, .376, .46, .547, .633, .717, .792, .86, .916, .959, .987, 1])
 // tvOS 27.2, two Up presses. Normalized vertical travel and neighbour
 // displacement sampled separately. The card clears the screen at ~170 ms.
 var tasksLift = Curves.timingForSamples(
@@ -110,8 +118,8 @@ var tasksFill = Curves.timingForSamples(
     [0, 17, 33, 50, 67, 83, 100, 117, 133, 150, 167, 183, 200, 233, 267, 300, 367, 450, 520],
     [0, .032, .115, .224, .342, .448, .545, .629, .701, .761, .81, .852, .883, .928, .957, .975, .992, .999, 1])
 var tasksOut = Curves.timingForSamples(
-    [0, 33, 67, 100, 133, 167, 200, 233, 267, 300, 333, 367, 450],
-    [0, .013, .12, .35, .54, .70, .81, .88, .92, .95, .973, .985, 1])
+    [0, 17, 33, 50, 67, 83, 100, 117, 133, 150, 167, 183, 200, 217, 233, 250, 283, 317, 367, 450],
+    [0, .044, .133, .237, .356, .459, .548, .637, .704, .763, .815, .852, .881, .911, .926, .948, .969, .982, .993, 1])
 
 function sample(curve, ms) { return Curves.progressAt(curve, ms / curve.duration); }
 function blend(low, high, x) {

@@ -119,8 +119,10 @@ Item {
         awaitingFrame=false
         zoomClock.stop(); slide.stop(); destination=tasks[selected]; exiting=true
         zoomClock.fromReveal=reveal
-        if (position!==selected) slide.begin()
-        zoomClock.play(Motion.tasksOut.duration)
+        zoomClock.fromPosition=position
+        zoomClock.travelTime=Math.abs(selected-position) > .01 && !Accessibility.reduced ?
+            Motion.tasksReturn.duration+17 : 0
+        zoomClock.play(zoomClock.travelTime+Motion.tasksOut.duration)
     }
     function exitToHome() { expand() }
     function back() {
@@ -143,8 +145,17 @@ Item {
         // Keep a delayed frame from skipping the entire opening movement.
         maxStep: switcher.exiting ? 0 : 33
         property real fromReveal: 1
-        onElapsedChanged: switcher.reveal = switcher.exiting ?
-            fromReveal*(1-Motion.sample(Motion.tasksOut,elapsed)) : Motion.sample(Motion.tasksIn,elapsed)
+        property real fromPosition: 0
+        property real travelTime: 0
+        onElapsedChanged: {
+            if (!switcher.exiting) {
+                switcher.reveal = Motion.sample(Motion.tasksIn,elapsed)
+                return
+            }
+            var travel = travelTime ? Motion.sample(Motion.tasksReturn,elapsed) : 1
+            switcher.position = fromPosition + (switcher.selected-fromPosition)*travel
+            switcher.reveal = fromReveal*(1-Motion.sample(Motion.tasksOut,Math.max(0,elapsed-travelTime)))
+        }
         onFinished: {
             if (switcher.exiting) switcher.expansionFinished(switcher.destination)
             else if (switcher.pendingUp) switcher.dismiss()
@@ -152,10 +163,24 @@ Item {
     }
     MotionClock {
         id: slide
-        property real startPosition
-        function begin() { stop(); startPosition=switcher.position; play(Motion.tasksSlide.duration) }
+        property real velocity: 0
+        property real base: 0
+        property int frame: 0
+        function begin() {
+            if (!running) velocity=0
+            base=switcher.position; frame=0
+            play(1033)
+        }
         onElapsedChanged: {
-            switcher.position=startPosition+(switcher.selected-startPosition)*Motion.sample(Motion.tasksSlide,elapsed)
+            // Integrate in reference frames, interpolate for the display clock.
+            var target=switcher.selected, tick=elapsed*.06
+            while (frame<Math.floor(tick)) {
+                velocity=Motion.taskVelocity(base,target,velocity)
+                base+=velocity
+                ++frame
+            }
+            switcher.position=elapsed>=duration ? target :
+                base+(tick-frame)*Motion.taskVelocity(base,target,velocity)
             if (switcher.pendingUp && switcher.ownsFocus) switcher.dismiss()
         }
     }
@@ -241,15 +266,19 @@ Item {
                 property real newer: Math.max(0,-holder.depth)
                 readonly property real offset: Math.min(3,older)
                 readonly property real afterHome: Math.min(1,holder.cardPosition)
-                readonly property real frontX: 240+88*afterHome
-                readonly property real secondX: 106+32*afterHome
+                readonly property real frontX: 330
+                readonly property real secondX: 139
                 // At 1080p the rear card moves from y≈172 to y≈164 during its
                 // reveal. Its left edge first peeks out a few pixels to the right.
                 readonly property real rear: Math.max(0,offset-2)
-                property real size: .75-(.034-.014*afterHome)*Math.min(1,offset)
-                                    -(.028+.006*afterHome)*Math.min(1,Math.max(0,offset-1))-.028*rear+.012*Math.min(newer,1)
-                property real stackX: newer>0 ? frontX+(1734-frontX)*newer : offset<1 ?
-                    frontX+(secondX-frontX)*offset : offset<2 ? secondX+(64-secondX)*(offset-1) : 64+10*rear*rear
+                property real size: .75-(.030-.010*afterHome)*Math.min(1,offset)
+                                    -(.028+.006*afterHome)*Math.min(1,Math.max(0,offset-1))-.028*rear+.020*Math.min(newer,1)
+                property real stackX: holder.slot===0 ? 240+1491*newer :
+                    holder.slot===1 && offset>0 ? frontX-223*offset :
+                    holder.slot===2 && offset>1 ? Math.max(63,secondX-109*(offset-1)) :
+                    newer>0 ? frontX+(1731-frontX)*newer : offset<1 ?
+                    frontX+(secondX-frontX)*offset : offset<2 ? secondX+(63-secondX)*(offset-1) :
+                    63+10*rear*rear
                 property real blend: Accessibility.reduced ? 1 : switcher.reveal
                 width:1920*(1+(size-1)*blend); height:width*9/16
                 ShaderEffect {

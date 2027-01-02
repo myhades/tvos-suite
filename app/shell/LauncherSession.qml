@@ -1429,7 +1429,7 @@ Item {
         readonly property bool exiting: !!item && item.exiting
         readonly property var destination: item ? item.destination : null
         function key(code,back,ok,repeat) { if (item) item.key(code,back,ok,repeat); }
-        function toHome() { if (item) item.toHome(); }
+        function back() { if (item) item.back(); }
         onLoaded: {
             item.homeId=Qt.binding(function(){return session.appId;});
             item.homeScene=Qt.binding(function(){return underlying.menuLayer;});

@@ -142,7 +142,7 @@ function homeDown(button) {
 function singleHome() {
     if (collapseCenterCamera()) return;
     if (controlCenter.opened) { controlCenter.dismiss(); return; }
-    if (recentTasks.visible) { recentTasks.toHome(); return; }
+    if (recentTasks.visible) { recentTasks.back(); return; }
     relaunch({activateType:'home',t:Date.now()});
 }
 
