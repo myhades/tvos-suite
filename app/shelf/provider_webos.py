@@ -66,7 +66,7 @@ def media_locale():
     def settings(query):
         try:
             output = subprocess.check_output(["luna-send", "-n", "1",
-                "luna://com.webos.settingsservice/getSystemSettings", json.dumps(query)], timeout=2)
+                "luna://com.webos.settingsservice/getSystemSettings", json.dumps(query)], stdin=subprocess.DEVNULL, timeout=2)
             return json.loads(output).get("settings") or {}
         except (ValueError, OSError, subprocess.SubprocessError):
             return {}

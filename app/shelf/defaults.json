@@ -36,11 +36,11 @@
   },
   "com.apple.appletv": {
     "source": {
-      "converter": "webos",
-      "enrichment": "tmdb"
+      "converter": "apple_tv"
     },
     "presentation": {
-      "layout": "carousel"
+      "layout": "carousel",
+      "video": true
     },
     "fallback": {
       "converter": "tmdb"
@@ -63,6 +63,19 @@
     },
     "presentation": {
       "layout": "sectioned"
+    }
+  },
+  "com.apple.applemusic": {
+    "source": {
+      "converter": "apple_music"
+    },
+    "presentation": {
+      "layout": "carousel",
+      "media_type": "music",
+      "limit": 10
+    },
+    "fallback": {
+      "converter": "webos"
     }
   }
 }

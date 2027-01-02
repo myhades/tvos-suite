@@ -90,10 +90,10 @@ def prepare(library, app_id, rule, data=None):
 
 def read_custom(app_id, spec, data):
     name = spec["converter"]
-    if name == "apple_tv":
-        from provider_apple import artwork_feed
+    if name in ("apple_tv", "apple_music"):
+        from provider_apple import artwork_feed, music_feed
         from provider_webos import media_locale
-        return artwork_feed(*media_locale())
+        return (music_feed if name == "apple_music" else artwork_feed)(*media_locale())
     if name == "kodi" and app_id == provider_kodi.APP:
         return provider_kodi.kodi_shelf(data)
     if name == "webos":
@@ -163,7 +163,7 @@ def cache_images(data, name, urls, partial=False):
         return {}
     from concurrent.futures import ThreadPoolExecutor
     directory = data / name
-    directory.mkdir(mode=0o750, exist_ok=True)
+    directory.mkdir(mode=0o750, parents=True, exist_ok=True)
     if hasattr(os, "chown") and data == DATA:
         key = LIBRARY / "config/tmdb.key"
         os.chown(directory, -1, key.stat().st_gid if key.exists() else 5000)

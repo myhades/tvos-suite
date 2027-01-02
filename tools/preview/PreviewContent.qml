@@ -274,7 +274,8 @@ FocusScope {
         sourceComponent: Component {
             LauncherSession {
                 id: launcher
-                property var sharedShelf: win.snapshot && win.snapshot.shelfOverrides || {}
+                property var sharedShelf: typeof previewHost !== "undefined" ? previewHost.currentShelves() :
+                                          (win.snapshot && win.snapshot.shelfOverrides || {})
                 Connections {
                     target: previewHost
                     onShared: {

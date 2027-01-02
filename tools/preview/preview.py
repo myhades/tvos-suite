@@ -70,7 +70,7 @@ def shelf_overrides(native, remote=False, snapshot=None, apple=None, previous=No
     result = {}
     cache = CACHE / "shelf-uploads"
     for key, rule in adapters.load(library).items():
-        if rule is adapters.DEFAULTS.get(key):
+        if rule is adapters.DEFAULTS.get(key) and rule["source"]["converter"] not in ("apple_tv", "apple_music"):
             # Live snapshots take priority over the built-in discovery fallback.
             raw = native.get(key, {})
             if rule.get("fallback", {}).get("converter") == "tmdb" and not shelf_video_enabled():
@@ -84,18 +84,21 @@ def shelf_overrides(native, remote=False, snapshot=None, apple=None, previous=No
             result[key] = previous[key]
             continue
         choices = providers.prepare(library, key, rule)
-        if not remote and any(s["converter"] == "apple_tv" or "url" in s.get("definition", {}).get("request", {})
+        if not remote and any(s["converter"] in ("apple_tv", "apple_music") or "url" in s.get("definition", {}).get("request", {})
                               for s in choices):
             snapshot["remoteShelf"] = True
 
         def captured(spec):
             name = spec["converter"]
-            if name == "apple_tv":
+            if name in ("apple_tv", "apple_music"):
                 import provider_apple
-                if apple and provider_apple.APP in apple:
+                if name == "apple_tv" and apple and provider_apple.APP in apple:
                     return apple[provider_apple.APP]
                 if remote:
-                    return provider_apple.artwork_feed(snapshot.get("region") or "US", snapshot.get("language") or "en")
+                    feed = provider_apple.music_feed if name == "apple_music" else provider_apple.artwork_feed
+                    return feed(snapshot.get("region") or "US", snapshot.get("language") or "en")
+                if native.get(key, {}).get("items"):
+                    return native[key]
             raw = native.get(key, {})
             if raw.get("source") != ("custom" if name == "spotify" else name):
                 raise ValueError("No matching snapshot")
@@ -181,6 +184,11 @@ def icon_resources(data, download=False):
 
 class Host(QObject):
     shared = pyqtSignal(str, "QVariantMap", arguments=["topic", "payload"])
+
+    @pyqtSlot(result="QVariantMap")
+    def currentShelves(self):
+        # A cached refresh can finish before the launcher connects to shared.
+        return self.overrides
 
     def refresh_shared(self, topic, changed=None):
         payload = {}

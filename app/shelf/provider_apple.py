@@ -28,7 +28,7 @@ class Direct(HTTPRedirectHandler):
 def fetch(url, limit=2 << 20):
     target = urlsplit(url)
     host = target.hostname or ""
-    if target.scheme != "https" or not (host in ("tv.apple.com", "play-edge.itunes.apple.com")
+    if target.scheme != "https" or not (host in ("tv.apple.com", "music.apple.com", "play-edge.itunes.apple.com")
             or host.endswith((".tv.apple.com", ".mzstatic.com"))):
         raise ValueError("Invalid media host")
     with build_opener(Direct).open(url, timeout=10) as response:
@@ -38,7 +38,7 @@ def fetch(url, limit=2 << 20):
         return data
 
 
-def catalog(region, language):
+def markets(region, language):
     lang = language.lower().replace("_", "-")
     fallback = {"zh": "tw", "ja": "jp", "fr": "fr", "de": "de", "es": "es"}.get(lang.split("-")[0], "us")
     if lang in ("zh-hk", "zh-mo"):
@@ -46,8 +46,13 @@ def catalog(region, language):
     for market in dict.fromkeys((region.lower(), fallback, "us")):
         if not re.fullmatch("[a-z]{2}", market):
             continue
+        yield market, lang.split("-")[0]
+
+
+def catalog(region, language):
+    for market, lang in markets(region, language):
         try:
-            page = fetch("https://tv.apple.com/" + market + "?l=" + lang.split("-")[0], 6 << 20).decode()
+            page = fetch("https://tv.apple.com/" + market + "?l=" + lang, 6 << 20).decode()
             match = re.search('id="serialized-server-data">(.*?)</script>', page, re.S)
             if match:
                 items = parse(json.loads(match[1]), market)
@@ -56,6 +61,47 @@ def catalog(region, language):
         except (ValueError, HTTPException, OSError):
             LOG.warning("No preview catalog for %s", market)
     return []
+
+
+# Only project public video playlist artwork and credits. Playback stays in Music.
+PLAYLISTS = ("family-pop-videos/pl.3b7bda407af147a68358009610de950d",
+             "family-dance-party-videos/pl.6916fa6235c54553ae8709f3c176903a")
+
+
+def music_items(doc):
+    for section in doc["data"][0]["data"]["sections"]:
+        for row in section.get("items", []):
+            try:
+                entry = row["contentDescriptor"]
+                if entry["kind"] != "musicVideo":
+                    continue
+                key = str(entry["identifiers"]["storeAdamID"])
+                art = row["artwork"]["dictionary"]
+                url = art["url"].format(w=1920, h=1080, f="jpg", c="sr")
+                link = urlsplit(url)
+                if (not key.isdecimal() or not row["title"] or link.scheme != "https"
+                        or not (link.hostname or "").endswith(".mzstatic.com")):
+                    continue
+                yield dict(id=key, name=row["title"], overview=row.get("artistName") or "", backdrop=url)
+            except (KeyError, ValueError, TypeError, AttributeError, IndexError):
+                continue
+
+
+def music_feed(region, language):
+    for market, lang in markets(region, language):
+        for playlist in PLAYLISTS:
+            try:
+                url = f"https://music.apple.com/{market}/playlist/{playlist}?l={lang}"
+                page = fetch(url, 6 << 20).decode()
+                match = re.search('id="serialized-server-data">(.*?)</script>', page, re.S)
+                if match:
+                    items = {item["id"]: item for item in music_items(json.loads(match[1]))}
+                    if items:
+                        return dict(source="apple_music", kind="carousel", mediaType="music",
+                                    items=list(items.values())[:32])
+            except (ValueError, HTTPException, OSError, KeyError, IndexError, TypeError, AttributeError):
+                continue
+    raise ValueError("No Apple Music video artwork")
 
 
 def artwork_feed(region, language):

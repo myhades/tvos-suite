@@ -55,7 +55,7 @@ def validate_converter(doc):
 def validate_source(source):
     fields(source, "converter enrichment file url", "source")
     name = source.get("converter")
-    require(isinstance(name, str) and (name in ("webos", "spotify", "kodi", "tmdb", "apple_tv", "static", "json", "local")
+    require(isinstance(name, str) and (name in ("webos", "spotify", "kodi", "tmdb", "apple_tv", "apple_music", "static", "json", "local")
             or (name.startswith("user:") and NAME.fullmatch(name[5:]))), "source.converter")
     if name == "static":
         require(local_name(source.get("file")), "source.file")
@@ -157,7 +157,7 @@ def affected(key, rule, changes):
         return True
     for field in ("source", "fallback"):
         name = rule.get(field, {}).get("converter", "")
-        if name == "apple_tv" and name in changes:
+        if name in ("apple_tv", "apple_music") and name in changes:
             return True
         if name.startswith("user:") and "converters/" + name[5:] + ".json" in changes:
             return True
