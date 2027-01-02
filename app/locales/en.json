@@ -604,8 +604,6 @@
     "backUpYourHomeScreenLayoutPreferencesAnd": "Back up your Home Screen layout, preferences and Home Assistant pairing.",
     "storage": "Storage",
     "fileSharing": "File Sharing",
-    "password1": "Password: %1",
-    "openThisAddressInABrowserOnThe": "Open this address in a browser on the same network.",
     "accessYourTvOSSuiteFilesFromABrowser": "Access your tvOS Suite files from a browser on a trusted local network. File Sharing turns off after 15 minutes of inactivity.",
     "clearCache": "Clear Cache",
     "clearCache2": "Clear Cache?",

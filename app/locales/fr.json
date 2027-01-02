@@ -604,8 +604,6 @@
     "backUpYourHomeScreenLayoutPreferencesAnd": "Sauvegardez la disposition de l’écran d’accueil, vos préférences et le jumelage avec Home Assistant.",
     "storage": "Stockage",
     "fileSharing": "Partage de fichiers",
-    "password1": "Mot de passe : %1",
-    "openThisAddressInABrowserOnThe": "Ouvrez cette adresse dans un navigateur sur le même réseau.",
     "accessYourTvOSSuiteFilesFromABrowser": "Accédez à vos fichiers tvOS Suite depuis un navigateur sur un réseau local de confiance. Le partage de fichiers se désactive après 15 minutes d’inactivité.",
     "clearCache": "Vider le cache",
     "clearCache2": "Vider le cache ?",

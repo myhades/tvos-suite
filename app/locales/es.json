@@ -604,8 +604,6 @@
     "backUpYourHomeScreenLayoutPreferencesAnd": "Haz una copia de seguridad de la disposición de la pantalla de inicio, las preferencias y el enlace con Home Assistant.",
     "storage": "Almacenamiento",
     "fileSharing": "Compartir archivos",
-    "password1": "Contraseña: %1",
-    "openThisAddressInABrowserOnThe": "Abre esta dirección en un navegador de la misma red.",
     "accessYourTvOSSuiteFilesFromABrowser": "Accede a tus archivos de tvOS Suite desde un navegador en una red local de confianza. La función se desactiva tras 15 minutos de inactividad.",
     "clearCache": "Vaciar caché",
     "clearCache2": "¿Vaciar la caché?",

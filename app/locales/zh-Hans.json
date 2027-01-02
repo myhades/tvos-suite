@@ -604,8 +604,6 @@
     "backUpYourHomeScreenLayoutPreferencesAnd": "备份主屏幕布局、偏好设置和 Home Assistant 配对信息。",
     "storage": "储存空间",
     "fileSharing": "文件共享",
-    "password1": "密码：%1",
-    "openThisAddressInABrowserOnThe": "在连接到同一网络的设备上，使用浏览器打开以下地址。",
     "accessYourTvOSSuiteFilesFromABrowser": "在受信任的局域网中，使用浏览器访问你的tvOS Suite文件。若15分钟内没有活动，文件共享将自动关闭。",
     "clearCache": "清除缓存",
     "clearCache2": "要清除缓存吗？",

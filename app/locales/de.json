@@ -604,8 +604,6 @@
     "backUpYourHomeScreenLayoutPreferencesAnd": "Sichere das Home-Bildschirm-Layout, die Einstellungen und die Home Assistant-Kopplung.",
     "storage": "Speicher",
     "fileSharing": "Dateifreigabe",
-    "password1": "Passwort: %1",
-    "openThisAddressInABrowserOnThe": "Öffne diese Adresse in einem Browser im selben Netzwerk.",
     "accessYourTvOSSuiteFilesFromABrowser": "Greife in einem vertrauenswürdigen lokalen Netzwerk über einen Browser auf deine tvOS Suite-Dateien zu. Die Dateifreigabe wird nach 15 Minuten Inaktivität deaktiviert.",
     "clearCache": "Cache leeren",
     "clearCache2": "Cache leeren?",

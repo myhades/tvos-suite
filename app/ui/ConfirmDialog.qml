@@ -32,6 +32,7 @@ Item {
     onDeferNoticesChanged: if (!deferNotices && notices.length) Qt.callLater(showNextNotice)
     property string heading: ""
     property string message: ""
+    readonly property int addressStart:message.lastIndexOf("\n\nhttp://")
     property string actionLabel: ""
     property string actionRole: "normal"
     property string noticeRole: "normal"
@@ -256,12 +257,25 @@ Item {
                 color: dialog.lightAppearance ? 'black' : 'white'; text: dialog.heading; textFormat: Text.PlainText
                 wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
             }
-            UiText {
-                x: content.textInset; width: parent.width - 2 * x
-                horizontalAlignment: Text.AlignLeft
-                font: dialog.singleButton || dialog.stacked ? Style.alertBody : Style.alertWideBody
-                color: dialog.lightAppearance ? Qt.rgba(0, 0, 0, 0.75) : Qt.rgba(1, 1, 1, 0.65); text: dialog.message; textFormat: Text.PlainText
-                wrapMode: Text.Wrap
+            Column {
+                width: parent.width
+                UiText {
+                    id: bodyText
+                    // Keep the blank paragraph line. The centered address starts on its own line.
+                    x: content.textInset; width: parent.width - 2 * x
+                    horizontalAlignment: Text.AlignLeft
+                    font: dialog.singleButton || dialog.stacked ? Style.alertBody : Style.alertWideBody
+                    color: dialog.lightAppearance ? Qt.rgba(0, 0, 0, 0.75) : Qt.rgba(1, 1, 1, 0.65); text: dialog.addressStart<0 ? dialog.message : dialog.message.slice(0,dialog.addressStart+1)
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
+                UiText {
+                    visible:dialog.addressStart>=0
+                    width:parent.width; horizontalAlignment:Text.AlignHCenter
+                    font:bodyText.font; color:bodyText.color
+                    text:visible ? dialog.message.slice(dialog.addressStart+2) : ""
+                    fontSizeMode:Text.HorizontalFit; minimumPixelSize:18
+                }
             }
             Grid {
                 id: buttons

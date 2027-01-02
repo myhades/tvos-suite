@@ -518,8 +518,8 @@ QtObject {
              busy:changingSharing, readOnly:!!job || changingSharing,
              note:sharing.url && !sharingUnlocked && host.access.blocked("launcher") ?
                  Ui.text("Enter your passcode to view the File Sharing address and password.") :
-                 sharing.url ? Ui.text('Open this address in a browser on the same network.') + '\n' +
-                 sharing.url + '\n' + Ui.text('Password: %1', sharing.code) :
+                 sharing.url ? Ui.text('On a device on the same network, use the password “%1” to open this address.', sharing.code) + '\n' +
+                 sharing.url :
                  Ui.text('Access your tvOS Suite files from a browser on a trusted local network. File Sharing turns off after 15 minutes of inactivity.'),
              act:selectSharing},
             {label:Ui.text('Clear Cache'),value:job==='clear' ? '' : demo ? '384 MB' : unknown ? '—' : size(device.cache),busy:job==='clear',readOnly:!!job,

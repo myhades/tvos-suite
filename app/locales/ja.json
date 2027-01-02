@@ -604,8 +604,6 @@
     "backUpYourHomeScreenLayoutPreferencesAnd": "ホーム画面のレイアウト、設定、Home Assistantとのペアリングをバックアップします。",
     "storage": "ストレージ",
     "fileSharing": "ファイル共有",
-    "password1": "パスワード：%1",
-    "openThisAddressInABrowserOnThe": "同じネットワーク上のデバイスのブラウザで次のアドレスを開きます。",
     "accessYourTvOSSuiteFilesFromABrowser": "信頼できるローカルネットワーク上のブラウザでtvOS Suiteのファイルにアクセスできます。15分間操作しないと、ファイル共有は自動的にオフになります。",
     "clearCache": "キャッシュを消去",
     "clearCache2": "キャッシュを消去しますか？",
