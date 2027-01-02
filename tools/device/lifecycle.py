@@ -469,6 +469,9 @@ def commit(tx):
     atomic(STATE / "recover.py", engine)
     require(checksum(STATE / "recover.py") == tx["managerAfter"], "Manager write failed")
     save(ACTIVE, tx["manifest"])
+    # The UI resumes reading the download queue as soon as the journal disappears.
+    if tx.get("software"):
+        (STATE / "software.json").unlink(missing_ok=True)
     remove(JOURNAL)
 
 
