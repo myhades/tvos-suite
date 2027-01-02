@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,6 +25,10 @@ COMPATIBILITY = (
 )
 
 
+def icon_url(repo, ref):
+    return f"https://raw.githubusercontent.com/{repo}/{ref}/assets/ui/launcher/app-icon-large.png"
+
+
 def submission(dist, repo, app_id, title, description):
     # This file goes in apps-repo/packages, separate from the download manifest.
     latest = f"https://github.com/{repo}/releases/latest/download"
@@ -33,7 +36,7 @@ def submission(dist, repo, app_id, title, description):
     packages = dist / "packages"
     packages.mkdir(exist_ok=True)
     (packages / f"{app_id}.yml").write_text(f"""title: {json.dumps(title)}
-iconUri: {latest}/app-icon-large.png
+iconUri: {icon_url(repo, "main")}
 manifestUrl: {latest}/{app_id}.manifest.json
 category: launcher
 pool: main
@@ -63,7 +66,7 @@ def build(ipk, repo):
         sha256 = hashlib.file_digest(package, "sha256").hexdigest()
     manifest = {
         "id": app_id, "version": version, "type": info["type"], "title": info["title"],
-        "appDescription": desc, "iconUri": f"{url}/app-icon-large.png",
+        "appDescription": desc, "iconUri": icon_url(repo, tag),
         "sourceUrl": f"https://github.com/{repo}", "rootRequired": True,
         "ipkUrl": f"{url}/{ipk.name}", "ipkHash": {"sha256": sha256}, "ipkSize": ipk.stat().st_size,
     }
@@ -78,7 +81,6 @@ def build(ipk, repo):
     for name, data in [("repo.json", catalog), (f"{app_id}.manifest.json", manifest)]:
         (dist / name).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     submission(dist, repo, app_id, "tvOS Suite", desc)
-    shutil.copyfile(ROOT / "assets/ui/launcher/app-icon-large.png", dist / "app-icon-large.png")
     (dist / "description.html").write_text(f"""<h1>tvos-suite {version}</h1>
 <p>{desc}</p>
 <p>{COMPATIBILITY}</p>

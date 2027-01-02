@@ -1,13 +1,11 @@
 name: Release
 
-# Push a tag matching app/appinfo.json's version (v1.0.0, ...) to build the IPK and publish it as a GitHub release,
-# with repo.json for Homebrew Channel.
+run-name: Release ${{ inputs.tag || (github.event_name == 'push' && github.ref_name) || 'validation' }}
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Version tag (vX.Y.Z, vX.Y.Z-beta.N or vX.Y.Z-rc.N)'
-        required: true
+        description: 'Version tag (vX.Y.Z, vX.Y.Z-beta.N or vX.Y.Z-rc.N). Leave blank to build only.'
         type: string
       notice:
         description: 'Markdown before grouped changes'
@@ -24,44 +22,41 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  RELEASE_TAG: ${{ inputs.tag || (github.event_name == 'push' && github.ref_name) || '' }}
+
 jobs:
   checks:
     uses: ./.github/workflows/checks.yml
-  release:
+  build:
     needs: checks
-    env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-    permissions:
-      contents: write
     runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.version.outputs.commit }}
+      date: ${{ steps.version.outputs.date }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
           package-manager-cache: false
 
-      - name: Check the tag matches appinfo.json
+      - name: Prepare release version
+        id: version
+        if: env.RELEASE_TAG != ''
         run: |
-          version=$(python3 -c "import json; print(json.load(open('app/appinfo.json'))['version'])")
-          if [[ "$RELEASE_TAG" == "v$version" ]]; then
-            echo "RELEASE_FLAG=--latest" >> "$GITHUB_ENV"
-          elif [[ "$RELEASE_TAG" == "v$version-"* && "${RELEASE_TAG#v$version-}" =~ ^(beta|rc)\.[1-9][0-9]{0,5}$ ]]; then
-            echo "TVOS_SUITE_PRERELEASE=${RELEASE_TAG#v$version-}" >> "$GITHUB_ENV"
-            echo "RELEASE_FLAG=--prerelease" >> "$GITHUB_ENV"
-          else
-            echo "Expected v$version, v$version-beta.N or v$version-rc.N" >&2
+          if [[ "$GITHUB_EVENT_NAME" != push && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::Manual releases must use main"
             exit 1
           fi
-
-      - name: Prepare release notes
-        env:
-          RELEASE_NOTICE: ${{ inputs.notice }}
-          RELEASE_NOTES: ${{ inputs.notes }}
-        run: python3 tools/release/notes.py > "$RUNNER_TEMP/notes.md"
+          export VERSION_DATE=$(date -u +%FT%TZ)
+          python3 tools/release/prepare.py
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "date=$VERSION_DATE" >> "$GITHUB_OUTPUT"
 
       - name: Install packaging dependencies
         run: python3 -m pip install cryptography uv==0.12.16
@@ -72,6 +67,39 @@ jobs:
       - name: Package AirPlay
         run: bash tools/release/airplay.sh
 
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: webos
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' || (inputs.tag != '' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: webos
+          path: dist
+      - name: Verify the build and prepare release notes
+        env:
+          VERSION_DATE: ${{ needs.build.outputs.date }}
+          BUILD_COMMIT: ${{ needs.build.outputs.commit }}
+          RELEASE_NOTICE: ${{ inputs.notice }}
+          RELEASE_NOTES: ${{ inputs.notes }}
+        run: |
+          python3 tools/release/prepare.py
+          test "$(git rev-parse HEAD)" = "$BUILD_COMMIT"
+          (cd dist && sha256sum --check sha256sums)
+          python3 tools/release/notes.py > "$RUNNER_TEMP/notes.md"
+          python3 -m pip install cryptography
+
       - name: Sign release
         env:
           TVOS_SUITE_SIGNING_KEY: ${{ secrets.TVOS_SUITE_SIGNING_KEY }}
@@ -81,5 +109,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "tvOS Suite ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/notes.md" "$RELEASE_FLAG" \
-            dist/*.ipk dist/airplay.zip dist/icons.zip dist/release.json dist/repo.json dist/*.manifest.json dist/sha256sums dist/description.html dist/app-icon-large.png
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+            git push origin HEAD:refs/heads/main
+          fi
+          RELEASE_FLAG=--latest
+          if [[ -n "$TVOS_SUITE_PRERELEASE" ]]; then RELEASE_FLAG=--prerelease; fi
+          gh release create "$RELEASE_TAG" --target "$(git rev-parse HEAD)" --title "tvOS Suite ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/notes.md" "$RELEASE_FLAG" \
+            dist/*.ipk dist/airplay.zip dist/icons.zip dist/release.json dist/repo.json dist/*.manifest.json dist/sha256sums dist/description.html

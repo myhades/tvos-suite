@@ -8,14 +8,15 @@ def git(*args):
     return subprocess.check_output(["git", *args], encoding="utf-8").splitlines()
 
 
-def previous_tag(tag, tags):
-    def version(name):
-        match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-(beta|rc)\.(\d+))?", name)
-        if not match:
-            return ()
-        major, minor, patch, stage, number = match.groups()
-        return int(major), int(minor), int(patch), ("beta", "rc", None).index(stage), int(number or 0)
+def version(name):
+    match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)(?:-(beta|rc)\.(\d+))?", name)
+    if not match:
+        return ()
+    major, minor, patch, stage, number = match.groups()
+    return int(major), int(minor), int(patch), ("beta", "rc", None).index(stage), int(number or 0)
 
+
+def previous_tag(tag, tags):
     # Stable releases include changes since the last stable, even after an RC.
     return max((t for t in tags if ("-" in tag or "-" not in t)
                 and () < version(t) < version(tag)), key=version, default="")

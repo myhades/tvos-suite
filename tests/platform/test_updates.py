@@ -36,6 +36,13 @@ class HomebrewMetadata(unittest.TestCase):
             listing = (dist / "packages" / (info["id"] + ".yml")).read_text("utf8")
             catalog = json.loads((dist / "repo.json").read_bytes())["packages"][0]
             self.assertEqual(catalog["id"], info["id"])
+            raw = "https://raw.githubusercontent.com/myhades/tvos-suite"
+            icon = "assets/ui/launcher/app-icon-large.png"
+            tag = catalog["manifest"]["ipkUrl"].split("/")[-2]
+            self.assertEqual(catalog["iconUri"], f"{raw}/{tag}/{icon}")
+            self.assertEqual(catalog["manifest"]["iconUri"], catalog["iconUri"])
+            self.assertIn(f"iconUri: {raw}/main/{icon}", listing)
+            self.assertFalse((dist / "app-icon-large.png").exists())
             self.assertTrue(catalog["manifest"]["rootRequired"])
             self.assertEqual(set(catalog["antiFeatures"]), {"NonFreeAssets", "Tracking"})
             for key, text in catalog["antiFeatures"].items():
