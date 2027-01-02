@@ -776,7 +776,11 @@
     "chooserTitle": "Home Chooser verwenden",
     "chooserInstalled": "Home Chooser ist installiert. tvOS Suite hat die Einstellungen für den Standard-Home-Bildschirm und die Tastenbelegung der Fernbedienung deaktiviert.",
     "chooserSelectTitle": "Home-Bildschirm in Home Chooser auswählen",
-    "chooserSelectBody": "Öffne Home Chooser und wähle tvOS Suite aus. Entferne Home Chooser, um den Home-Bildschirm hier festzulegen."
+    "chooserSelectBody": "Öffne Home Chooser und wähle tvOS Suite aus. Entferne Home Chooser, um den Home-Bildschirm hier festzulegen.",
+    "setUpProfile": "Profil einrichten",
+    "personalizeHomeScreen": "Mit einem Profil kann jede Person ihren eigenen Home-Bildschirm gestalten.",
+    "deleteDefaultWarning": "Wenn du das Standardprofil löschst, werden auch alle verwalteten Profile und ihre Home-Bildschirmlayouts gelöscht. Der Home-Bildschirm behält das Layout des Standardprofils bei.",
+    "fileSharingAccess": "Öffne diese Adresse auf einem Gerät im selben Netzwerk mit dem Passwort „%1“."
   },
   "genres": {
     "12": "Abenteuer",

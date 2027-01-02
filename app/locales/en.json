@@ -776,7 +776,11 @@
     "chooserTitle": "Using Home Chooser",
     "chooserInstalled": "Home Chooser is installed. tvOS Suite has turned off its Home Screen and remote button overrides.",
     "chooserSelectTitle": "Choose Your Home Screen in Home Chooser",
-    "chooserSelectBody": "Open Home Chooser and select tvOS Suite. To manage your Home Screen here, remove Home Chooser."
+    "chooserSelectBody": "Open Home Chooser and select tvOS Suite. To manage your Home Screen here, remove Home Chooser.",
+    "setUpProfile": "Set Up a Profile",
+    "personalizeHomeScreen": "Create a profile to personalize your Home Screen. Everyone can have their own layout.",
+    "deleteDefaultWarning": "Deleting the default profile will also delete all managed profiles and their Home Screen layouts. Your Home Screen will keep the default profile’s layout.",
+    "fileSharingAccess": "On a device on the same network, use the password “%1” to open this address."
   },
   "genres": {
     "12": "Adventure",

@@ -776,7 +776,11 @@
     "chooserTitle": "Utiliser Home Chooser",
     "chooserInstalled": "Home Chooser est installé. tvOS Suite a désactivé ses réglages d’écran d’accueil par défaut et de personnalisation des boutons de la télécommande.",
     "chooserSelectTitle": "Choisir l’écran d’accueil dans Home Chooser",
-    "chooserSelectBody": "Ouvrez Home Chooser et sélectionnez tvOS Suite. Pour régler l’écran d’accueil ici, supprimez Home Chooser."
+    "chooserSelectBody": "Ouvrez Home Chooser et sélectionnez tvOS Suite. Pour régler l’écran d’accueil ici, supprimez Home Chooser.",
+    "setUpProfile": "Configurer un profil",
+    "personalizeHomeScreen": "Avec un profil, chacun peut organiser son écran d’accueil à sa guise.",
+    "deleteDefaultWarning": "La suppression du profil par défaut entraîne aussi celle de tous les profils gérés et de la disposition de leurs écrans d’accueil. L’écran d’accueil conservera la disposition du profil par défaut.",
+    "fileSharingAccess": "Sur un appareil du même réseau, ouvrez cette adresse avec le mot de passe « %1 »."
   },
   "genres": {
     "12": "Aventure",

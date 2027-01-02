@@ -8,9 +8,11 @@ Item {
     id: panel
     property Item center
     property string pageName
-    readonly property int contentHeight: pageName==='controls' ? 432 : pageName==='profile' ? Math.min(3,Math.ceil((center.profiles.length+1)/2))*228 :
+    readonly property int contentHeight: pageName==='controls' ? 432 : pageName==='profile' ? profileHeight :
                                          pageName==='timer' ? center.timerChoices.length*90-10 :
                                          pageName==='home' ? center.sceneTop + Math.ceil(Math.min(6,center.sceneCount)/2)*100 : pageName==='media' ? center.mediaPanelHeight : pageName==='audio' ? center.audioHeight : 80
+    readonly property int profileHeight: center.profiles.length ? Math.min(3,Math.ceil((center.profiles.length+1)/2))*228 :
+        pageName==="profile" && loader.item ? loader.item.invitationHeight : 482
     readonly property bool current: center.page===pageName
     property real slide: 0
     property bool ready: false
@@ -156,14 +158,49 @@ Item {
     Component {
         id: profile
         Item {
-            function buttonAt(index) { return people.itemAt(index); }
+            readonly property int invitationHeight:setupProfile.y+setupProfile.height+8
+            function buttonAt(index) { return panel.center.profiles.length ? people.itemAt(index) : setupProfile; }
+            Column {
+                id:invitation
+                visible: !panel.center.profiles.length
+                width:432; spacing:12; y:8
+                CenterText {
+                    center:panel.center; motion:panel.motion
+                    anchors.horizontalCenter:parent.horizontalCenter
+                    text:"\uDBC0\uDE6D" // SF Pro person.crop.circle
+                    font:Style.face(178,Font.Normal)
+                }
+                CenterText {
+                    center:panel.center; motion:panel.motion
+                    width:parent.width; horizontalAlignment:Text.AlignHCenter
+                    font:Style.face(32,Font.DemiBold)
+                    text:Ui.text("Set Up a Profile")
+                    wrapMode:Text.WordWrap
+                }
+                CenterText {
+                    center:panel.center; motion:panel.motion
+                    x:14; width:404; horizontalAlignment:Text.AlignHCenter
+                    font:Style.face(25,Font.Normal); opacity:.82
+                    text:Ui.text("Create a profile to personalize your Home Screen. Everyone can have their own layout.")
+                    wrapMode:Text.WordWrap
+                }
+            }
+            CenterButton {
+                id:setupProfile
+                visible:!panel.center.profiles.length
+                center:panel.center; motion:panel.motion
+                x:10; y:Math.max(398,invitation.y+invitation.height+30); width:412; height:76
+                layout:"center"; label:Ui.text("Add Default Profile")
+                selected:visible && panel.current && center.row===0
+                onActivated:center.activate()
+            }
             readonly property int scrollRow:Math.max(0,Math.floor(center.row/2)-2)
             Item {
                 y:12-228*parent.scrollRow
                 Behavior on y { enabled:!Accessibility.reduced; NumberAnimation { duration:250; easing.type:Easing.OutCubic } }
                 Repeater {
                     id: people
-                    model:center.profiles.length+1
+                    model:center.profiles.length ? center.profiles.length+1 : 0
                     CenterFocus {
                         id: tile
                         Accessible.name: profile ? profile.name : Ui.text("Add Profile")

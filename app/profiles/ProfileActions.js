@@ -11,18 +11,20 @@ function save(index, name, image) {
 }
 
 function askDelete(index) {
-    if (index<=0 || !profiles[index]) return;
+    if (index<0 || !profiles[index]) return;
     var person=profiles[index];
-    confirmDialog.prepare(Ui.text("Delete Profile"),Ui.text("This will delete the profile for %1 and its Home Screen layout.",person.name),
+    confirmDialog.prepare(Ui.text("Delete Profile"),index===0 ?
+        Ui.text("Deleting the default profile will also delete all managed profiles and their Home Screen layouts. Your Home Screen will keep the default profile’s layout.") :
+        Ui.text("This will delete the profile for %1 and its Home Screen layout.",person.name),
         Ui.text("Delete"),"destructive",function(){
             if (profiles[index]!==person || currentSettingsPage!=="profile:"+index) return;
-            select(activeProfile===index ? 0 : activeProfile,index);
+            select(index===0 || activeProfile===index ? 0 : activeProfile,index);
         });
     confirmDialog.present(false);
 }
 
 function select(index,remove) {
-    var deleting=remove>0 && !!profiles[remove];
+    var deleting=remove>=0 && !!profiles[remove];
     if ((!deleting && index===activeProfile) || !profiles[index]) return;
     if (editing) finishEditing();
     if (folderGrid.shown) folderGrid.shown=false;
@@ -48,7 +50,10 @@ function select(index,remove) {
         values.hidden=next.hidden || [];
         values.seen=next.seen || {};
     }
-    if (deleting) {
+    if (deleting && remove===0) {
+        // Leave the default Home layout in the shared keys after removing its owner.
+        people.length=0;
+    } else if (deleting) {
         people.splice(remove,1);
         if (index>remove) updated.activeProfile--;
     }

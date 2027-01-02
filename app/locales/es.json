@@ -776,7 +776,11 @@
     "chooserTitle": "Usar Home Chooser",
     "chooserInstalled": "Home Chooser está instalado. tvOS Suite ha desactivado los ajustes de la pantalla de inicio por omisión y la personalización de los botones del mando.",
     "chooserSelectTitle": "Elige la pantalla de inicio en Home Chooser",
-    "chooserSelectBody": "Abre Home Chooser y selecciona tvOS Suite. Para configurar la pantalla de inicio aquí, elimina Home Chooser."
+    "chooserSelectBody": "Abre Home Chooser y selecciona tvOS Suite. Para configurar la pantalla de inicio aquí, elimina Home Chooser.",
+    "setUpProfile": "Configurar un perfil",
+    "personalizeHomeScreen": "Con un perfil, cada persona puede organizar su pantalla de inicio a su gusto.",
+    "deleteDefaultWarning": "Si eliminas el perfil por omisión, también se eliminarán todos los perfiles gestionados y la disposición de sus pantallas de inicio. La pantalla de inicio conservará la disposición del perfil por omisión.",
+    "fileSharingAccess": "En un dispositivo de la misma red, usa la contraseña “%1” para abrir esta dirección."
   },
   "genres": {
     "12": "Aventura",

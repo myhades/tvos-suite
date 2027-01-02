@@ -776,7 +776,11 @@
     "chooserTitle": "使用 Home Chooser",
     "chooserInstalled": "已安装 Home Chooser。tvOS Suite 已关闭默认主屏幕设置和遥控器按键接管。",
     "chooserSelectTitle": "在 Home Chooser 中选择主屏幕",
-    "chooserSelectBody": "打开 Home Chooser，选择 tvOS Suite。若要在此处设置默认主屏幕，请删除 Home Chooser。"
+    "chooserSelectBody": "打开 Home Chooser，选择 tvOS Suite。若要在此处设置默认主屏幕，请删除 Home Chooser。",
+    "setUpProfile": "设置个人资料",
+    "personalizeHomeScreen": "创建个人资料来自定主屏幕。每个人都可以有自己的主屏幕布局。",
+    "deleteDefaultWarning": "删除默认个人资料也会删除所有受管理的个人资料及其主屏幕布局。删除后，主屏幕将沿用默认个人资料的布局。",
+    "fileSharingAccess": "请在同一网络的设备上，使用密码“%1”访问以下地址。"
   },
   "genres": {
     "12": "冒险",

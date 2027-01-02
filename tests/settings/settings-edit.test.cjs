@@ -90,8 +90,30 @@ assert.equal(accounts()[0].label,'Add Default Profile');
 c.profiles=[{name:'Ada'},{name:'Sam'}]; c.activeProfile=1;
 assert.deepEqual(Array.from(accounts(),r=>r.label),['Switch Current Profile','Choose Profile On Wake','Ada','Sam','Add New Profile']);
 assert(c.pageFor('profile-switch').rows[1].checked);
-assert.deepEqual(Array.from(c.pageFor(accounts()[2].page).rows,r=>r.label),['Name','Image']);
+assert.deepEqual(Array.from(c.pageFor(accounts()[2].page).rows,r=>r.label),['Name','Image','Delete Profile']);
+assert(c.pageFor(accounts()[2].page).rows[2].destructive);
 assert(c.pageFor(accounts()[3].page).rows[2].destructive);
+{
+    const profiles = [{name:'Ada',layout:{order:['a']}},{name:'Sam'}];
+    let confirm, saved;
+    const context = {
+        profiles, activeProfile:1, prefs:{profiles}, currentSettingsPage:'profile:0', Qt, Ui:c.Ui,
+        confirmDialog:{prepare(title,message,action,role,accept){
+            assert(message.includes('all managed profiles'));
+            assert.equal(role,'destructive');
+            confirm=accept;
+        },present(){}},
+        Store:{get:()=>({language:'en'}),switchLayout(values){saved=values;return true;}},
+        editing:false, folderGrid:{shown:false}, surface:null, settingsKey(){}
+    };
+    vm.runInNewContext(fs.readFileSync(require('path').join(__dirname,'../../app/profiles/ProfileActions.js'),'utf8'),context);
+    context.askDelete(0);
+    assert.equal(saved,undefined);
+    confirm();
+    assert.deepEqual(JSON.parse(JSON.stringify(saved)),{
+        prefs:{language:'en',profiles:[],activeProfile:0,folders:[]},order:['a'],hidden:[],seen:{}
+    });
+}
 c.profiles=[{name:'Ada'}];
 assert.deepEqual(Array.from(accounts(),r=>r.label),['Ada','Add New Profile']);
 const clicks=()=>c.pageFor('av').rows[1];
@@ -301,7 +323,7 @@ const maintenanceSource=fs.readFileSync(require('path').join(__dirname,'../../ap
 }
 let notice, noticeTitle;
 c.maintenance=vm.createContext({host:c,Ui:c.Ui,installedDemoVersion:'',demo:true,projectUrl:'github.com/myhades/tvos-suite',dialog:{alert:(title,body)=>{noticeTitle=title;notice=body;}}});
-for(const n of ['pageFor','about','build','version','info','size','showProject','showHelp','resetOptions']) vm.runInContext(fn(n,maintenanceSource),c.maintenance);
+for(const n of ['pageFor','about','build','version','releaseLabel','info','size','showProject','showHelp','resetOptions']) vm.runInContext(fn(n,maintenanceSource),c.maintenance);
 {
     const actions=[],jobs=[];
     const page=vm.createContext({host:{currentSettingsPage:'updates',version:'0.1.0',previewBuild:'abc',onOff:()=>''},
@@ -309,6 +331,10 @@ for(const n of ['pageFor','about','build','version','info','size','showProject',
         installedDemoVersion:'',automatic:false,beta:false,savingBeta:false,demo:true,job:'',lastCheck:0,run:id=>jobs.push(id)});
     for(const n of ['updates','toggleBeta','versionNote','checkNote','version','build','releaseLabel','checkedRelease'])
         vm.runInContext(fn(n,maintenanceSource),page);
+    const id='d6095449e8-e085ca388025';
+    assert.equal(page.releaseLabel('0.2.1',id,'beta.1'),'0.2.1 Beta 1 (d609544)');
+    assert.equal(page.releaseLabel('0.2.1',id,'rc.2'),'0.2.1 RC 2 (d609544)');
+    assert.equal(page.releaseLabel('0.2.1',id),'0.2.1 (d609544)');
     const updateSource=fs.readFileSync(require('path').join(__dirname,'../../app/settings/SoftwareUpdate.qml'),'utf8');
     page.refresh=()=>{};
     page.software=vm.createContext({pages:page,dialog:page.dialog,Ui:page.Ui,host:page.host,

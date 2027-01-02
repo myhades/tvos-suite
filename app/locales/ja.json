@@ -776,7 +776,11 @@
     "chooserTitle": "Home Chooserの使用",
     "chooserInstalled": "Home Chooserがインストールされています。tvOS Suiteによるデフォルトのホーム画面の設定とリモコンのボタンの割り当てはオフになりました。",
     "chooserSelectTitle": "Home Chooserでホーム画面を選択",
-    "chooserSelectBody": "Home Chooserを開いて、tvOS Suiteを選択してください。ここでホーム画面を設定するには、Home Chooserを削除してください。"
+    "chooserSelectBody": "Home Chooserを開いて、tvOS Suiteを選択してください。ここでホーム画面を設定するには、Home Chooserを削除してください。",
+    "setUpProfile": "プロフィールを設定",
+    "personalizeHomeScreen": "プロフィールを作成すると、ホーム画面を一人ひとりに合わせてカスタマイズできます。",
+    "deleteDefaultWarning": "デフォルトのプロフィールを削除すると、管理対象のすべてのプロフィールとホーム画面のレイアウトも削除されます。ホーム画面にはデフォルトのプロフィールのレイアウトが引き継がれます。",
+    "fileSharingAccess": "同じネットワーク上のデバイスでパスワード「%1」を使って次のアドレスを開いてください。"
   },
   "genres": {
     "12": "アドベンチャー",

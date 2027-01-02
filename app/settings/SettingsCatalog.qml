@@ -362,7 +362,7 @@ QtObject {
                  act:function(){host.showProfiles(false,owner,'name');}},
                 {label:Ui.text('Image'),disclosure:true,act:function(){host.showProfiles(false,owner,'image');}}
             ];
-            if (owner>0) details.push({label:Ui.text('Delete Profile'),destructive:true,act:function(){host.askDeleteProfile(owner);}});
+            details.push({label:Ui.text('Delete Profile'),destructive:true,act:function(){host.askDeleteProfile(owner);}});
             return {title:person.name,rows:details};
         }
         if (id === 'audioOutput' || id === 'airplaySpeakers') {
