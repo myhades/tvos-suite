@@ -360,4 +360,11 @@ class Journal:
                 if start:
                     db.execute("DELETE FROM kv WHERE k='analytics'")
                 append(db, date.today(), rows)
+                delivery = None
+                if self.path == user_data.DB and (start or packet.get("probe")):
+                    from maintenance import analytics_upload
+                    delivery = analytics_upload.first_run(db, scope, version)
+            if delivery:
+                threading.Thread(target=analytics_upload.deliver_first_run,
+                                 args=(self.path, *delivery), daemon=True).start()
             return True

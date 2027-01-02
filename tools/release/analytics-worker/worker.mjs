@@ -65,7 +65,10 @@ export default {
     if (!matches(id,/^[a-f0-9]{32}$/) || !matches(day,/^\d{4}-\d\d-\d\d$/) ||
         !(age >= 0 && age < 9*86400000) || new Date(day).toISOString().slice(0,10) !== day ||
         (!full && mode !== "limited") || !Array.isArray(rows) || !rows.length || rows.length > 1024 ||
-        !rows.every(row => valid(row,full))) return response(400)
+        !rows.every(row => row?.event === "firstRun"
+          ? rows.length === 1 && Object.keys(row).every(k => k === "event" ||
+              k === "version" && matches(row.version,/^[0-9.]{1,24}$/))
+          : valid(row,full))) return response(400)
     const counts = Object.create(null)
     for (const row of rows) counts[row.event] = (counts[row.event] || 0) + (row.occurrences || 1)
     const summary = JSON.stringify(full ? {counts, version:rows[0].version} : {counts, rows})

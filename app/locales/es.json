@@ -851,7 +851,7 @@
     ],
     "analytics": [
       "Análisis",
-      "Envía análisis limitados para ayudar a mejorar el rendimiento y la estabilidad de tvOS Suite. Si se produce un problema, se incluyen la función afectada, el tipo de error y su frecuencia. También pueden incluirse datos sobre retrasos y fotogramas perdidos.\n\nLos análisis limitados no incluyen los nombres de las apps, lo que ves, el contenido de las notificaciones ni la hora exacta de cada problema.",
+      "Ayuda a mejorar tvOS Suite enviando datos de análisis limitados. Incluyen la fecha en que activas los análisis por primera vez, la versión de la app y datos sobre errores, retrasos y fotogramas perdidos. No incluyen nombres de apps ni lo que ves.",
       "Enviar análisis limitado",
       "No enviar"
     ],
@@ -923,7 +923,7 @@
   ],
   "analytics": [
     "Compartir datos de análisis ayuda a mejorar el rendimiento y la fiabilidad de tvOS Suite. La información de diagnóstico nos ayuda a entender por qué una app tarda en abrirse, una animación se entrecorta o un servicio deja de responder.",
-    "Puedes compartir un análisis limitado o completo. Ninguna opción incluye lo que ves ni el contenido de las notificaciones.",
+    "Puedes enviar datos de análisis limitados o completos. Ninguna opción incluye lo que ves ni el contenido de las notificaciones. La primera vez que activas los análisis, tvOS Suite envía un informe con la fecha, la opción elegida y la versión de la app. Así podemos estimar cuántos televisores envían datos de análisis.",
     "Análisis limitado",
     "Cuando surge un problema, tvOS Suite registra la función afectada, el tipo de error y su frecuencia. Los datos pueden incluir retrasos aproximados, fotogramas perdidos, cortes de audio, avisos de falta de recursos y versiones de software. Se omiten los nombres de las apps y la hora exacta de cada evento.",
     "Análisis completo",

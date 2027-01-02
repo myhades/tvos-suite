@@ -70,6 +70,7 @@ def finish(tv, choices):
     tv.require(user_data.DB.is_file(), "Missing preferences")
     with closing(sqlite3.connect(user_data.DB)) as db:
         previous = user_data.settings(db)
+        consent = db.execute("SELECT k,v FROM kv WHERE k IN ('analyticsMode','analyticsFirstRun')").fetchall()
         try:
             if automatic != choices["automatic"]:
                 updates.perform(tv, {"action": "auto-setting", "enabled": choices["automatic"]})
@@ -80,6 +81,8 @@ def finish(tv, choices):
             tv.save(tv.DATA / "setup.json", {"complete": True})
         except BaseException:
             with db:
+                db.execute("DELETE FROM kv WHERE k IN ('analyticsMode','analyticsFirstRun')")
+                db.executemany("INSERT INTO kv VALUES (?,?)", consent)
                 for key in ("prefs", "remoteButtons"):
                     if key in previous:
                         db.execute("INSERT OR REPLACE INTO kv(k,v) VALUES (?,?)", (key, json.dumps(previous[key])))

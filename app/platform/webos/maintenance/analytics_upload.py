@@ -1,6 +1,6 @@
-"""One bounded batch from a closed journal, run by the standby scheduler."""
+"""First opt-in delivery and standby uploads from closed journals."""
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from http.client import HTTPException
 import json
 from pathlib import Path
@@ -108,6 +108,45 @@ def post(body, current):
         return client.getresponse().status
     finally:
         client.close()
+
+
+def first_run(db, mode, version):
+    """Claim a retry in the journal transaction. Never hold the DB during HTTPS."""
+    row = db.execute("SELECT v FROM kv WHERE k='analyticsFirstRun'").fetchone()
+    if not row or row[0] == "true":
+        return
+    state = json.loads(row[0])
+    now = int(time.time())
+    if now < state.get("retry", 0) <= now + 86400:
+        return
+    today = datetime.fromtimestamp(now, timezone.utc).date()
+    day = state.setdefault("day", today.isoformat())
+    if (today - date.fromisoformat(day)).days >= 8:
+        db.execute("UPDATE kv SET v='true' WHERE k='analyticsFirstRun'")
+        return
+    if isinstance(version, str) and re.fullmatch(r"[0-9.]{1,24}", version):
+        state.setdefault("version", version)
+    attempt = state.get("attempt", 0)
+    state.update(retry=now + BACKOFF[min(attempt, len(BACKOFF)-1)], attempt=attempt+1)
+    saved = json.dumps(state)
+    db.execute("UPDATE kv SET v=? WHERE k='analyticsFirstRun'", (saved,))
+    event = {"event": "firstRun"}
+    if "version" in state:
+        event["version"] = state["version"]
+    return saved, dict(id=state["id"], day=day, mode=mode, rows=[event])
+
+
+def deliver_first_run(path, saved, report, send=post):
+    try:
+        with closing(sqlite3.connect(path.as_uri()+"?mode=rw", uri=True, timeout=1)) as db:
+            def current():
+                return db.execute("SELECT v FROM kv WHERE k='analyticsFirstRun'").fetchone() == (saved,) and (
+                    db.execute("SELECT v FROM kv WHERE k='analyticsMode'").fetchone() == (json.dumps(report["mode"]),))
+            if current() and send(json.dumps(report).encode(), current) == 204:
+                with db:
+                    db.execute("UPDATE kv SET v='true' WHERE k='analyticsFirstRun' AND v=?", (saved,))
+    except (OSError, sqlite3.Error, HTTPException, ImportError):
+        pass  # The next regular journal probe retries with the same report ID.
 
 
 def pending(db, today, now):

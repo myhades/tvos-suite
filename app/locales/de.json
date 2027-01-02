@@ -851,7 +851,7 @@
     ],
     "analytics": [
       "Analyse",
-      "Sende eingeschränkte Analysedaten, um die Leistung und Zuverlässigkeit von tvOS Suite zu verbessern. Bei Problemen enthalten die Berichte die betroffene Funktion, die Fehlerart und die Häufigkeit. Sie können auch Verzögerungen und ausgelassene Bilder erfassen.\n\nDie Berichte enthalten keine App-Namen, angesehenen Inhalte oder Mitteilungstexte. Auch der genaue Zeitpunkt des Problems wird nicht erfasst.",
+      "Hilf mit eingeschränkten Analysedaten, tvOS Suite zu verbessern. Sie enthalten das Datum der ersten Aktivierung der Analyse, die App-Version sowie Angaben zu Fehlern, Verzögerungen und Bildausfällen. App-Namen und angesehene Inhalte bleiben privat.",
       "Eingeschränkte Analyse senden",
       "Nicht senden"
     ],
@@ -923,7 +923,7 @@
   ],
   "analytics": [
     "Durch das Teilen von Analysedaten hilfst du, Leistung und Zuverlässigkeit von tvOS Suite zu verbessern. Diagnoseinformationen helfen uns herauszufinden, warum eine App langsam startet, eine Animation ruckelt oder ein Dienst nicht reagiert.",
-    "Du kannst eingeschränkte oder vollständige Analysedaten teilen. Beide Optionen schließen angesehene Inhalte und Mitteilungstexte aus.",
+    "Du kannst eingeschränkte oder vollständige Analysedaten senden. Beide Optionen schließen angesehene Inhalte und Mitteilungstexte aus. Beim ersten Aktivieren der Analyse sendet tvOS Suite einen Bericht mit Datum, Analyseeinstellung und App-Version. So lässt sich schätzen, wie viele Fernseher Analysedaten senden.",
     "Eingeschränkte Analyse",
     "Bei Problemen erfasst tvOS Suite die betroffene Funktion, die Art des Fehlers und seine Häufigkeit. Die Daten können ungefähre Verzögerungen, ausgelassene Bilder, Tonaussetzer, Ressourcenwarnungen und Softwareversionen enthalten. App-Namen und genaue Zeitangaben werden ausgelassen.",
     "Vollständige Analyse",

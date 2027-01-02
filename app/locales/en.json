@@ -851,7 +851,7 @@
     ],
     "analytics": [
       "Analytics",
-      "Sending limited analytics helps improve the performance and reliability of tvOS Suite. When a problem occurs, reports include the affected feature, the type of error, and how often it occurs. They may also include details about delays and dropped frames.\n\nLimited analytics don’t include app names, what you watch, the content of your notifications or the exact time a problem occurred.",
+      "Help improve tvOS Suite by sending limited analytics. This includes the date you first turn on analytics, the app version, and details about errors, delays and dropped frames. App names and what you watch aren’t included.",
       "Send Limited Analytics",
       "Don’t Send"
     ],
@@ -923,7 +923,7 @@
   ],
   "analytics": [
     "Sharing analytics helps improve the performance and reliability of tvOS Suite. Diagnostic information helps identify why an app takes longer to open, an animation stutters or a service stops responding.",
-    "You can share limited or full analytics. Neither option includes what you watch or the content of notifications.",
+    "You can send limited or full analytics. Neither includes what you watch or the contents of notifications. The first time you turn on analytics, tvOS Suite sends a report with the date, your analytics setting and the app version. This helps estimate how many TVs share analytics.",
     "Limited Analytics",
     "When a problem occurs, tvOS Suite records the feature affected, the type of error and how often it occurs. Reports may include approximate delays, dropped frames, audio interruptions, resource warnings and software versions. App names and precise event times are omitted.",
     "Full Analytics",

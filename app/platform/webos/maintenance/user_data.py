@@ -86,7 +86,7 @@ SAVER_PREFERENCES = {"saverSelection", "saverMinutes", "saverDuringAudio",
 def portable(key):
     if key in SAVER_PREFERENCES:
         return True
-    return not key.lower().startswith(("saver", "snoopy", "airplay")) and key not in ("analytics", "analyticsMode", "analyticsEpoch", "analyticsUpload", "homeCameraImage", "homeCameraStream", "homeCameraName")
+    return not key.lower().startswith(("saver", "snoopy", "airplay")) and key not in ("analytics", "analyticsMode", "analyticsEpoch", "analyticsUpload", "analyticsFirstRun", "homeCameraImage", "homeCameraStream", "homeCameraName")
 
 
 def user_file(name):
@@ -206,6 +206,12 @@ def set_analytics(db, mode):
     db.execute("DROP TABLE IF EXISTS diagnostics")
     db.execute("DELETE FROM kv WHERE k='analytics'")
     db.execute("INSERT OR REPLACE INTO kv VALUES('analyticsMode', ?)", (json.dumps(mode),))
+    # Installation-local consent receipt, never exported or restored with preferences.
+    if mode == "off":
+        db.execute("UPDATE kv SET v='true' WHERE k='analyticsFirstRun'")
+    else:
+        db.execute("INSERT OR IGNORE INTO kv VALUES('analyticsFirstRun',?)",
+                   (json.dumps({"id": secrets.token_hex(16)}),))
     for path in analytics_files(analytics_directory(db)):
         path.unlink()
     return epoch
