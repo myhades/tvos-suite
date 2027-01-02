@@ -176,8 +176,8 @@ FocusScope {
         if (next>=0 && next<count) cursor=next;
         return true;
     }
-    Keys.onPressed:event.accepted=key(event.key,event.isAutoRepeat,false)
-    Keys.onReleased:event.accepted=key(event.key,event.isAutoRepeat,true)
+    Keys.onPressed:event.accepted=defaultProfile && key(event.key,event.isAutoRepeat,false)
+    Keys.onReleased:event.accepted=defaultProfile && key(event.key,event.isAutoRepeat,true)
     // Paint the avatars and blur under black before starting the return zoom.
     property bool coldStart:false
     readonly property bool inputReady: !coldStart || zoom.elapsed>=Motion.untargetedFade.duration
@@ -227,177 +227,187 @@ FocusScope {
         id:fadeOut; target:sheet; property:"opacity"; to:0; duration:380; easing.type:Easing.InOutSine
         onStopped:sheet.finished()
     }
-    Rectangle {
-        anchors.fill:parent
-        visible:sheet.fromPicker || Accessibility.opaque
-        opacity:sheet.fromPicker ? 1-exitPicker.home : 1
-        color:sheet.pickerBackground ? "transparent" : Accessibility.opaque ? Style.opaqueBackdrop(0) : "#1c1c1e"
-        SaverWallpaper { source:sheet.pickerBackground; pickerMix:sheet.pickerMix }
-    }
-    MaterialBlur {
-        id:profileBackdrop
-        z:-1
-        anchors.fill:parent
-        scene:visible ? sheet.backdrop : null
-        visible:!Accessibility.opaque && (!sheet.fromPicker || exitPicker.running)
-        // The wallpaper above already attenuates both Home layers.
-        opacity:sheet.fromPicker ? 1-exitPicker.sharp/Math.max(.001,exitPicker.home) : 1
-        material:Styles.darkEditor
-        spread:sheet.fromPicker ? 1.65*(1-exitPicker.home) : 1.12
-        contrast:sheet.fromPicker ? 1 : material.contrast
-        lift:sheet.fromPicker ? 0 : material.lift
-        chroma:sheet.fromPicker ? 1 : material.chroma
-    }
-    MouseArea { anchors.fill:parent; acceptedButtons:Qt.AllButtons; onClicked:if(mouse.button===Qt.RightButton) sheet.cancel() }
-    Loader {
-        anchors.fill:parent
-        active:sheet.page==="name" || sheet.previous==="name"
-        opacity:sheet.alpha("name")
-        enabled:sheet.page==="name" && !fadeOut.running
-        focus:enabled
-        onLoaded:Qt.callLater(function(){ if (item && enabled) item.begin(sheet.draftName,32); })
-        sourceComponent: TextInputOverlay {
-            drawBackdrop:false
-            headingY:210
-            backKeys:sheet.host.backKeys
-            requireName:true
-            heading:Ui.text("Choose a Name")
-            onAccepted:{
-                sheet.draftName=value.trim();
-                Qt.inputMethod.hide();
-                if (sheet.editing) sheet.commitField();
-                else sheet.show(sheet.returning ? "finish" : "image",gallery.indexOf(sheet.draftImage));
-            }
-            onCancelled:{Qt.inputMethod.hide(); sheet.cancel();}
-        }
-    }
     Item {
-        id:picker
-        readonly property int focusIndex:sheet.page==="picker" ? sheet.cursor : sheet.oldCursor
-        opacity:sheet.pickerMix*exitPicker.faces; visible:opacity>0
-        enabled:sheet.page==="picker" && !exitPicker.running && !dissolve.running
-        width:(sheet.host.profiles.length+1)*196
-        x:width<1800 ? (1920-width)/2 : Math.max(60+1800-width,Math.min(60,862-picker.focusIndex*196))
-        y:434
-        Behavior on x { enabled:!Accessibility.reduced; NumberAnimation { duration:240; easing.type:Easing.OutCubic } }
-        Repeater {
-            id: avatars
-            model:sheet.page==="picker" || sheet.previous==="picker" ? sheet.host.profiles.length+1 : 0
-            ProfileAvatar {
-                x:196*index+12; width:172
-                person:sheet.host.profiles[index] || null
-                selected:picker.focusIndex===index; pressed:selected && sheet.held
-                z:selected ? 1 : 0
-                PosterFocusMotion {
-                    id:focusLift
-                    focused:picker.focusIndex===index
-                    pressed:focused && sheet.held
-                    zoomGain:.125; focusLift:0
-                }
-                pickerZoom:focusLift.zoom
-                pickerTexture:sheet.pickerBackground
-                pickerOrigin:Qt.point(picker.x+x+width*(1-scale)/2,picker.y+y+height*(1-scale)/2)
-                elevation:focusLift.amount
-                MouseArea { anchors.fill:parent; onClicked:{sheet.cursor=index; sheet.activate();} }
-            }
-        }
-    }
-    Item {
-        id: gallery
+        id:photoScene
         anchors.fill:parent
-        opacity:sheet.alpha("image"); visible:opacity>0
-        enabled:sheet.page==="image"
-        readonly property int focusIndex:enabled ? sheet.cursor : sheet.oldCursor
-        property var items: ["+"].concat(Profiles.images)
-        readonly property int emoji:items.length-Profiles.images.length
-        readonly property int animals:emoji+Profiles.animalsStart
-        readonly property int focusGroup: focusIndex < emoji ? 0 : focusIndex < animals ? 1 : 2
-        function indexOf(image) { return Math.max(0,items.indexOf(image)); }
-        function rowStart(i) {
-            var start=i<emoji ? 0 : emoji;
-            return start+6*Math.floor((i-start)/6);
+        Rectangle {
+            anchors.fill:parent
+            visible:sheet.fromPicker || Accessibility.opaque
+            opacity:sheet.fromPicker ? 1-exitPicker.home : 1
+            color:sheet.pickerBackground ? "transparent" : Accessibility.opaque ? Style.opaqueBackdrop(0) : "#1c1c1e"
+            SaverWallpaper { source:sheet.pickerBackground; pickerMix:sheet.pickerMix }
         }
-        function rowTop(i) {
-            if (i<emoji) return 382+320*Math.floor(i/6);
-            return 458+320*(Math.ceil(emoji/6)+Math.floor((i-emoji)/6))+(i>=animals ? 76 : 0);
+        MaterialBlur {
+            id:profileBackdrop
+            z:-1
+            anchors.fill:parent
+            scene:visible ? sheet.backdrop : null
+            visible:!Accessibility.opaque && (!sheet.fromPicker || exitPicker.running)
+            // The wallpaper above already attenuates both Home layers.
+            opacity:sheet.fromPicker ? 1-exitPicker.sharp/Math.max(.001,exitPicker.home) : 1
+            material:Styles.darkEditor
+            spread:sheet.fromPicker ? 1.65*(1-exitPicker.home) : 1.12
+            contrast:sheet.fromPicker ? 1 : material.contrast
+            lift:sheet.fromPicker ? 0 : material.lift
+            chroma:sheet.fromPicker ? 1 : material.chroma
         }
-        function move(key) {
-            var i=sheet.cursor, start=rowStart(i), col=i-start;
-            var end=Math.min(start+6,start<emoji ? emoji : items.length);
-            if (key===Qt.Key_Left && col) sheet.cursor--;
-            if (key===Qt.Key_Right && i+1<end) sheet.cursor++;
-            if (key===Qt.Key_Up && start) sheet.cursor=Math.min(start-1,rowStart(start-1)+col);
-            if (key===Qt.Key_Down && end<items.length) sheet.cursor=Math.min(end+col,items.length-1);
-        }
+        MouseArea { anchors.fill:parent; acceptedButtons:Qt.AllButtons; onClicked:if(mouse.button===Qt.RightButton) sheet.cancel() }
         Loader {
-            active:gallery.enabled || sheet.previous==="image"
-            sourceComponent:FolderListModel {
-                folder:Ui.profileFolder
-                showDirs:false
-                sortField:FolderListModel.Name
-                function refresh() {
-                    if (status!==FolderListModel.Ready) return;
-                    var selected=gallery.items[sheet.cursor], list=["+"];
-                    for (var i=0;i<count;i++) {
-                        var value="photo:"+get(i,"fileName");
-                        if (Profiles.photoName(value)) list.push(value);
-                    }
-                    if (!gallery.scanned && Profiles.photoName(sheet.draftImage)) selected=sheet.draftImage;
-                    gallery.scanned=true;
-                    gallery.items=list.concat(Profiles.images);
-                    if (gallery.enabled) sheet.cursor=gallery.indexOf(selected);
+            anchors.fill:parent
+            active:sheet.page==="name" || sheet.previous==="name"
+            opacity:sheet.alpha("name")
+            enabled:sheet.page==="name" && !fadeOut.running
+            focus:enabled
+            onLoaded:Qt.callLater(function(){ if (item && enabled) item.begin(sheet.draftName,32); })
+            sourceComponent: TextInputOverlay {
+                launcher: sheet.defaultProfile ? null : sheet.host
+                drawBackdrop:false
+                headingY:210
+                backKeys:sheet.host.backKeys
+                requireName:true
+                heading:Ui.text("Choose a Name")
+                onAccepted:{
+                    sheet.draftName=value.trim();
+                    Qt.inputMethod.hide();
+                    if (sheet.editing) sheet.commitField();
+                    else sheet.show(sheet.returning ? "finish" : "image",gallery.indexOf(sheet.draftImage));
                 }
-                onStatusChanged:Qt.callLater(refresh)
-                onCountChanged:Qt.callLater(refresh)
-                onDataChanged:Qt.callLater(refresh)
+                onCancelled:{Qt.inputMethod.hide(); sheet.cancel();}
             }
         }
-        property bool scanned:false
         Item {
-            id: scroll
-            width:parent.width
-            y:gallery.rowTop(gallery.focusIndex)<=778 ? 0 : 366-gallery.rowTop(gallery.focusIndex)
-            Behavior on y {
-                enabled: !Accessibility.reduced && gallery.enabled && sheet.mix === 1 && !sheet.previous
-                FocusScroll { timing: Curves.gridScroll }
-            }
-            UiText { y:122; anchors.horizontalCenter:parent.horizontalCenter; text:Ui.text("Choose an Image"); font:Style.profileTitle; color:"white" }
-            UiText { y:194; anchors.horizontalCenter:parent.horizontalCenter; text:Ui.text("Choose an image for your profile."); font:Style.tvHeadline; color:"#99ffffff" }
+            id:picker
+            readonly property int focusIndex:sheet.page==="picker" ? sheet.cursor : sheet.oldCursor
+            opacity:sheet.pickerMix*exitPicker.faces; visible:opacity>0
+            enabled:sheet.page==="picker" && !exitPicker.running && !dissolve.running
+            width:(sheet.host.profiles.length+1)*196
+            x:width<1800 ? (1920-width)/2 : Math.max(60+1800-width,Math.min(60,862-picker.focusIndex*196))
+            y:434
+            Behavior on x { enabled:!Accessibility.reduced; NumberAnimation { duration:240; easing.type:Easing.OutCubic } }
             Repeater {
-                model:[0,gallery.emoji,gallery.animals]
-                UiText {
-                    x:92; y:gallery.rowTop(modelData)-74
-                    text:[Ui.text("Photos"),Ui.text("Emoji"),Ui.text("Animals")][index]
-                    font:Style.tvHeadline; color:"white"
-                    opacity: gallery.focusGroup === index ? 1 : .6
-                    Behavior on opacity { enabled:gallery.enabled && sheet.mix === 1; NumberAnimation { duration:120 } }
+                id: avatars
+                model:sheet.page==="picker" || sheet.previous==="picker" ? sheet.host.profiles.length+1 : 0
+                ProfileAvatar {
+                    x:196*index+12; width:172
+                    person:sheet.host.profiles[index] || null
+                    selected:picker.focusIndex===index; pressed:selected && sheet.held
+                    z:selected ? 1 : 0
+                    PosterFocusMotion {
+                        id:focusLift
+                        focused:picker.focusIndex===index
+                        pressed:focused && sheet.held
+                        zoomGain:.125; focusLift:0
+                    }
+                    pickerZoom:focusLift.zoom
+                    pickerTexture:sheet.pickerBackground
+                    pickerOrigin:Qt.point(picker.x+x+width*(1-scale)/2,picker.y+y+height*(1-scale)/2)
+                    elevation:focusLift.amount
+                    MouseArea { anchors.fill:parent; onClicked:{sheet.cursor=index; sheet.activate();} }
                 }
             }
-            Repeater {
-                model:sheet.page==="image" || sheet.previous==="image" ? gallery.items : []
-                Loader {
-                    id:cell
-                    x:92+(index-gallery.rowStart(index))*296; y:gallery.rowTop(index)
-                    width:256; height:width
-                    active:y+scroll.y > -600 && y+scroll.y < 1440
-                    readonly property bool chosen:gallery.focusIndex===index && (sheet.previous==="image" || sheet.mix>.86) && !photoHelp.active
-                    z:chosen ? 1 : 0
-                    sourceComponent:ProfileAvatar {
-                        caption:false
-                        person:index===0 ? null : ({name:sheet.draftName,image:modelData})
-                        selected:cell.chosen
-                        pressed:selected && sheet.held
-                        Rectangle {
-                            anchors.fill:parent; radius:width/2; z:-1; visible:index===0
-                            color:cell.chosen ? "white" : "#32ffffff"
+        }
+        Item {
+            id: gallery
+            anchors.fill:parent
+            opacity:sheet.alpha("image"); visible:opacity>0
+            enabled:sheet.page==="image"
+            readonly property int focusIndex:enabled ? sheet.cursor : sheet.oldCursor
+            property var items: ["+"].concat(Profiles.images)
+            readonly property int emoji:items.length-Profiles.images.length
+            readonly property int animals:emoji+Profiles.animalsStart
+            readonly property int focusGroup: focusIndex < emoji ? 0 : focusIndex < animals ? 1 : 2
+            function indexOf(image) { return Math.max(0,items.indexOf(image)); }
+            function rowStart(i) {
+                var start=i<emoji ? 0 : emoji;
+                return start+6*Math.floor((i-start)/6);
+            }
+            function rowTop(i) {
+                if (i<emoji) return 382+320*Math.floor(i/6);
+                return 458+320*(Math.ceil(emoji/6)+Math.floor((i-emoji)/6))+(i>=animals ? 76 : 0);
+            }
+            function move(key) {
+                var i=sheet.cursor, start=rowStart(i), col=i-start;
+                var end=Math.min(start+6,start<emoji ? emoji : items.length);
+                if (key===Qt.Key_Left && col) sheet.cursor--;
+                if (key===Qt.Key_Right && i+1<end) sheet.cursor++;
+                if (key===Qt.Key_Up && start) sheet.cursor=Math.min(start-1,rowStart(start-1)+col);
+                if (key===Qt.Key_Down && end<items.length) sheet.cursor=Math.min(end+col,items.length-1);
+            }
+            Loader {
+                active:gallery.enabled || sheet.previous==="image"
+                sourceComponent:FolderListModel {
+                    folder:Ui.profileFolder
+                    showDirs:false
+                    sortField:FolderListModel.Name
+                    function refresh() {
+                        if (status!==FolderListModel.Ready) return;
+                        var selected=gallery.items[sheet.cursor], list=["+"];
+                        for (var i=0;i<count;i++) {
+                            var value="photo:"+get(i,"fileName");
+                            if (Profiles.photoName(value)) list.push(value);
                         }
-                        MouseArea { anchors.fill:parent; enabled:!photoHelp.active; onClicked:{sheet.cursor=index; sheet.activate();} }
+                        if (!gallery.scanned && Profiles.photoName(sheet.draftImage)) selected=sheet.draftImage;
+                        gallery.scanned=true;
+                        gallery.items=list.concat(Profiles.images);
+                        if (gallery.enabled) sheet.cursor=gallery.indexOf(selected);
+                    }
+                    onStatusChanged:Qt.callLater(refresh)
+                    onCountChanged:Qt.callLater(refresh)
+                    onDataChanged:Qt.callLater(refresh)
+                }
+            }
+            property bool scanned:false
+            Item {
+                id: scroll
+                width:parent.width
+                y:gallery.rowTop(gallery.focusIndex)<=778 ? 0 : 366-gallery.rowTop(gallery.focusIndex)
+                Behavior on y {
+                    enabled: !Accessibility.reduced && gallery.enabled && sheet.mix === 1 && !sheet.previous
+                    FocusScroll { timing: Curves.gridScroll }
+                }
+                UiText { y:122; anchors.horizontalCenter:parent.horizontalCenter; text:Ui.text("Choose an Image"); font:Style.profileTitle; color:"white" }
+                UiText { y:194; anchors.horizontalCenter:parent.horizontalCenter; text:Ui.text("Choose an image for your profile."); font:Style.tvHeadline; color:"#99ffffff" }
+                Repeater {
+                    model:[0,gallery.emoji,gallery.animals]
+                    UiText {
+                        x:92; y:gallery.rowTop(modelData)-74
+                        text:[Ui.text("Photos"),Ui.text("Emoji"),Ui.text("Animals")][index]
+                        font:Style.tvHeadline; color:"white"
+                        opacity: gallery.focusGroup === index ? 1 : .6
+                        Behavior on opacity { enabled:gallery.enabled && sheet.mix === 1; NumberAnimation { duration:120 } }
+                    }
+                }
+                Repeater {
+                    model:sheet.page==="image" || sheet.previous==="image" ? gallery.items : []
+                    Loader {
+                        id:cell
+                        x:92+(index-gallery.rowStart(index))*296; y:gallery.rowTop(index)
+                        width:256; height:width
+                        active:y+scroll.y > -600 && y+scroll.y < 1440
+                        readonly property bool chosen:gallery.focusIndex===index && (sheet.previous==="image" || sheet.mix>.86) && !photoHelp.active
+                        z:chosen ? 1 : 0
+                        sourceComponent:ProfileAvatar {
+                            caption:false
+                            person:index===0 ? null : ({name:sheet.draftName,image:modelData})
+                            selected:cell.chosen
+                            pressed:selected && sheet.held
+                            Rectangle {
+                                anchors.fill:parent; radius:width/2; z:-1; visible:index===0
+                                color:cell.chosen ? "white" : "#32ffffff"
+                            }
+                            MouseArea { anchors.fill:parent; enabled:!photoHelp.active; onClicked:{sheet.cursor=index; sheet.activate();} }
+                        }
                     }
                 }
             }
         }
     }
-    ConfirmDialog { id:photoHelp; anchors.fill:parent; z:10; sceneSource:gallery }
+    ConfirmDialog {
+        id:photoHelp
+        anchors.fill:parent; z:10
+        sceneSource:photoScene
+        lightAppearance: !sheet.defaultProfile && sheet.host.lightWall
+    }
     // Let Finish Profile settle before focusing Name. Navigation can take over immediately.
     MotionClock { id:reviewDelay }
     Item {

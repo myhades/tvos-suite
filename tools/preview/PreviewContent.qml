@@ -322,6 +322,15 @@ FocusScope {
                 previewBuild: win.snapshot ? win.snapshot.build : '—'
                 companionAddress: win.receiver
                 previewAdapter: PreviewAdapter {
+                    // TextInput consumes printable shortcuts before the window sees them.
+                    function editorKey(event) {
+                        if (event.key === Qt.Key_BracketLeft || event.key === Qt.Key_BracketRight)
+                            win.volumeStep(event.key === Qt.Key_BracketLeft ? -1 : 1);
+                        else if (event.key === Qt.Key_Backslash)
+                            launcher.centerPress(event.key,event.isAutoRepeat);
+                        else return false;
+                        return true;
+                    }
                     host: launcher
                     privacy:!!(win.setupChoices && win.setupChoices.privacy)
                     automatic:!!(win.setupChoices && win.setupChoices.automatic)

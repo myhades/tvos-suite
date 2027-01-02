@@ -106,7 +106,6 @@ function toggleControlCenter() {
     if (!requireDefaultHome()) return;
     if (pinControlsActive) dismissPinControls();
     if (externalCenter && shellWindow.waitingForFrame) { shellWindow.hide(); return; }
-    if (nameDialog.visible) return;
     holdTimer.stop(); dragHold.stop(); okGap.stop();
     okDown=false; okSuppress=false; pressTarget='';
     // Capture the current status position before the overlay conceals it.

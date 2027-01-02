@@ -5,6 +5,7 @@ Item {
     id: dialog
     visible: false
     property var backKeys: []
+    property Item launcher
     property Item backgroundItem
     property bool lightAppearance: false
     property string heading: ''
@@ -54,13 +55,13 @@ Item {
     }
     Connections {
         target: Qt.inputMethod
-        onVisibleChanged: if (!Qt.inputMethod.visible && dialog.visible && !dialog.departing) keyboardClosed.restart()
+        onVisibleChanged: if (!Qt.inputMethod.visible && dialog.visible && !dialog.departing && !dialog.launcher.inputSuspended) keyboardClosed.restart()
     }
     Timer {
         id: keyboardClosed
         interval: 0
         // Give the input method time to deliver its final composition.
-        onTriggered: if (!Qt.inputMethod.visible) dialog.finish(!dialog.password)
+        onTriggered: if (!dialog.launcher.inputSuspended && !Qt.inputMethod.visible) dialog.finish(!dialog.password)
     }
     MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
     Loader {
@@ -70,6 +71,7 @@ Item {
         enabled: !dialog.departing
         layer.enabled: fade.running
         sourceComponent: TextInputOverlay {
+            launcher: dialog.launcher
             lightAppearance: dialog.lightAppearance
             backgroundItem: dialog.backgroundItem
             heading: dialog.heading

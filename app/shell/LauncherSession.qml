@@ -595,7 +595,7 @@ Item {
             // During the reveal only the glass needs a steady sample. The
             // actual Home scene, tile focus and avatar keep animating.
             holdSample: localOverlay.sampling && !session.previewReturn && !settings.open &&
-                        !recentTasks.visible && !appMotion.drawsCard && !session.pickerOpen &&
+                        !recentTasks.visible && !appMotion.drawsCard && !profileSheet.active && !nameDialog.visible &&
                         !!backdrop && !backdrop.turning && arrival.finished && !appMotion.moving && !appMenu.visible &&
                         !session.gridProgress && session.mode === "home" && !session.editing &&
                         // Leave the sample live if the focused tile can overlap the glass.
@@ -1304,8 +1304,8 @@ Item {
     }
     CompanionPairing {
         id: homePairing
-        parent: session.companionModalSurface || session
         lightAppearance: session.lightWall
+        parent: session.companionModalSurface || session
         anchors.fill: parent
         z: 150
         scene: session.away ? null : underlying
@@ -1318,6 +1318,7 @@ Item {
     property string cameraName: companionCamera ? companionCamera.title : Ui.text("Front Door")
     readonly property url cameraImage: companionCamera ? cameraSnapshot.url || "" : companion.catalog || !previewAdapter ? "" : previewAdapter.cameraImage
     readonly property bool controlCenterOpen: controlCenter.opened
+    readonly property bool inputSuspended: controlCenter.requested && !externalCenter
     function pinDoorbell(id, still) { return HomeControls.pinDoorbell(id, still); }
     function toggleCameraAccessory(device, id) { return HomeControls.toggleCameraAccessory(device, id); }
     property bool cameraPinned: false
@@ -1401,7 +1402,7 @@ Item {
         onGesture: session.previewGesture(button, kind)
     }
     function previewGesture(button,gesture) { return NavigationActions.previewGesture(button,gesture); }
-    function homeDown(button) { if (access.active || profileSheet.active) return; return NavigationActions.homeDown(button); }
+    function homeDown(button) { if (access.active) return; return NavigationActions.homeDown(button); }
     function homeUp() { buttonMap.homeUp(); }
     function cancelHomeGesture() { buttonMap.cancelHomeGesture(); }
     function singleHome() { return NavigationActions.singleHome(); }
@@ -1470,9 +1471,13 @@ Item {
         holdTimer.stop(); okGap.stop(); okDown = false; okSuppress = false;
     }
     function noticeKey(id, key, repeat) { return inputRouter.noticeKey(id, key, repeat); }
+    function profileOwnsKey(key) {
+        return profileSheet.item && !controlCenter.blocking && key !== Qt.Key_F2 && key !== Qt.Key_Home &&
+               !(previewReturn && key === Qt.Key_Backslash);
+    }
     function centerPress(key, repeat) {
         if (access.active) return !access.item || access.item.key(key,repeat,false);
-        if (profileSheet.item) return profileSheet.item.key(key,repeat,false);
+        if (profileOwnsKey(key)) return profileSheet.item.key(key,repeat,false);
         var timed=observer && !repeat && !nameDialog.visible && !settings.open && !away &&
                   (key===Qt.Key_Up || key===Qt.Key_Down || key===Qt.Key_Left || key===Qt.Key_Right);
         var at=timed ? Date.now() : 0;
@@ -1480,7 +1485,7 @@ Item {
         if (at && handled && observer) observer.input(at);
         return handled;
     }
-    function centerRelease(key, repeat) { if (access.active) return !access.item || access.item.key(key,repeat,true); if (profileSheet.item) return profileSheet.item.key(key,repeat,true); return inputRouter.centerRelease(key, repeat); }
+    function centerRelease(key, repeat) { if (access.active) return !access.item || access.item.key(key,repeat,true); if (profileOwnsKey(key)) return profileSheet.item.key(key,repeat,true); return inputRouter.centerRelease(key, repeat); }
     Keys.onPressed: event.accepted = operationLocked || centerPress(event.key,event.isAutoRepeat) || nameDialog.visible || keyDown(event.key,event.isAutoRepeat)
     Keys.onReleased: event.accepted = operationLocked || centerRelease(event.key,event.isAutoRepeat) || nameDialog.visible || keyUp(event.key,event.isAutoRepeat)
 
@@ -1675,6 +1680,7 @@ Item {
 
     RenameDialog {
         id: nameDialog
+        launcher: session
         parent: underlying; z: 4
         lightAppearance: session.lightWall
         anchors.fill: parent
@@ -1685,6 +1691,7 @@ Item {
 
     ControlCenterHost {
         id: controlCenter
+        z: !external && session.pickerOpen ? homeStage.z + 1 : 100
         finishDuringStartup: warmup.active && arrival.waiting &&
                              (warmup.holding ? warmup.framePresented : arrival.prepared)
         localSurface: session
@@ -1808,7 +1815,6 @@ Item {
         if (profileSheet.active) return;
         cancelTransitionPress();
         cancelHomeGesture();
-        profileSheet.parent = picker ? homeStage : session;
         profileSheet.setSource("../profiles/ProfileSheet.qml",{host:session,backdrop:underlying});
         profileSheet.active=true;
         if (profileSheet.item) {
@@ -1818,6 +1824,7 @@ Item {
     }
     Loader {
         id:profileSheet
+        parent:homeStage
         z:5000; anchors.fill:parent
         active:false; focus:active
         onLoaded:{

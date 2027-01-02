@@ -4,6 +4,23 @@ import "../design/materials"
 import "."
 Item {
     id: editor
+    AppearanceFade { id: appearance; light: editor.lightAppearance; showing: editor.visible }
+    property Item launcher
+    readonly property bool suspended: !!launcher && launcher.inputSuspended
+    onSuspendedChanged: {
+        if (!enabled || !visible) return;
+        if (suspended) {
+            showKeyboard.stop();
+            Qt.inputMethod.hide();
+        } else {
+            resumeInput();
+        }
+    }
+    function resumeInput() {
+        if (suspended) return;
+        field.forceActiveFocus();
+        showKeyboard.restart();
+    }
     property Item backgroundItem
     property bool drawBackdrop:true
     property real headingY:150
@@ -25,18 +42,18 @@ Item {
         field.maximumLength = limit;
         field.text = label;
         field.cursorPosition = field.length;
-        field.forceActiveFocus();
-        showKeyboard.restart();
+        resumeInput();
     }
     Timer { id: showKeyboard; interval: 0; onTriggered: if (field.activeFocus) Qt.inputMethod.show() }
     Rectangle {
         anchors.fill: parent; visible: editor.drawBackdrop && Accessibility.opaque
-        color: Style.opaqueBackdrop(editor.lightAppearance)
+        color: Style.opaqueBackdrop(appearance.value)
     }
     MaterialBlur {
         anchors.fill: parent; visible: editor.drawBackdrop && !Accessibility.opaque
         scene: visible ? editor.backgroundItem : null
-        material: editor.lightAppearance ? Styles.lightEditor : Styles.darkEditor
+        material: Styles.darkEditor
+        lift: appearance.between(Styles.darkEditor.lift, Styles.lightEditor.lift)
     }
     MouseArea {
         anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -63,7 +80,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         y: caption.visible ? Math.max(parent.height * 0.30, caption.y + caption.height + 92) : parent.height * 0.30
         width: caption.visible ? 880 : 690; height: 78; radius: height / 2
-        color: editor.lightAppearance ? Styles.editorFill.light : Styles.editorFill.dark
+        color: appearance.colorAt(Styles.editorFill.dark, Styles.editorFill.light)
         UiTextInput {
             id: field
             anchors.fill: parent; anchors.leftMargin: 30; anchors.rightMargin: 30
@@ -80,6 +97,10 @@ Item {
             EnterKey.type: Qt.EnterKeyDone
             onAccepted: if (!inputMethodComposing && (!editor.requireName || text.trim())) editor.accepted()
             Keys.onPressed: {
+                if (editor.launcher && editor.launcher.previewAdapter && editor.launcher.previewAdapter.editorKey(event)) {
+                    event.accepted = true;
+                    return;
+                }
                 if (event.key === Qt.Key_Escape || event.key === Qt.Key_Back || editor.backKeys.indexOf(event.key) >= 0) {
                     editor.back(); event.accepted = true;
                 } else if (event.key === Qt.Key_Select && !inputMethodComposing) {
